@@ -19,7 +19,8 @@ Field also uses GeoServices REST for paged reads, updates, deletes and
 attachments. Published XLSForm submissions use the versioned Forms API.
 Field can also sync to a REST-only FeatureServer. [Self-hosting guide](docs/self-hosting.md)
 
-From the geometry screen, choose **Add GPS vertex** to average three fresh
+On the geometry screen, drag an existing line or polygon vertex to move it.
+Choose **Add GPS vertex** to average three fresh
 location fixes with reported accuracy of 25 m or better. Use it for a point
 or for each vertex of a line or polygon.
 

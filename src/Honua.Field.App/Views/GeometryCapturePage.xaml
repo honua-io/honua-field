@@ -11,7 +11,8 @@
                           SemanticProperties.Description="Geometry drawing area"
                           StartInteraction="OnStart"
                           DragInteraction="OnDrag"
-                          EndInteraction="OnEnd" />
+                          EndInteraction="OnEnd"
+                          CancelInteraction="OnCancelInteraction" />
         </Border>
 
         <ScrollView x:Name="Tools" Grid.Row="1" Margin="0,8,0,0">
@@ -32,6 +33,7 @@
                     <Button x:Name="OfflineAreaButton" Grid.Column="3" Text="Check offline area" Padding="8,4" Clicked="OnDownloadArea" />
                 </Grid>
                 <Label x:Name="StatusLabel" />
+                <Label x:Name="MoveHint" Text="Drag a vertex to move it." IsVisible="False" />
                 <Label x:Name="OfflineAreaStatus" IsVisible="False" />
                 <Button x:Name="GpsButton" AutomationId="GeometryGps" Text="Add GPS vertex"
                         Clicked="OnGpsCapture" />

@@ -55,11 +55,13 @@ public partial class GeometryCapturePage : ContentPage
         _tiles = new OsmTileLoader(
             Path.Combine(FileSystem.AppDataDirectory, "tiles"),
             httpClientFactory.CreateClient(MauiProgram.TileHttpClient),
-            httpClientFactory.CreateClient(MauiProgram.OfflineTileHttpClient));
+            httpClientFactory.CreateClient(MauiProgram.OfflineTileHttpClient),
+            settings.BasemapTemplate,
+            settings.AllowBasemapPrefetch);
         InitializeComponent();
         OfflineAreaButton.Text = OfflineAreaAction;
 
-        _map = new SlippyMapDrawable(_tiles) { Vertices = _vm.Vertices };
+        _map = new SlippyMapDrawable(_tiles, settings.BasemapAttribution) { Vertices = _vm.Vertices };
         Canvas.Drawable = _map;
         _tiles.TileLoaded += (_, _) => MainThread.BeginInvokeOnMainThread(() => Canvas.Invalidate());
 
@@ -314,7 +316,7 @@ public partial class GeometryCapturePage : ContentPage
         Canvas.Invalidate();
     }
 
-    private static string OfflineAreaAction => OsmTileLoader.SupportsOfflineDownloads ? "Download area" : "Check offline area";
+    private string OfflineAreaAction => _tiles.SupportsOfflineDownloads ? "Download area" : "Check offline area";
 
     private async void OnDownloadArea(object? sender, EventArgs e)
     {
@@ -339,12 +341,12 @@ public partial class GeometryCapturePage : ContentPage
         _areaDownload = cancellation;
         OfflineAreaButton.Text = "Cancel";
         OfflineAreaStatus.IsVisible = true;
-        var status = OsmTileLoader.SupportsOfflineDownloads ? "Downloading offline area…" : "Checking offline area…";
+        var status = _tiles.SupportsOfflineDownloads ? "Downloading offline area…" : "Checking offline area…";
         OfflineAreaStatus.Text = status;
         var displayed = 0;
         try
         {
-            var maxZoom = OsmTileLoader.SupportsOfflineDownloads ? Math.Min(zoom + 2, MaxZoom) : zoom;
+            var maxZoom = _tiles.SupportsOfflineDownloads ? Math.Min(zoom + 2, MaxZoom) : zoom;
             var plan = OfflineAreaPlanner.Plan(bbox, zoom, maxZoom);
             var progress = new Progress<int>(cached =>
             {
@@ -360,7 +362,7 @@ public partial class GeometryCapturePage : ContentPage
             {
                 { Plan.ExceedsCap: true } => "Area too large. Zoom in and retry.",
                 { IsReady: true } => $"Offline area ready: {result.Cached} tiles cached (zoom {zoom}–{maxZoom}).",
-                _ when !OsmTileLoader.SupportsOfflineDownloads =>
+                _ when !_tiles.SupportsOfflineDownloads =>
                     $"Offline area incomplete: {result.Cached}/{plan.Count} tiles cached. This basemap only caches viewed tiles.",
                 _ => $"Offline area incomplete: {result.Cached}/{plan.Count} tiles cached. Retry when connected.",
             };

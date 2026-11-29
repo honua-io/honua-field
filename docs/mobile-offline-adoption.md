@@ -2,23 +2,46 @@
 
 ## Offline basemap coverage
 
-In geometry capture, frame the work area before selecting **Download area** on a
-source whose provider authorizes prefetch. Set the source URL in
-`OsmTileUrl.Template` and the adjacent `AllowOfflinePrefetch` to `true` before
-building. Each alternate URL template uses its own cache. The plan covers the visible extent at the
-current zoom and up to two finer levels, within the tile cap. For the public
-OpenStreetMap source, **Check offline area** verifies the existing cache at the
-current zoom. Advance your map views normally to populate that cache.
+In geometry capture, frame the work area before selecting **Download area**
+on a tile source whose provider authorizes offline prefetch. To configure an
+authorized source, add a `basemap` object to the bundled `appsettings.json`.
+Debug builds also accept it in the app data directory's `appsettings.local.json`.
+
+```json
+{
+  "basemap": {
+    "template": "https://tiles.example.org/{0}/{1}/{2}.png",
+    "attribution": "Example tile provider",
+    "allowOfflinePrefetch": true
+  }
+}
+```
+
+The template takes zoom, column and row in that order. A download covers the
+visible extent at the current zoom and up to two finer levels, within the tile
+cap. With public OpenStreetMap, **Check offline area** checks the current zoom
+using tiles cached through normal browsing. Public OpenStreetMap prefetch
+remains disabled.
+
+Field stores successfully downloaded tiles in the app-private
+`tiles/basemap.sqlite` database using the published `Honua.Mobile.Offline`
+package. Each URL template has separate coverage. After an in-place upgrade,
+Field can still render and count valid legacy PNGs and copies them into SQLite
+as it reads them. The legacy files stay in place, including when SQLite is
+temporarily unavailable.
 
 Readiness refers to the checked extent and zoom levels at the time of the
-check. Cancelled or incomplete downloads keep the usable tiles. Retry the
-same area to reuse those tiles, then verify the intended map view with
-connectivity disabled.
+check. Cancelled or incomplete downloads keep usable tiles. Retry the same
+area to reuse those tiles, then verify the intended view with connectivity
+disabled.
 
-Implementation tracking: [Field #173](https://github.com/honua-io/honua-field/issues/173)
-and [mobile #421](https://github.com/honua-io/honua-mobile/issues/421).
-This document defines the migration boundary and installation acceptance
-journey. It is a test script, not evidence that the migration has shipped.
+The **Offline basemap on Android** workflow installs the pre-upgrade app,
+checks a seeded legacy area, then installs the candidate over it and verifies
+the same coverage. It also downloads an area from a controlled tile endpoint,
+removes the endpoint, disables network access and verifies both rendering and
+coverage after a process restart. It runs on Android phone and tablet emulator
+profiles and uploads screenshots and a JSON report for each. [Field #35](https://github.com/honua-io/honua-field/issues/35) ·
+[Mobile SQLite store](https://github.com/honua-io/honua-mobile/pull/472)
 
 ## Capability ownership
 

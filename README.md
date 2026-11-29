@@ -196,15 +196,14 @@ recover the record data as CSV or GeoJSON.
 
 ### Basemap
 
-The embedded map uses the XYZ raster URL in
-[`OsmTileUrl.Template`](src/Honua.Field.Core/Maps/OsmTileUrl.cs).
+The embedded map defaults to the public OpenStreetMap XYZ raster source.
 With the public OpenStreetMap source, **Check offline area** checks tiles already
 cached at the current zoom. The public service's policy prohibits offline area
 prefetch. For **Download area**, configure a source you operate or license for
-offline use. Set its XYZ URL in `OsmTileUrl.Template` and set the adjacent
-`AllowOfflinePrefetch` to `true` before building. Alternate URL templates
-use separate caches. The app reports ready only when every planned tile is readable
-from disk. [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/)
+offline use in the bundled app settings. Each configured URL template has its own
+cache. The app reports ready when every planned tile is readable from disk.
+[Basemap configuration and upgrade behavior](docs/mobile-offline-adoption.md) ·
+[OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/)
 
 In **Geometry**, tap **Enable snapping** to mark points from unassigned
 published inspections saved on this device for the same server, inspection form,
@@ -239,7 +238,6 @@ Platform verification is summarized under [Status](#status).
 
 These need a source change today; there is no setting for them yet:
 
-- **Basemap source:** a compile-time constant (`OsmTileUrl.Template`), one source only.
 - **Bundled inspection target:** the sample inspection uses the single service
   and layer in `appsettings.json`. Published inspections use the layer bound to the form on Honua Server.
 - **Runtime or MDM configuration:** `ManagedAppConfig` exists in Core but is not

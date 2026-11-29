@@ -65,6 +65,7 @@ source "$HONUA_E2E_SERVER_STATE/postgres.env"
 base_url="http://127.0.0.1:${HONUA_E2E_HTTP_PORT:?}"
 export ASPNETCORE_ENVIRONMENT=Development
 export Kestrel__Endpoints__Http__Url="$base_url" Kestrel__Endpoints__Http__Protocols=Http1
+export Kestrel__Endpoints__Grpc__Url="http://127.0.0.1:${HONUA_E2E_GRPC_PORT:?}" Kestrel__Endpoints__Grpc__Protocols=Http2
 export ConnectionStrings__DefaultConnection="Host=127.0.0.1;Port=55488;Database=honua;Username=postgres;Password=${POSTGRES_PASSWORD:?}"
 export HONUA_ADMIN_PASSWORD="$(cat "$HONUA_E2E_SERVER_STATE/admin-key")"
 export Security__ConnectionEncryption__MasterKey="$(cat "$HONUA_E2E_SERVER_STATE/master-key")"
@@ -181,7 +182,8 @@ fi
 # the published-workbook flows have finished exercising historical versions.
 if "$workspace/scripts/e2e/seed-feature-sync.sh" "$candidate" "$container" postgres honua &&
     Licensing__DevGrantEdition=Pro "$HONUA_E2E_RESTART_SERVER_COMMAND"; then
-    if ! HONUA_E2E_SERVER="http://127.0.0.1:${HONUA_E2E_HTTP_PORT:?}" HONUA_E2E_APIKEY="$(cat "$working_dir/admin-key")" \
+    if ! HONUA_E2E_SERVER="http://127.0.0.1:${HONUA_E2E_HTTP_PORT:?}" \
+        HONUA_E2E_GRPC_SERVER="http://127.0.0.1:${HONUA_E2E_GRPC_PORT:?}" HONUA_E2E_APIKEY="$(cat "$working_dir/admin-key")" \
         "$RUNNER_TEMP/field-dotnet/dotnet" test "$workspace/tests/Honua.Field.Core.Tests" -c Release --no-build --no-restore \
         --filter FullyQualifiedName~FeatureSyncE2ETests --logger 'trx;LogFileName=feature-sync.trx' \
         --results-directory "$report_root/feature-sync"; then
@@ -193,6 +195,8 @@ import xml.etree.ElementTree as ET
 results = ET.parse(sys.argv[1]).findall(".//{*}UnitTestResult")
 required = {
     "Batch_add_persists_each_feature_once_and_returns_matching_object_ids",
+    "Geo_grpc_single_add_lost_receipt_is_held_after_reopen",
+    "Geo_grpc_batch_add_lost_receipt_is_held_after_reopen",
     "Ordinary_attachment_round_trips_metadata_and_photo_bytes",
     "Lost_add_acknowledgment_survives_reopen_without_creating_a_second_feature",
     "Lost_batch_add_acknowledgment_survives_reopen_without_duplicating_features",

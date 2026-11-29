@@ -1,0 +1,195 @@
+// Copyright (c) Honua Geo Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Buffers.Binary;
+using System.Net;
+using Geospatial.V1;
+using Google.Protobuf;
+using Honua.Field.Core.Records;
+using Honua.Field.Core.Storage;
+using Honua.Field.Core.Sync;
+using Honua.Field.Presentation.Sync;
+using Honua.Sdk.Field.Records;
+
+namespace Honua.Field.Core.Tests.Sync;
+
+public partial class FeatureSyncE2ETests
+{
+    private static readonly string? GrpcServerUrl = Environment.GetEnvironmentVariable("HONUA_E2E_GRPC_SERVER");
+
+    [SkippableFact]
+    public Task Geo_grpc_single_add_lost_receipt_is_held_after_reopen()
+        => VerifyGeoGrpcLostReceiptAsync(rowCount: 1, useBatch: false);
+
+    [SkippableFact]
+    public Task Geo_grpc_batch_add_lost_receipt_is_held_after_reopen()
+        => VerifyGeoGrpcLostReceiptAsync(rowCount: 2, useBatch: true);
+
+    private static async Task VerifyGeoGrpcLostReceiptAsync(int rowCount, bool useBatch)
+    {
+        Skip.IfNot(Enabled && !string.IsNullOrWhiteSpace(GrpcServerUrl),
+            "HONUA_E2E_SERVER and HONUA_E2E_GRPC_SERVER are required for live Geo gRPC tests.");
+
+        var markers = Enumerable.Range(0, rowCount).Select(_ => Marker()).ToArray();
+        var entries = markers.Select((marker, index) =>
+        {
+            var record = Site(marker, r =>
+            {
+                r.Status = RecordStatus.Submitted;
+                r.Values["sync_version"] = index + 1;
+            });
+            var entry = new FieldRecordEntry(record);
+            entry.MarkPending();
+            return entry;
+        }).ToArray();
+        using var wire = new DropCommittedGrpcAddResponse();
+        using var grpcHttp = Authed(wire);
+        using var rest = new ObserveRestEdits();
+        using var restHttp = Authed(rest);
+        using var readHttp = Authed();
+        var grpcAddress = new Uri(GrpcServerUrl!);
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, "field.db");
+        const string key = "geo-grpc-lost-receipt-test-key";
+
+        SyncCenterViewModel OpenCenter(MobileRecordStore store, IReadOnlyList<FieldRecordEntry> pending)
+        {
+            var sync = new GeoServicesFeatureSync(restHttp, grpcHttp: grpcHttp, grpcDevelopmentBaseAddress: grpcAddress);
+            return new(pending, (entry, ct) => sync.SubmitAsync(entry.Record, Target, ct), null, null,
+                persist: entry => store.SaveAsync(entry),
+                batchUploader: useBatch
+                    ? (batch, ct) => sync.SubmitBatchAsync(batch.Select(entry => entry.Record).ToArray(), Target, ct)
+                    : null);
+        }
+
+        try
+        {
+            var store = await MobileRecordStore.OpenEncryptedAsync(path, key);
+            foreach (var entry in entries)
+            {
+                await store.SaveAsync(entry);
+            }
+
+            Assert.Equal(0, await OpenCenter(store, entries).SyncAsync());
+            var request = Assert.Single(wire.Edits);
+            Assert.Equal(ServiceId, request.ServiceId);
+            Assert.Equal(LayerId, request.LayerId);
+            Assert.Equal(!useBatch, request.RollbackOnFailure);
+            Assert.Equal(rowCount, request.Adds.Count);
+            Assert.Empty(request.Updates);
+            Assert.Empty(request.Deletes);
+            var response = Assert.IsType<ApplyEditsResponse>(wire.Committed);
+            Assert.Equal(rowCount, response.AddResults.Count);
+            var objectIds = new Dictionary<Guid, long>();
+            for (var index = 0; index < rowCount; index++)
+            {
+                var globalId = Guid.Parse(GeoServicesFeatureSync.GlobalIdFor(entries[index].Record));
+                var add = Assert.Single(request.Adds, feature => feature.Attributes["site_name"].StringValue == markers[index]);
+                Assert.Equal(globalId, Guid.Parse(add.GlobalId));
+                var result = Assert.Single(response.AddResults, result => Guid.Parse(result.GlobalId) == globalId);
+                Assert.True(result.ObjectId > 0);
+                objectIds.Add(globalId, result.ObjectId);
+            }
+
+            var reopened = await MobileRecordStore.OpenEncryptedAsync(path, key);
+            var held = await reopened.LoadAllAsync();
+            Assert.Equal(rowCount, held.Count);
+            foreach (var entry in entries)
+            {
+                var restored = Assert.Single(held, candidate => candidate.Record.RecordId == entry.Record.RecordId);
+                Assert.True(restored.RequiresServerVerification);
+                Assert.False(restored.IsPendingUpload);
+            }
+
+            Assert.Equal(0, await OpenCenter(reopened, held).SyncAsync());
+            Assert.Single(wire.Edits);
+            Assert.Equal(0, rest.EditRequests);
+            for (var index = 0; index < rowCount; index++)
+            {
+                var feature = Assert.Single((await QueryByNameAsync(readHttp, markers[index])).EnumerateArray());
+                var attributes = feature.GetProperty("attributes");
+                var globalId = Guid.Parse(GeoServicesFeatureSync.GlobalIdFor(entries[index].Record));
+                Assert.Equal(objectIds[globalId], ReadLong(attributes, "objectid"));
+                Assert.Equal(globalId, Guid.Parse(attributes.GetProperty("globalid").GetString()!));
+                Assert.Equal(index + 1, ReadLong(attributes, "sync_version"));
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+            var cleanup = new GeoServicesFeatureSync(readHttp, preferGrpc: false);
+            foreach (var marker in markers)
+            {
+                foreach (var feature in (await QueryByNameAsync(readHttp, marker)).EnumerateArray())
+                {
+                    var deleted = await cleanup.DeleteAsync(ReadLong(feature.GetProperty("attributes"), "objectid"), Target);
+                    Assert.True(deleted.Success, deleted.Error);
+                }
+            }
+        }
+    }
+
+    private sealed class DropCommittedGrpcAddResponse() : DelegatingHandler(new HttpClientHandler())
+    {
+        public List<ApplyEditsRequest> Edits { get; } = [];
+        public ApplyEditsResponse? Committed { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal("/geospatial.v1.FeatureService/ApplyEdits", request.RequestUri?.AbsolutePath);
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal(HttpVersion.Version20, request.Version);
+            var content = Assert.IsAssignableFrom<HttpContent>(request.Content);
+            Assert.Equal("application/grpc", content.Headers.ContentType?.MediaType);
+            Edits.Add(ApplyEditsRequest.Parser.ParseFrom(Unframe(await content.ReadAsByteArrayAsync(ct))));
+
+            var response = await base.SendAsync(request, ct);
+            Assert.Equal(HttpVersion.Version20, response.Version);
+            if (!response.IsSuccessStatusCode)
+            {
+                return response;
+            }
+
+            var bytes = await response.Content.ReadAsByteArrayAsync(ct);
+            if (bytes.Length == 0 ||
+                !response.TrailingHeaders.TryGetValues("grpc-status", out var status) ||
+                !status.SequenceEqual(["0"]))
+            {
+                return response;
+            }
+
+            var receipt = ApplyEditsResponse.Parser.ParseFrom(Unframe(bytes));
+            if (receipt.AddResults.Count != Edits[^1].Adds.Count || receipt.AddResults.Any(result => !result.Success))
+            {
+                return response;
+            }
+
+            Committed = receipt;
+            response.Dispose();
+            throw new HttpRequestException("The committed Geo gRPC add receipt was lost.");
+        }
+
+        private static byte[] Unframe(byte[] frame)
+        {
+            Assert.True(frame.Length >= 5, "Expected a complete unary gRPC frame.");
+            Assert.Equal(0, (int)frame[0]);
+            Assert.Equal(frame.Length - 5, BinaryPrimitives.ReadInt32BigEndian(frame.AsSpan(1, 4)));
+            return frame[5..];
+        }
+    }
+
+    private sealed class ObserveRestEdits() : DelegatingHandler(new HttpClientHandler())
+    {
+        public int EditRequests { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                EditRequests++;
+            }
+
+            return base.SendAsync(request, ct);
+        }
+    }
+}

@@ -41,6 +41,7 @@ jobs:
     timeout-minutes: 60
     env:
       HONUA_E2E_HTTP_PORT: '5189'
+      HONUA_E2E_GRPC_PORT: '5190'
       HONUA_E2E_PUBLISH_NEXT_VERSION: '1'
       HONUA_E2E_PG_CONTAINER: honua-field-xlsform-pg
       MAESTRO_CLI_NO_ANALYTICS: '1'

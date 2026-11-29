@@ -10,8 +10,12 @@ seed_dir=$1/tests/seed
 db=(docker exec -i "$2" psql -X -v ON_ERROR_STOP=1 -U "$3" -d "$4")
 
 "${db[@]}" < "$seed_dir/mobile-offline-demo-v1.sql"
+# The compatibility seed does not project the editable layer's global-ID field
+# into Metadata v2. Declare it in the resource before the snapshot is hashed.
 sed -n '/^CREATE OR REPLACE FUNCTION honua\.seed_metadata_v2_compat_snapshot()/,/^\$\$;/p' \
-    "$seed_dir/client-compat-v1.sql" | "${db[@]}"
+    "$seed_dir/client-compat-v1.sql" |
+    sed "/'type', 'feature-dataset',/a\                    'editing', CASE WHEN layer_id = 68910 THEN jsonb_build_object('globalIdField', 'globalid', 'supportsAttachments', true) END," |
+    "${db[@]}"
 "${db[@]}" -1 -f - <<'SQL'
 UPDATE honua.services SET metadata = jsonb_set(metadata, '{accessPolicy,allowAnonymousWrite}', 'false')
 WHERE service_name = 'mobile_offline_demo';

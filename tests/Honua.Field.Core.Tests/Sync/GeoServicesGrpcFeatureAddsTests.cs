@@ -61,6 +61,7 @@ public class GeoServicesGrpcFeatureAddsTests
     [InlineData("chunk-invalid-progress")]
     [InlineData("checkpoint-io")]
     [InlineData("commit-unavailable")]
+    [InlineData("crash-before-commit")]
     public async Task Native_photo_restart_resumes_before_commit_and_verifies_after_commit(string fault)
     {
         var directory = Directory.CreateTempSubdirectory();
@@ -75,9 +76,10 @@ public class GeoServicesGrpcFeatureAddsTests
             var key = "";
             var offset = 0L;
             var commits = 0;
+            var publications = 0;
             var begins = 0;
-            var lists = 0;
             var restarting = false;
+            using var stop = new CancellationTokenSource();
             using var wire = new AttachmentWire((route, data) =>
             {
                 AttachmentUploadSession Session(long next) => new() { SessionId = "session", MaxChunkBytes = 2, NextOffsetBytes = next };
@@ -121,13 +123,23 @@ public class GeoServicesGrpcFeatureAddsTests
                         Assert.Equal("session", CommitAttachmentUploadRequest.Parser.ParseFrom(data).SessionId);
                         Assert.Equal(bytes.Length, offset);
                         Assert.Equal(OrdinaryPhotoState.NeedsVerification, persisted.State);
-                        return fault == "commit-unavailable"
-                            ? GrpcFailure(StatusCode.Unavailable, "Commit response lost.")
-                            : Reply(new CommitAttachmentUploadResponse { Attachment = Attachment() });
-                    case "ListAttachments":
-                        lists++;
-                        Assert.True(restarting);
-                        return Reply(new ListAttachmentsResponse { Attachments = { Attachment() } });
+                        Assert.Equal("session", persisted.NativeCommit?.SessionId);
+                        if (commits == 1)
+                        {
+                            publications++;
+                        }
+                        if (fault == "commit-unavailable" && !restarting)
+                        {
+                            return GrpcFailure(StatusCode.Unavailable, "Commit response lost.");
+                        }
+                        if (fault == "crash-before-commit" && commits == 1)
+                        {
+                            // Even a mismatched receipt on the first restart must keep the same session.
+                            var wrong = Attachment();
+                            wrong.Sha256 = ByteString.CopyFrom(new byte[32]);
+                            return Reply(new CommitAttachmentUploadResponse { Attachment = wrong });
+                        }
+                        return Reply(new CommitAttachmentUploadResponse { Attachment = Attachment() });
                     default:
                         throw new InvalidOperationException($"Unexpected attachment route {route}");
                 }
@@ -153,35 +165,88 @@ public class GeoServicesGrpcFeatureAddsTests
                     {
                         return Task.FromException(new IOException("Checkpoint write failed."));
                     }
-                    persisted = Assert.Single(current.OrdinaryPhotos);
+                    var metadata = Honua.Field.Core.Storage.RecordStoreJsonContext.Default.OrdinaryFeaturePhotoArray;
+                    persisted = Assert.Single(JsonSerializer.Deserialize(
+                        JsonSerializer.Serialize(current.OrdinaryPhotos.ToArray(), metadata), metadata)!);
+                    if (fault == "crash-before-commit" && !restarting)
+                    {
+                        stop.Cancel();
+                    }
                     return Task.CompletedTask;
-                });
+                }, restarting ? CancellationToken.None : stop.Token);
             }
 
             if (fault == "checkpoint-io")
             {
                 await Assert.ThrowsAsync<IOException>(Replay);
             }
+            else if (fault == "crash-before-commit")
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(Replay);
+            }
             else
             {
                 Assert.False(await Replay());
             }
-            var possiblyCommitted = fault == "commit-unavailable";
-            Assert.Equal(possiblyCommitted ? OrdinaryPhotoState.NeedsVerification : OrdinaryPhotoState.Pending, persisted.State);
-            Assert.Equal(possiblyCommitted ? 1 : 0, commits);
+            var staged = fault is "commit-unavailable" or "crash-before-commit";
+            Assert.Equal(staged ? OrdinaryPhotoState.NeedsVerification : OrdinaryPhotoState.Pending, persisted.State);
+            Assert.Equal(fault == "commit-unavailable" ? 1 : 0, commits);
+            Assert.Equal(staged, persisted.NativeCommit is not null);
 
             restarting = true;
+            if (staged)
+            {
+                File.Delete(Path.Combine(directory.FullName, name));
+            }
+            if (fault == "crash-before-commit")
+            {
+                Assert.False(await Replay());
+                Assert.Equal("session", persisted.NativeCommit?.SessionId);
+            }
             Assert.True(await Replay());
             Assert.Equal(OrdinaryPhotoState.Synced, persisted.State);
             Assert.Equal(99L, persisted.ServerAttachmentId);
-            Assert.Equal(possiblyCommitted ? 1 : 2, begins);
-            Assert.Equal(possiblyCommitted ? 1 : 0, lists);
-            Assert.Equal(1, commits);
+            Assert.Null(persisted.NativeCommit);
+            Assert.Equal(staged ? 1 : 2, begins);
+            Assert.Equal(staged ? 2 : 1, commits);
+            Assert.Equal(1, publications);
         }
         finally
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task Legacy_native_photo_marker_reconciles_through_listing_only()
+    {
+        byte[] hash = SHA256.HashData([1, 2, 3]);
+        var entry = new FieldRecordEntry(Site("legacy-photo"));
+        entry.MarkSynced("42");
+        entry.RestoreOrdinaryPhotos([new OrdinaryFeaturePhoto(
+            Guid.NewGuid(), "capture.jpg", "image/jpeg", "capture.jpg", Convert.ToHexString(hash),
+            Target, OrdinaryPhotoState.NeedsVerification)]);
+        var listRequests = 0;
+        using var wire = new AttachmentWire((route, data) =>
+        {
+            listRequests++;
+            Assert.Equal("ListAttachments", route);
+            Assert.Equal(42, ListAttachmentsRequest.Parser.ParseFrom(data).Parent.ObjectId);
+            return Reply(new ListAttachmentsResponse
+            {
+                Attachments =
+                {
+                    new AttachmentDescriptor { AttachmentId = 99, Name = "capture.jpg", Sha256 = ByteString.CopyFrom(hash) }
+                }
+            });
+        });
+        using var http = new HttpClient(wire);
+        var sync = new GeoServicesFeatureSync(http, nativeOnly: true);
+
+        Assert.True(await OrdinaryPhotoReplay.ReplayAsync(entry, sync, Target, "", _ => Task.CompletedTask));
+
+        Assert.Equal(99L, Assert.Single(entry.OrdinaryPhotos).ServerAttachmentId);
+        Assert.Equal(1, listRequests);
     }
 
     [Fact]

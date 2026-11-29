@@ -32,14 +32,16 @@ public static class OrdinaryPhotoReplay
 
             if (photo.State == OrdinaryPhotoState.NeedsVerification)
             {
-                var verifiedId = await sync.FindMatchingAttachmentAsync(objectId, photo, cancellationToken).ConfigureAwait(false);
+                var verifiedId = photo.NativeCommit is { } commit
+                    ? await sync.RecoverNativeAttachmentCommitAsync(objectId, photo, commit, cancellationToken).ConfigureAwait(false)
+                    : await sync.FindMatchingAttachmentAsync(objectId, photo, cancellationToken).ConfigureAwait(false);
                 if (verifiedId is null)
                 {
                     allSynced = false;
                     continue;
                 }
 
-                await entry.UpdateOrdinaryPhotoAsync(photo with { State = OrdinaryPhotoState.Synced, ServerAttachmentId = verifiedId }, persist).ConfigureAwait(false);
+                await entry.UpdateOrdinaryPhotoAsync(photo with { State = OrdinaryPhotoState.Synced, ServerAttachmentId = verifiedId, NativeCommit = null }, persist).ConfigureAwait(false);
                 continue;
             }
 
@@ -68,9 +70,9 @@ public static class OrdinaryPhotoReplay
             var held = photo with { State = OrdinaryPhotoState.NeedsVerification };
             var checkpointed = false;
             var result = await sync.AddAttachmentWithCheckpointAsync(objectId, path, photo.ContentType, target,
-                async () =>
+                async nativeCommit =>
                 {
-                    await entry.UpdateOrdinaryPhotoAsync(held, persist).ConfigureAwait(false);
+                    await entry.UpdateOrdinaryPhotoAsync(held with { NativeCommit = nativeCommit }, persist).ConfigureAwait(false);
                     checkpointed = true;
                 }, cancellationToken).ConfigureAwait(false);
             if (result.Success && result.ObjectId is > 0)

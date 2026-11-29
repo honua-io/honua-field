@@ -358,7 +358,7 @@ public sealed partial class GeoServicesFeatureSync
 
     private async Task<FeatureSyncResult> UploadNativeAttachmentAsync(
         GeoServicesTarget target, long objectId, string filePath, string? contentType,
-        Func<Task>? beforeCommit, CancellationToken cancellationToken)
+        Func<NativePhotoCommit?, Task>? beforeCommit, CancellationToken cancellationToken)
     {
         if (objectId <= 0 || GetNativeAddress(target) is not { } address)
         {
@@ -430,21 +430,14 @@ public sealed partial class GeoServicesFeatureSync
             if (beforeCommit is not null)
             {
                 checkpointing = true;
-                await beforeCommit().ConfigureAwait(false);
+                await beforeCommit(new NativePhotoCommit(session.SessionId, address, objectId, file.Length)).ConfigureAwait(false);
                 checkpointing = false;
             }
 
+            token.ThrowIfCancellationRequested();
             committing = true;
-            var receipt = await client.CommitAttachmentUploadAsync(new Native.CommitAttachmentUploadRequest
-            {
-                SessionId = session.SessionId,
-            }, token).ConfigureAwait(false);
-            return receipt.Attachment is { AttachmentId: > 0 } attachment
-                && StringComparer.Ordinal.Equals(attachment.Name, name)
-                && attachment.SizeBytes == file.Length
-                && attachment.Sha256.Span.SequenceEqual(hash)
-                ? FeatureSyncResult.Ok(attachment.AttachmentId)
-                : FeatureSyncResult.Fail("The server did not confirm the expected attachment.");
+            return await CommitNativeAttachmentAsync(client, session.SessionId, name, file.Length,
+                Convert.ToHexString(hash), token).ConfigureAwait(false);
         }
         catch (HonuaGrpcException ex) when (!checkpointing)
         {
@@ -461,6 +454,51 @@ public sealed partial class GeoServicesFeatureSync
         {
             return FeatureSyncResult.Fail("The captured attachment could not be read.");
         }
+    }
+
+    internal async Task<long?> RecoverNativeAttachmentCommitAsync(
+        long objectId, OrdinaryFeaturePhoto photo, NativePhotoCommit commit, CancellationToken cancellationToken)
+    {
+        if (!_nativeOnly || objectId <= 0 || commit.ObjectId != objectId
+            || string.IsNullOrWhiteSpace(commit.SessionId) || commit.SizeBytes < 0
+            || GetNativeAddress(photo.Target) is not { } address || address != commit.Address)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var deadline = UploadDeadline.Start(commit.SizeBytes, cancellationToken);
+            using var channel = OpenNativeChannel(address);
+            using var client = CreateNativeClient(channel);
+            var result = await CommitNativeAttachmentAsync(client, commit.SessionId, photo.FileName,
+                commit.SizeBytes, photo.Sha256, deadline.Token).ConfigureAwait(false);
+            return result.ObjectId;
+        }
+        catch (HonuaGrpcException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return null;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<FeatureSyncResult> CommitNativeAttachmentAsync(
+        HonuaGrpcClient client, string sessionId, string name, long sizeBytes, string hash, CancellationToken cancellationToken)
+    {
+        var receipt = await client.CommitAttachmentUploadAsync(new Native.CommitAttachmentUploadRequest
+        {
+            SessionId = sessionId,
+        }, cancellationToken).ConfigureAwait(false);
+        return receipt.Attachment is { AttachmentId: > 0 } attachment
+            && StringComparer.Ordinal.Equals(attachment.Name, name)
+            && attachment.SizeBytes == sizeBytes
+            && MatchesPhotoHash(attachment.Sha256.Span, hash)
+            ? FeatureSyncResult.Ok(attachment.AttachmentId)
+            : FeatureSyncResult.Fail("The server did not confirm the expected attachment.");
     }
 
     private static Native.AttachmentParent AttachmentParent(GeoServicesTarget target, long objectId) => new()

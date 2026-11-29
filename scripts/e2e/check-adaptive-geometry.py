@@ -280,9 +280,29 @@ def run(device, directory, serial):
         check(not failures, "Could not restore Android settings. See adaptive-geometry.json")
 
 
-def check_saved_snap(device, directory):
+def read_draft_location(device, directory):
+    def read(root):
+        for node in root.iter("node"):
+            if node.get("package") != PACKAGE:
+                continue
+            match = re.match(r"^(-?\d+\.\d{5}),\s*(-?\d+\.\d{5})(?:\s|$)", node.get("text", ""))
+            if match and Android.bounds(node):
+                latitude, longitude = map(float, match.groups())
+                return {"coordinates": [longitude, latitude], "label": node.get("text")}
+        return None
+
+    location = device.screen(read, "persisted GPS point on the reopened offline draft")
+    (directory / "draft-location.json").write_text(json.dumps(location) + "\n")
+
+
+def check_saved_snap(device, directory, draft_location):
     """Use the published journey's persisted GPS point while its endpoint is offline."""
-    report = {"target": [-157.81, 21.31]}
+    report = {"target": draft_location["coordinates"], "persistedDraftLabel": draft_location["label"], "taps": []}
+
+    def matches_draft(point):
+        # Android displays the persisted draft location to five decimal places.
+        return all(math.isclose(actual, expected, rel_tol=0, abs_tol=0.000005)
+                   for actual, expected in zip(point, report["target"], strict=True))
     try:
         device.tap("Geometry")
 
@@ -298,14 +318,13 @@ def check_saved_snap(device, directory):
         def tap_near_center():
             left, top, right, bottom = device.screen(
                 lambda root: node_bounds(root, "Geometry drawing area", "GeometryCanvas"), "Geometry canvas")
-            device.shell("input", "tap", str((left + right) // 2 + 8), str((top + bottom) // 2))
+            tap = ((left + right) // 2 + 8, (top + bottom) // 2)
+            report["taps"].append({"point": tap, "canvas": (left, top, right, bottom)})
+            device.shell("input", "tap", *map(str, tap))
 
         tap_near_center()
         device.element("Point: 1 vertex(es) ✓")
         report["withoutSnapping"] = captured_geometry(device, "Point")["coordinates"]
-        check(any(not math.isclose(actual, expected, rel_tol=0, abs_tol=1e-6)
-                  for actual, expected in zip(report["withoutSnapping"], report["target"], strict=True)),
-              "Unsnapped tap did not resolve away from the target")
         device.tap("Undo")
         device.element("Point: 0 vertex(es)")
         device.tap("Enable snapping")
@@ -314,9 +333,9 @@ def check_saved_snap(device, directory):
         device.element("Snapped to a saved inspection point.")
         snapshot(device, directory, "offline-saved-point-snap")
         report["withSnapping"] = captured_geometry(device, "Point")["coordinates"]
-        check(all(math.isclose(actual, expected, rel_tol=0, abs_tol=1e-6)
-                  for actual, expected in zip(report["withSnapping"], report["target"], strict=True)),
-              "Captured point did not match the saved inspection location")
+        check(report["taps"][0] == report["taps"][1], "Snapped and unsnapped taps used different screen positions")
+        check(not matches_draft(report["withoutSnapping"]), "Unsnapped tap did not resolve away from the saved point")
+        check(matches_draft(report["withSnapping"]), "Snapped export did not match the reopened draft GPS label")
         device.tap("Undo")
         device.element("Point: 0 vertex(es)")
         device.tap("Sync")
@@ -324,6 +343,7 @@ def check_saved_snap(device, directory):
         report["passed"] = True
     except (RuntimeError, ValueError, subprocess.SubprocessError) as error:
         report.update(passed=False, error=str(error))
+        print(json.dumps(report), flush=True)
         raise
     finally:
         (directory / "offline-saved-point-snap.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -333,12 +353,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("serial")
     parser.add_argument("artifacts", type=Path)
-    parser.add_argument("--saved-snap-only", action="store_true", help="Check the offline published journey’s saved GPS point")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--saved-snap-target", type=Path, help="Check snapping against the offline draft location report")
+    mode.add_argument("--read-draft-location", action="store_true", help="Read the currently displayed persisted GPS point")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
     device = Android(os.environ.get("ADB", "adb"), args.serial)
-    if args.saved_snap_only:
-        check_saved_snap(device, args.artifacts)
+    if args.read_draft_location:
+        read_draft_location(device, args.artifacts)
+    elif args.saved_snap_target:
+        check_saved_snap(device, args.artifacts, json.loads(args.saved_snap_target.read_text()))
     else:
         run(device, args.artifacts, args.serial)
 

@@ -32,6 +32,7 @@ def main():
     parser.add_argument("--longitude", type=float, required=True)
     parser.add_argument("--latitude", type=float, required=True)
     parser.add_argument("--attachment", type=Path, required=True)
+    parser.add_argument("--snap-report", type=Path, help="Compare the accepted point with the offline snapped export")
     parser.add_argument("--report", type=Path, help="Write verified server readback evidence as JSON")
     parser.add_argument("--api-key-file", type=Path)
     parser.add_argument("--db-container", default=os.environ.get("HONUA_E2E_PG_CONTAINER", "honua-field-xlsform-pg"))
@@ -112,6 +113,14 @@ def main():
     """, check=True, text=True, stdout=subprocess.PIPE).stdout.splitlines()
     require([json.loads(row) for row in receipts] == [[args.form, version]],
             "Expected one accepted receipt for the captured form and version")
+    if args.snap_report:
+        snap = json.loads(args.snap_report.read_text(encoding="utf-8"))
+        snap["serverReadback"] = [geometry["x"], geometry["y"]]
+        if not all(math.isclose(actual, expected, rel_tol=0, abs_tol=1e-8)
+                   for actual, expected in zip(snap["withSnapping"], snap["serverReadback"], strict=True)):
+            snap.update(passed=False, error="Snapped export did not match the accepted server feature")
+        args.snap_report.write_text(json.dumps(snap, indent=2) + "\n", encoding="utf-8")
+        require(snap["passed"], f"{snap.get('error')}. See {args.snap_report}")
     if args.report:
         evidence = {
             "formId": args.form, "formVersion": version, "featureId": object_id,

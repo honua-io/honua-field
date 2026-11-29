@@ -1,0 +1,5 @@
+# Wheels for the ubuntu-24.04 Android gate (CPython 3.12, x86_64).
+geospatial-grpc==1.5.0 --hash=sha256:534a11c70bbe47dd59dd37538bfac96af52990f9ccf262023c85047f643dcc8a
+grpcio==1.85.4 --hash=sha256:f279c333de857630e12ce2751672cb0825d1df2f6f2ec209d0d40f86a26e4ac3
+protobuf==7.36.2 --hash=sha256:89f23aa53c24553a2416fd4fd1ec06f74fa42b14b546d8883128813f775bbfd2
+typing_extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8

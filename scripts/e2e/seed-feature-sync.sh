@@ -9,7 +9,13 @@ fi
 seed_dir=$1/tests/seed
 db=(docker exec -i "$2" psql -X -v ON_ERROR_STOP=1 -U "$3" -d "$4")
 
-"${db[@]}" < "$seed_dir/mobile-offline-demo-v1.sql"
+# The native edit gate requires a UUID identity index. Preserve the seed rows
+# and their object IDs, supplying fixed UUIDs in place of the legacy text IDs.
+sed \
+    -e 's/mobile-offline-site-create-anchor/68910000-0000-4000-8000-000000000001/g' \
+    -e 's/mobile-offline-site-conflict/68910000-0000-4000-8000-000000000002/g' \
+    -e 's/mobile-offline-site-delete/68910000-0000-4000-8000-000000000003/g' \
+    "$seed_dir/mobile-offline-demo-v1.sql" | "${db[@]}"
 # The compatibility seed does not project the editable layer's global-ID field
 # into Metadata v2. Declare it in the resource before the snapshot is hashed.
 sed -n '/^CREATE OR REPLACE FUNCTION honua\.seed_metadata_v2_compat_snapshot()/,/^\$\$;/p' \
@@ -49,4 +55,22 @@ INSERT INTO honua.service_layers (service_name, layer_id, layer_order)
 VALUES ('mobile_offline_demo', 68930, 2);
 
 SELECT honua.seed_metadata_v2_compat_snapshot();
+-- Verify the Server metadata activation provisioned the expected indexes.
+DO $$
+DECLARE
+    fixture_layer integer;
+BEGIN
+    FOREACH fixture_layer IN ARRAY ARRAY[68910, 68930] LOOP
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_index i
+            JOIN pg_class c ON c.oid = i.indexrelid
+            WHERE i.indrelid = to_regclass('features')
+              AND c.relname = 'idx_features_gid_' || md5(fixture_layer::text || ':globalid')
+              AND i.indisunique AND i.indisvalid AND i.indisready
+        ) THEN
+            RAISE EXCEPTION 'Metadata activation did not provision the GlobalID index for layer %', fixture_layer;
+        END IF;
+    END LOOP;
+END;
+$$;
 SQL

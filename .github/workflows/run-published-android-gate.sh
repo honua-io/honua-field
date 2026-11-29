@@ -104,6 +104,12 @@ package=io.honua.collect
 apk="$RUNNER_TEMP/honua-field.apk"
 failed=0
 
+# A Pixel Launcher ANR can leave a system dialog above Field even after Field
+# launches successfully. Stop only Launcher so Field's own error dialogs
+# remain visible. The test flows launch Field directly through ADB or Maestro.
+launcher_package=com.google.android.apps.nexuslauncher
+"${adb_device[@]}" shell am force-stop "$launcher_package"
+
 fail_gate() {
     echo "::error::$1" >&2
     failed=1
@@ -117,7 +123,8 @@ prepare_candidate_check() {
         [[ $output == Success ]] &&
         "${adb_device[@]}" reverse --remove-all &&
         "${adb_device[@]}" shell wm size "$size" &&
-        "${adb_device[@]}" shell wm density "$density"
+        "${adb_device[@]}" shell wm density "$density" &&
+        "${adb_device[@]}" shell am force-stop "$launcher_package"
 }
 
 # Upgrade phases depend on the preceding phase. Leave historical data intact
@@ -214,13 +221,9 @@ PYTEST
     then
         fail_gate "Live feature sync integration evidence is incomplete"
     fi
-    # Suppress launcher ANR dialogs on the disposable emulator before using the gallery.
     if ! "$workspace/scripts/e2e/create-fixture-worker.sh" "http://127.0.0.1:$HONUA_E2E_HTTP_PORT" "$working_dir/admin-key" \
             "mobile_offline_demo/Offline Field Sites" "$working_dir/ordinary-worker-key" ||
         ! prepare_candidate_check 822x1782 320 ||
-        ! "${adb_device[@]}" shell settings put global hide_error_dialogs 1 ||
-        ! "${adb_device[@]}" shell settings put secure anr_show_background 0 ||
-        ! "${adb_device[@]}" shell am force-stop com.google.android.apps.nexuslauncher ||
         ! python3 "$workspace/scripts/e2e/run-ordinary-photo-android.py" "$serial" "$report_root/ordinary-photo" \
             "$working_dir/ordinary-worker-key" --server-log "$HONUA_E2E_SERVER_STATE/server.log"; then
         fail_gate "Installed Android offline feature photo replay failed"

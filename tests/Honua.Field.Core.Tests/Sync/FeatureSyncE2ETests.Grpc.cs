@@ -38,8 +38,8 @@ public partial class FeatureSyncE2ETests
         using var rest = new ObserveRestEdits();
         using var restHttp = Authed(rest);
         using var readHttp = Authed();
-        var sync = new GeoServicesFeatureSync(restHttp, grpcHttp: grpcHttp,
-            grpcDevelopmentBaseAddress: new Uri(GrpcServerUrl!));
+        var sync = new GeoServicesFeatureSync(restHttp, retryPolicy: FeatureSyncRetryPolicy.None,
+            grpcHttp: grpcHttp, grpcDevelopmentBaseAddress: new Uri(GrpcServerUrl!));
         var records = Enumerable.Range(0, 3)
             .Select(_ => Site(Marker(), record => record.Location = new FieldGeoPoint(47, -122)))
             .ToArray();
@@ -56,10 +56,28 @@ public partial class FeatureSyncE2ETests
         }
 
         Assert.Empty(wire.Edits);
-        Assert.Equal(2, rest.EditRequests);
+        Assert.Collection(rest.Edits,
+            singleEdit => AssertProjectedLayerEdit(singleEdit, expectedAdds: 1),
+            batchEdit => AssertProjectedLayerEdit(batchEdit, expectedAdds: 2));
+
         using var persisted = JsonDocument.Parse(await readHttp.GetStringAsync(
             $"{target.QueryUrl}?f=json&where=1%3D1&returnCountOnly=true"));
         Assert.Equal(0, persisted.RootElement.GetProperty("count").GetInt32());
+
+        void AssertProjectedLayerEdit((Uri Url, string Form) edit, int expectedAdds)
+        {
+            Assert.Equal(new Uri(target.ApplyEditsUrl).AbsolutePath, edit.Url.AbsolutePath);
+            var adds = Assert.Single(edit.Form.Split('&'), entry => entry.StartsWith("adds=", StringComparison.Ordinal));
+            using var features = JsonDocument.Parse(WebUtility.UrlDecode(adds["adds=".Length..]));
+            Assert.Equal(expectedAdds, features.RootElement.GetArrayLength());
+            foreach (var feature in features.RootElement.EnumerateArray())
+            {
+                var geometry = feature.GetProperty("geometry");
+                Assert.Equal(-122, geometry.GetProperty("x").GetDouble());
+                Assert.Equal(47, geometry.GetProperty("y").GetDouble());
+                Assert.Equal(4326, geometry.GetProperty("spatialReference").GetProperty("wkid").GetInt32());
+            }
+        }
     }
 
     private static async Task VerifyGeoGrpcLostReceiptAsync(int rowCount, bool useBatch)
@@ -107,7 +125,7 @@ public partial class FeatureSyncE2ETests
                 await store.SaveAsync(entry);
             }
 
-            Assert.Equal(0, await OpenCenter(store, entries).SyncAsync());
+            var acknowledged = await OpenCenter(store, entries).SyncAsync();
             var request = Assert.Single(wire.Edits);
             Assert.Equal(ServiceId, request.ServiceId);
             Assert.Equal(LayerId, request.LayerId);
@@ -117,7 +135,9 @@ public partial class FeatureSyncE2ETests
             Assert.Equal(rowCount, request.Adds.Count);
             Assert.Empty(request.Updates);
             Assert.Empty(request.Deletes);
-            var response = Assert.IsType<ApplyEditsResponse>(wire.Committed);
+            Assert.True(wire.Committed is not null, wire.ResponseOutcome);
+            var response = wire.Committed;
+            Assert.Equal(0, acknowledged);
             Assert.Equal(rowCount, response.AddResults.Count);
             var objectIds = new Dictionary<Guid, long>();
             for (var index = 0; index < rowCount; index++)
@@ -142,7 +162,7 @@ public partial class FeatureSyncE2ETests
 
             Assert.Equal(0, await OpenCenter(reopened, held).SyncAsync());
             Assert.Single(wire.Edits);
-            Assert.Equal(0, rest.EditRequests);
+            Assert.Empty(rest.Edits);
             for (var index = 0; index < rowCount; index++)
             {
                 var feature = Assert.Single((await QueryByNameAsync(readHttp, markers[index])).EnumerateArray());
@@ -172,6 +192,7 @@ public partial class FeatureSyncE2ETests
     {
         public List<ApplyEditsRequest> Edits { get; } = [];
         public ApplyEditsResponse? Committed { get; private set; }
+        public string ResponseOutcome { get; private set; } = "No gRPC response received.";
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -182,23 +203,51 @@ public partial class FeatureSyncE2ETests
             Assert.Equal("application/grpc", content.Headers.ContentType?.MediaType);
             Edits.Add(ApplyEditsRequest.Parser.ParseFrom(Unframe(await content.ReadAsByteArrayAsync(ct))));
 
-            var response = await base.SendAsync(request, ct);
-            Assert.Equal(HttpVersion.Version20, response.Version);
-            if (!response.IsSuccessStatusCode)
+            HttpResponseMessage response;
+            try
             {
-                return response;
+                response = await base.SendAsync(request, ct);
+            }
+            catch (HttpRequestException exception)
+            {
+                ResponseOutcome = $"gRPC request failed before response headers ({exception.HttpRequestError}).";
+                throw;
             }
 
+            Assert.Equal(HttpVersion.Version20, response.Version);
+            ResponseOutcome = $"HTTP {(int)response.StatusCode}.";
             var bytes = await response.Content.ReadAsByteArrayAsync(ct);
-            if (bytes.Length == 0 ||
-                !response.TrailingHeaders.TryGetValues("grpc-status", out var status) ||
-                !status.SequenceEqual(["0"]))
+            var status = ResponseHeader(response, "grpc-status", out var statusSource);
+            var message = ResponseHeader(response, "grpc-message", out var messageSource);
+            ResponseOutcome += $" gRPC status {Diagnostic(status)}{statusSource}, {bytes.Length} response bytes.";
+            if (message is not null)
+            {
+                ResponseOutcome += $" gRPC message {Diagnostic(Uri.UnescapeDataString(message))}{messageSource}.";
+            }
+
+            if (!response.IsSuccessStatusCode || status != "0" || bytes.Length == 0)
             {
                 return response;
             }
 
             var receipt = ApplyEditsResponse.Parser.ParseFrom(Unframe(bytes));
-            if (receipt.AddResults.Count != Edits[^1].Adds.Count || receipt.AddResults.Any(result => !result.Success))
+            ResponseOutcome += $" Received {receipt.AddResults.Count} of {Edits[^1].Adds.Count} add results.";
+            if (receipt.Error is { } error)
+            {
+                ResponseOutcome += $" Edit error {error.Code}: {Diagnostic(error.Message)}.";
+            }
+
+            for (var index = 0; index < receipt.AddResults.Count; index++)
+            {
+                var result = receipt.AddResults[index];
+                if (!result.Success || result.Error is not null)
+                {
+                    ResponseOutcome += $" Add result {index + 1}: {result.Error?.Code}, {Diagnostic(result.Error?.Message)}.";
+                }
+            }
+
+            if (receipt.Error is not null || receipt.AddResults.Count != Edits[^1].Adds.Count ||
+                receipt.AddResults.Any(result => !result.Success || result.Error is not null))
             {
                 return response;
             }
@@ -206,6 +255,40 @@ public partial class FeatureSyncE2ETests
             Committed = receipt;
             response.Dispose();
             throw new HttpRequestException("The committed Geo gRPC add receipt was lost.");
+        }
+
+        private static string? ResponseHeader(HttpResponseMessage response, string name, out string source)
+        {
+            if (response.TrailingHeaders.TryGetValues(name, out var trailers))
+            {
+                source = " (trailers)";
+                return trailers.SingleOrDefault();
+            }
+
+            if (response.Headers.TryGetValues(name, out var headers))
+            {
+                source = " (headers)";
+                return headers.SingleOrDefault();
+            }
+
+            source = string.Empty;
+            return null;
+        }
+
+        private static string Diagnostic(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return "(absent)";
+            }
+
+            if (!string.IsNullOrWhiteSpace(ApiKey))
+            {
+                value = value.Replace(ApiKey, "[redacted]", StringComparison.Ordinal)
+                    .Replace(Uri.EscapeDataString(ApiKey), "[redacted]", StringComparison.Ordinal);
+            }
+
+            return new string(value.Take(240).Select(ch => char.IsControl(ch) ? ' ' : ch).ToArray());
         }
 
         private static byte[] Unframe(byte[] frame)
@@ -219,16 +302,17 @@ public partial class FeatureSyncE2ETests
 
     private sealed class ObserveRestEdits() : DelegatingHandler(new HttpClientHandler())
     {
-        public int EditRequests { get; private set; }
+        public List<(Uri Url, string Form)> Edits { get; } = [];
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             if (request.Method == HttpMethod.Post)
             {
-                EditRequests++;
+                var content = Assert.IsAssignableFrom<HttpContent>(request.Content);
+                Edits.Add((request.RequestUri!, await content.ReadAsStringAsync(ct)));
             }
 
-            return base.SendAsync(request, ct);
+            return await base.SendAsync(request, ct);
         }
     }
 }

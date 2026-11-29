@@ -190,12 +190,49 @@ fi
 # the published-workbook flows have finished exercising historical versions.
 if "$workspace/scripts/e2e/seed-feature-sync.sh" "$candidate" "$container" postgres honua &&
     Licensing__DevGrantEdition=Pro "$HONUA_E2E_RESTART_SERVER_COMMAND"; then
+    feature_sync_log_offset=$(wc -c < "$working_dir/server.log")
     if ! HONUA_E2E_SERVER="http://127.0.0.1:${HONUA_E2E_HTTP_PORT:?}" \
         HONUA_E2E_GRPC_SERVER="http://127.0.0.1:${HONUA_E2E_GRPC_PORT:?}" HONUA_E2E_APIKEY="$(cat "$working_dir/admin-key")" \
         "$RUNNER_TEMP/field-dotnet/dotnet" test "$workspace/tests/Honua.Field.Core.Tests" -c Release --no-build --no-restore \
         --filter FullyQualifiedName~FeatureSyncE2ETests --logger 'trx;LogFileName=feature-sync.trx' \
         --results-directory "$report_root/feature-sync"; then
         fail_gate "Live feature sync integration tests failed"
+        python3 - "$working_dir" "$feature_sync_log_offset" "$report_root/feature-sync/server-diagnostics.log" <<'PYLOG'
+from collections import deque
+from pathlib import Path
+import re
+import sys
+from urllib.parse import quote, quote_plus
+
+state, offset, output = Path(sys.argv[1]), int(sys.argv[2]), Path(sys.argv[3])
+secrets = set()
+for name in ("admin-key", "master-key", "encryption-salt", "worker-key", "ordinary-worker-key"):
+    file = state / name
+    if file.exists() and (value := file.read_text().strip()):
+        secrets.update((value, quote(value, safe=""), quote_plus(value, safe="")))
+for line in (state / "postgres.env").read_text().splitlines():
+    if (match := re.fullmatch(r"POSTGRES_PASSWORD=(.*)", line)):
+        value = match[1].strip("'\"")
+        if value:
+            secrets.update((value, quote(value, safe=""), quote_plus(value, safe="")))
+for value in tuple(secrets):
+    secrets.add(re.sub(r"%[0-9A-F]{2}", lambda match: match[0].lower(), value))
+
+relevant = re.compile(r"/geospatial\.v1\.FeatureService/ApplyEdits|Grpc\.AspNetCore|HonuaFeatureService|\b(?:WRN|ERR|FTL|Error|Exception)\b")
+diagnostics = deque(maxlen=200)
+redactions = sorted(secrets, key=len, reverse=True)
+with (state / "server.log").open("rb") as log:
+    log.seek(offset)
+    for raw in log:
+        line = raw.decode(errors="replace").rstrip()
+        if relevant.search(line):
+            for value in redactions:
+                line = line.replace(value, "[REDACTED]")
+            diagnostics.append(line[:1500])
+
+output.parent.mkdir(parents=True, exist_ok=True)
+output.write_text("".join(line + "\n" for line in diagnostics))
+PYLOG
     elif ! python3 - "$report_root/feature-sync/feature-sync.trx" <<'PYTEST'
 import sys
 import xml.etree.ElementTree as ET

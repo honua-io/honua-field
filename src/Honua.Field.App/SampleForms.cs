@@ -73,6 +73,8 @@ public static class SampleForms
                     new FormField { FieldId = "assigned_to", Label = "Assigned to", Type = FormFieldType.Text },
                     new FormField { FieldId = "notes", Label = "Notes", Type = FormFieldType.Text },
                     new FormField { FieldId = "photo", Label = "Photo", Type = FormFieldType.Photo },
+                    new FormField { FieldId = "signature", Label = "Signature", Type = FormFieldType.Signature },
+                    new FormField { FieldId = "location", Label = "Location", Type = FormFieldType.Location },
                 ],
             },
         ],

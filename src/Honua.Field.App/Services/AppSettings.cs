@@ -47,6 +47,9 @@ public sealed record AppSettings
     /// <summary>Optional alternate HTTP/2 port for a loopback development server.</summary>
     public Uri? GrpcDevelopmentBaseAddress { get; init; }
 
+    /// <summary>Whether Android automatically replays pending ordinary records.</summary>
+    public bool AndroidOutboxSyncEnabled { get; init; } = true;
+
     /// <summary>The server base address.</summary>
     public Uri BaseUri => new(ServerBaseUrl);
 
@@ -169,6 +172,8 @@ public sealed record AppSettings
                 {
                     ServerBaseUrl = endpoint.AbsoluteUri,
                     GrpcDevelopmentBaseAddress = grpcDevelopmentAddress,
+                    AndroidOutboxSyncEnabled = server.TryGetProperty("androidOutboxSync", out var backgroundSync)
+                        && backgroundSync.ValueKind == JsonValueKind.True,
                     RelatedFormLayers = ReadRelatedFormLayers(server),
                     FormId = server.TryGetProperty("formId", out var id) ? id.GetString() ?? settings.FormId : settings.FormId,
                 };

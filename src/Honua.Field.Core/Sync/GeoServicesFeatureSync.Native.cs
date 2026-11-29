@@ -344,6 +344,11 @@ public sealed partial class GeoServicesFeatureSync
             return null;
         }
 
+        if (_nativeReplay?.MatchesContext() == false)
+        {
+            return null;
+        }
+
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(_signedDownloadHttp.Timeout);
         using var download = await _signedDownloadHttp.GetAsync(

@@ -83,7 +83,7 @@ public static class OrdinaryPhotoReplay
             {
                 if (checkpointed && result.DefinitiveEditRejection)
                 {
-                    await entry.UpdateOrdinaryPhotoAsync(photo, persist).ConfigureAwait(false);
+                    await entry.UpdateOrdinaryPhotoAsync(photo, persist, restorePending: true).ConfigureAwait(false);
                 }
 
                 allSynced = false;

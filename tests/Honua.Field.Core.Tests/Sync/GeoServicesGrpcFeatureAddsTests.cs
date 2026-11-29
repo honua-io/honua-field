@@ -47,7 +47,11 @@ public class GeoServicesGrpcFeatureAddsTests
         var checkpoints = 0;
         using var wire = new EditWire((request, _) => Reply(new ApplyEditsResponse
         {
-            AddResults = { request.Adds.Select((_, index) => new EditResult { Success = true, ObjectId = 401 + index }) },
+            AddResults =
+            {
+                request.Adds.Select((feature, index) => new EditResult
+                    { Success = true, ObjectId = 401 + index, GlobalId = feature.GlobalId }),
+            },
         }), nativeWkid: 4326);
         var auth = new AuthHeaderHandler(sessions, _ =>
         {

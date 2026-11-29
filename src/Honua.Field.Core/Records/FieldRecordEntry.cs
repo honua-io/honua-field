@@ -342,7 +342,9 @@ public sealed class FieldRecordEntry
     }
 
     /// <summary>Changes an attachment checkpoint while preserving its captured evidence and target.</summary>
-    public void UpdateOrdinaryPhoto(OrdinaryFeaturePhoto photo)
+    public void UpdateOrdinaryPhoto(OrdinaryFeaturePhoto photo) => UpdateOrdinaryPhoto(photo, restorePending: false);
+
+    private void UpdateOrdinaryPhoto(OrdinaryFeaturePhoto photo, bool restorePending)
     {
         ArgumentNullException.ThrowIfNull(photo);
         var existing = OrdinaryPhotos.SingleOrDefault(item => item.Id == photo.Id);
@@ -361,7 +363,9 @@ public sealed class FieldRecordEntry
             && (photo.State != OrdinaryPhotoState.NeedsVerification || string.IsNullOrWhiteSpace(commit.SessionId)
                 || commit.Address is not { IsAbsoluteUri: true } || commit.ObjectId <= 0 || commit.SizeBytes < 0))
             || (existing.NativeCommit is not null && existing.NativeCommit != photo.NativeCommit
-                && photo.State != OrdinaryPhotoState.Synced)
+                && photo.State != OrdinaryPhotoState.Synced
+                && !(restorePending && existing.State == OrdinaryPhotoState.NeedsVerification
+                    && photo.State == OrdinaryPhotoState.Pending && photo.NativeCommit is null))
             || (existing.State == OrdinaryPhotoState.Synced && existing != photo))
         {
             throw new ArgumentException("The photo checkpoint or attachment receipt is invalid.", nameof(photo));
@@ -370,11 +374,12 @@ public sealed class FieldRecordEntry
         OrdinaryPhotos = Array.AsReadOnly(OrdinaryPhotos.Select(item => item.Id == photo.Id ? photo : item).ToArray());
     }
 
-    internal async Task UpdateOrdinaryPhotoAsync(OrdinaryFeaturePhoto photo, Func<FieldRecordEntry, Task> persist)
+    internal async Task UpdateOrdinaryPhotoAsync(OrdinaryFeaturePhoto photo, Func<FieldRecordEntry, Task> persist,
+        bool restorePending = false)
     {
         var previousPhotos = OrdinaryPhotos;
         var previousPersistedPhotos = PersistedOrdinaryPhotos;
-        UpdateOrdinaryPhoto(photo);
+        UpdateOrdinaryPhoto(photo, restorePending);
         try
         {
             await persist(this).ConfigureAwait(false);

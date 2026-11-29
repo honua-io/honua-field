@@ -24,7 +24,7 @@ public sealed class OrdinaryReplayRequest(string principal, string nativeOrigin,
     internal void Reject()
     {
         WasBlocked = true;
-        throw new PublishedReplayIdentityException();
+        throw new HttpRequestException("Reconnect to the original layer and sign in with the original account before syncing.");
     }
 
     internal Task CheckpointAsync(HttpRequestMessage request)

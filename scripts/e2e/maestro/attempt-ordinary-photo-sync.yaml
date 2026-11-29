@@ -1,0 +1,9 @@
+appId: io.honua.collect
+---
+- tapOn: Sync now
+- extendedWaitUntil:
+    visible:
+      text: Sync now
+      enabled: true
+    timeout: 120000
+- assertVisible: 'Outbox 1 · Conflicts 0 · Sent 0 · Failed 0'

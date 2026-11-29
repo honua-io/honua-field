@@ -9,10 +9,13 @@ from pathlib import Path
 import re
 import runpy
 import subprocess
+import tempfile
 import time
 from urllib.parse import unquote, urlencode
 from urllib.request import Request, urlopen
 import uuid
+
+from native_upload_fault import NativeUploadFault, prepare_capture, verify_resume
 
 helpers = runpy.run_path(str(Path(__file__).with_name("run-installed-published-android-upgrade.py")))
 Android, PACKAGE = helpers["Android"], helpers["PACKAGE"]
@@ -127,7 +130,7 @@ def edit_transport(server_log, offset, oracle_agent, oracle_host, feature_id, at
     }
 
 
-def verify_transport(transport):
+def verify_transport(transport, resume_events=None):
     check(transport["geoServicesOracleCountsMatch"], "Expected exactly seven successful REST oracle GETs")
     check(not transport["geoServicesUnexpectedRequests"], "Unexpected GeoServices traffic in fixture server log")
     expected = {"method": "POST", "httpStatus": 200, "protocol": "HTTP/2"}
@@ -137,6 +140,22 @@ def verify_transport(transport):
         requests = request_log[operation]
         check(requests and all(request == expected for request in requests),
               f"Expected successful native {operation} requests over HTTP/2")
+    if resume_events is not None:
+        accepted = Counter(event["operation"] for event in resume_events)
+        check(all(len(request_log[operation]) == accepted[operation] for operation in NATIVE_OPERATIONS),
+              "Server request counts differ from the accepted upload trace")
+
+
+
+def wait_for_withheld_replies(proxy, expected):
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        withheld = [event["operation"] for event in proxy.events() if event["withheld"]]
+        if withheld == expected:
+            return
+        check(withheld == expected[:len(withheld)], f"Unexpected withheld replies: {withheld}")
+        time.sleep(0.25)
+    raise RuntimeError(f"Timed out waiting for withheld native replies: {expected}")
 
 
 def main():
@@ -146,6 +165,7 @@ def main():
     parser.add_argument("key_file", type=Path)
     parser.add_argument("--server-log", type=Path, required=True,
                         help="Append-only console log of the dedicated Development fixture")
+    parser.add_argument("--resumable", action="store_true", help="Withhold accepted native chunk and commit replies")
     args = parser.parse_args()
     args.report.mkdir(parents=True, exist_ok=True)
     device = Android(os.environ.get("ADB", "adb"), args.serial)
@@ -170,11 +190,17 @@ def main():
     check(has_override == "no",
           "Start with a freshly cleared app sandbox")
     args.phase = "offline capture"
+    proxy = None
     try:
         subprocess.run([*device.command, "shell", f"run-as {PACKAGE} sh -c 'mkdir -p files && cat > {override}'"],
                        input=json.dumps(settings), text=True, check=True, timeout=15)
         set_airplane_mode(device, True)
-        run_flow(args, 1, "capture-ordinary-photo", INSPECTION_NAME=marker)
+        if args.resumable:
+            with tempfile.TemporaryDirectory() as capture:
+                prepare_capture(capture)
+                run_flow(args, 1, "capture-ordinary-photo", flow_dir=Path(capture), INSPECTION_NAME=marker)
+        else:
+            run_flow(args, 1, "capture-ordinary-photo", INSPECTION_NAME=marker)
         stop(device)
         args.phase = "offline reopen"
         run_flow(args, 2, "verify-outbox")
@@ -184,21 +210,46 @@ def main():
         check(photo.startswith(b"\xff\xd8"), "Private capture is not a JPEG")
         readback(layer_url, key, marker, oracle_agent)
         args.phase = "online sync"
-        for forwarded_port in (port, grpc_port):
-            device.adb("reverse", f"tcp:{forwarded_port}", f"tcp:{forwarded_port}")
+        if args.resumable:
+            check(len(photo) > 2 * 256 * 1024, "Private photo is too small to exercise middle-chunk recovery")
+            proxy = NativeUploadFault(grpc_port)
+        device.adb("reverse", f"tcp:{port}", f"tcp:{port}")
+        device.adb("reverse", f"tcp:{grpc_port}", f"tcp:{proxy.port if proxy else grpc_port}")
         set_airplane_mode(device, False)
-        run_flow(args, 3, "sync")
+        if proxy:
+            args.phase = "accepted middle chunk with reply withheld"
+            run_flow(args, 3, "attempt-ordinary-photo-sync")
+            wait_for_withheld_replies(proxy, ["UploadAttachmentChunk"])
+            stop(device)
+            args.phase = "resume after process death and withhold accepted commit reply"
+            run_flow(args, 4, "verify-outbox")
+            run_flow(args, 5, "attempt-ordinary-photo-sync")
+            wait_for_withheld_replies(proxy, ["UploadAttachmentChunk", "CommitAttachmentUpload"])
+        else:
+            run_flow(args, 3, "sync")
         first = readback(layer_url, key, marker, oracle_agent, photo)
         stop(device)
-        args.phase = "sent after restart"
-        run_flow(args, 4, "verify-ordinary-photo-sent")
+        if proxy:
+            args.phase = "verify accepted commit after process death"
+            run_flow(args, 6, "verify-outbox")
+            run_flow(args, 7, "sync")
+            stop(device)
+            run_flow(args, 8, "verify-ordinary-photo-sent")
+            retained = device.shell("run-as", PACKAGE, "find", "files/media", "-type", "f").splitlines()
+            check(retained == media and device.adb("exec-out", "run-as", PACKAGE, "cat", retained[0]) == photo,
+                  "The original private photo did not survive replay and restart")
+        else:
+            args.phase = "sent after restart"
+            run_flow(args, 4, "verify-ordinary-photo-sent")
         after_restart = readback(layer_url, key, marker, oracle_agent, photo)
         check(after_restart == first, "Feature or attachment identity changed after restart")
+        if proxy:
+            verify_resume(proxy.events(), photo, after_restart, check)
         stop(device)
         transport = edit_transport(args.server_log, log_offset, oracle_agent, f"127.0.0.1:{port}",
                                    after_restart["featureId"], after_restart["attachmentId"])
         (args.report / "edit-transport.json").write_text(json.dumps(transport, indent=2) + "\n")
-        verify_transport(transport)
+        verify_transport(transport, proxy.events() if proxy else None)
         after_restart["apkSha256"] = helpers["installed_digest"](device)
         if "HONUA_E2E_SERVER_REVISION" in os.environ:
             pin = Path(__file__).parent / "fixtures" / "server-revision.txt"
@@ -211,6 +262,9 @@ def main():
         helpers["capture_failure"](args, device)
         raise
     finally:
+        if proxy:
+            proxy.close()
+            (args.report / "upload-resume.json").write_text(json.dumps(proxy.events(), indent=2) + "\n")
         stop(device)
         device.shell("run-as", PACKAGE, "rm", "-f", override)
         device.shell("cmd", "connectivity", "airplane-mode", "disable")

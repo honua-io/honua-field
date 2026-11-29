@@ -57,7 +57,8 @@ testable without a device and unblocks every widget and screen above it:
   Backs **R1**.
 - **`Sync/RecordConflictDetector` + `RecordConflict`**, **`Sync/SelectiveSyncPlan`**,
   **`Sync/ResumableUpload`** — manual conflict review, selective sync, and
-  chunked/resumable upload. Back **S1, S2, C9**.
+  a standalone chunk-tracking model. Back **S1** and **S2**. The installed
+  **C9** path uses Field's ordinary photo outbox and the public SDK upload API.
 - **`Enterprise/*`** — `DevicePrincipal` RBAC, tamper-evident `AuditLog`,
   `AuthSession` (SSO), `ManagedAppConfig` (MDM). Back **E1–E4**.
 - **`Notifications/*`** — push payloads + deterministic `PushNotificationRouter`.
@@ -129,14 +130,14 @@ proven; these are device-sensor integrations.
 | C6 | Barcode / QR scanner (decode from image) | 🧱✅ | field |
 | C7 | Photo annotation / markup | 🧱✅ | field |
 | C8 | Image auto-resize/compression before upload | ✅ | field |
-| C9 | Chunked/resumable large-media upload | 🧱 | mobile |
+| C9 | Chunked/resumable large-media upload via the public `Honua.Sdk.Grpc` API ([installed Android recovery](docs/verification/e2e/README.md#ordinary-feature-photos-on-android)) | 🧱✅ | field (outbox and recovery), sdk (gRPC API) |
 
 ## 2. Geometry / GIS capture
 
 | # | Item | Status | Owner |
 |---|---|---|---|
 | G1 | Point capture from map tap | 🧱✅ | field |
-| G2 | Line/polygon drawing UI (vertex edit, undo) | 🧱✅ | field |
+| G2 | Line/polygon drawing UI (vertex edit and undo, [Android phone and tablet](docs/verification/e2e/README.md#published-xlsform-android-gate)) | 🧱✅ | field |
 | G3 | GPS streaming/averaging for vertices | ✅ Device GPS point verified on an Android emulator with injected fixes. Physical receiver accuracy remains open. [Test procedure](docs/verification/e2e/README.md#published-xlsform-android-gate) | field + mobile |
 | G4 | Embedded 2D map rendering surface (OSM tiles, no API key) | 🧱✅ | field |
 | G5 | External high-accuracy GNSS receivers (Bluetooth) | ❌ | mobile |

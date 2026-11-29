@@ -144,6 +144,13 @@ jobs:
           echo '54dbb0716425626604973cbb374c585ca30272375d9ce15177a1152765ddd9d7  maestro.zip' | sha256sum --check
           unzip -q maestro.zip
           printf 'MAESTRO=%s/maestro/bin/maestro\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Install native upload fault fixture dependencies
+        run: |
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/field-native-upload-venv"
+          "$RUNNER_TEMP/field-native-upload-venv/bin/python" -m pip install \
+            --require-hashes --only-binary=:all: --requirement scripts/e2e/fixtures/native-upload-python-requirements.txt
+          "$RUNNER_TEMP/field-native-upload-venv/bin/python" scripts/e2e/test-native-upload-fault.py
+          printf 'HONUA_E2E_UPLOAD_PYTHON=%s/field-native-upload-venv/bin/python\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Enable emulator hardware acceleration
         run: sudo chmod a+rw /dev/kvm
       - name: Run offline published inspection gate
@@ -170,6 +177,7 @@ jobs:
             ${{ runner.temp }}/published-android-report/*/failure.png
             ${{ runner.temp }}/published-android-report/*/server-readback.json
             ${{ runner.temp }}/published-android-report/ordinary-photo/edit-transport.json
+            ${{ runner.temp }}/published-android-report/ordinary-photo/upload-resume.json
             ${{ runner.temp }}/published-android-report/*/correction-ledger.json
             ${{ runner.temp }}/published-android-report/*/[0-9]-*.xml
             ${{ runner.temp }}/published-android-report/upgrade/*.xml

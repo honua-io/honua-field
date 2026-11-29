@@ -167,7 +167,7 @@ else
 fi
 
 if prepare_candidate_check 822x1782 320; then
-    if ! HONUA_E2E_REPORT_DIR="$report_root/receipt-replay" \
+    if ! HONUA_E2E_VERIFY_SAVED_SNAP=1 HONUA_E2E_REPORT_DIR="$report_root/receipt-replay" \
         "$workspace/scripts/e2e/run-published-android.sh" "$serial" "$HONUA_E2E_WORKER_KEY_FILE" "$working_dir/admin-key"; then
         fail_gate "Android receipt replay failed"
     fi

@@ -119,9 +119,18 @@ if [[ ${HONUA_E2E_PUBLISH_NEXT_VERSION:-0} == 1 ]]; then
     # The device is still offline. Only the host has the fixture admin key.
     latest_version=$("$script_dir/publish-next-inspection-version.sh" "$port" "$version" "${3:?Pass the fixture admin key file to publish another version}")
 fi
-run_flow resume-draft
+if [[ ${HONUA_E2E_VERIFY_SAVED_SNAP:-0} == 1 ]]; then
+    run_flow resume-draft-open
+    python3 "$script_dir/check-adaptive-geometry.py" "$serial" "$working_dir" --read-draft-location
+    run_flow resume-draft-submit
+else
+    run_flow resume-draft
+fi
 "${adb[@]}" shell am force-stop "$app"
 run_flow verify-outbox
+if [[ ${HONUA_E2E_VERIFY_SAVED_SNAP:-0} == 1 ]]; then
+    python3 "$script_dir/check-adaptive-geometry.py" "$serial" "${HONUA_E2E_REPORT_DIR:-$working_dir}" --saved-snap-target "$working_dir/draft-location.json"
+fi
 
 list_media > "$working_dir/after"
 mapfile -t new_media < <(LC_ALL=C comm -13 "$working_dir/before" "$working_dir/after")
@@ -175,6 +184,9 @@ fi
 readback_report=()
 if [[ -n ${HONUA_E2E_REPORT_DIR:-} ]]; then
     readback_report=(--report "$HONUA_E2E_REPORT_DIR/server-readback.json")
+fi
+if [[ ${HONUA_E2E_VERIFY_SAVED_SNAP:-0} == 1 ]]; then
+    readback_report+=(--snap-report "${HONUA_E2E_REPORT_DIR:-$working_dir}/offline-saved-point-snap.json")
 fi
 if [[ -n $latest_version ]]; then
     readback_report+=(--latest-version "$latest_version")

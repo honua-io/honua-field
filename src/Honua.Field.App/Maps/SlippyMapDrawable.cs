@@ -31,6 +31,9 @@ public sealed class SlippyMapDrawable : IDrawable
     /// <summary>The captured geometry vertices, in geographic coordinates.</summary>
     public IReadOnlyList<FieldGeoPoint> Vertices { get; set; } = [];
 
+    /// <summary>Saved inspection points available for snapping.</summary>
+    public IReadOnlyList<FieldGeoPoint> SnapPoints { get; set; } = [];
+
     /// <summary>Whether the overlay should close into a ring (polygon capture).</summary>
     public bool IsPolygon { get; set; }
 
@@ -48,6 +51,7 @@ public sealed class SlippyMapDrawable : IDrawable
         canvas.FillRectangle(dirtyRect);
 
         DrawTiles(canvas, w, h);
+        DrawSnapPoints(canvas, w, h);
         DrawOverlay(canvas, w, h);
         DrawAttribution(canvas, w, h);
     }
@@ -89,6 +93,22 @@ public sealed class SlippyMapDrawable : IDrawable
                 {
                     canvas.DrawImage(image, screenX, screenY, tile, tile);
                 }
+            }
+        }
+    }
+
+    private void DrawSnapPoints(ICanvas canvas, float w, float h)
+    {
+        canvas.FillColor = Colors.White;
+        canvas.StrokeColor = Color.FromArgb("#155E75");
+        canvas.StrokeSize = 2;
+        foreach (var point in SnapPoints)
+        {
+            var (x, y) = WebMercator.ToScreen(point, Center, Zoom, w, h);
+            if (x >= 0 && x <= w && y >= 0 && y <= h)
+            {
+                canvas.FillCircle((float)x, (float)y, 5);
+                canvas.DrawCircle((float)x, (float)y, 5);
             }
         }
     }

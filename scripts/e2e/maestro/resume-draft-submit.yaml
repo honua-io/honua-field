@@ -1,0 +1,12 @@
+appId: io.honua.collect
+---
+- scrollUntilVisible:
+    element: Offline visit one
+- scrollUntilVisible:
+    element: Offline visit two
+- scrollUntilVisible:
+    element: Submit
+- tapOn: Submit
+- extendedWaitUntil:
+    visible: 'Drafts [0-9]+ · Outbox [1-9][0-9]* .*'
+    timeout: 15000

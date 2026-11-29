@@ -3,11 +3,14 @@
 
 using Honua.Field.App.Maps;
 using Honua.Field.App.Services;
+using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Field.Geometry;
 using Honua.Field.Core.Maps;
+using Honua.Field.Core.Storage;
 using Honua.Field.Presentation.Geometry;
 using Honua.Sdk.Field.Records;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Maui.Accessibility;
 
 namespace Honua.Field.App.Views;
 
@@ -26,6 +29,9 @@ public partial class GeometryCapturePage : ContentPage
     private const int MinZoom = 2;
     private const int MaxZoom = 19;
 
+    private readonly AppSettings _settings;
+    private readonly RecordBook _records;
+    private readonly IAuthSessionStore _sessions;
     private readonly OsmTileLoader _tiles;
     private readonly SlippyMapDrawable _map;
     private MapCaptureViewModel _vm = new(CapturedGeometryType.Point);
@@ -37,10 +43,15 @@ public partial class GeometryCapturePage : ContentPage
     private int? _dragVertex;
     private bool _gestureActive;
     private CancellationTokenSource? _gpsCapture;
+    private int _snapRequest;
+    private string? _snapPrincipal;
 
-    public GeometryCapturePage(IHttpClientFactory httpClientFactory)
+    public GeometryCapturePage(IHttpClientFactory httpClientFactory, AppSettings settings, RecordBook records, IAuthSessionStore sessions)
     {
         ArgumentNullException.ThrowIfNull(httpClientFactory);
+        _settings = settings;
+        _records = records;
+        _sessions = sessions;
         _tiles = new OsmTileLoader(
             Path.Combine(FileSystem.AppDataDirectory, "tiles"),
             httpClientFactory.CreateClient(MauiProgram.TileHttpClient),
@@ -83,6 +94,7 @@ public partial class GeometryCapturePage : ContentPage
         };
 
         ResetGesture();
+        DisableSnap();
         _vm = new MapCaptureViewModel(type);
         _map.Vertices = _vm.Vertices;
         _map.IsPolygon = type == CapturedGeometryType.Polygon;
@@ -151,19 +163,111 @@ public partial class GeometryCapturePage : ContentPage
             Math.Abs(point.X - _gestureStart.X) + Math.Abs(point.Y - _gestureStart.Y) > TapThreshold;
         if (_gpsCapture is null)
         {
+            if (_vm.SnapEnabled && _snapPrincipal != ActiveSnapPrincipal())
+            {
+                DisableSnap("Account changed. Enable snapping again to load saved points.");
+            }
+
             if (dragged && _dragVertex is { } index && !point.Equals(_gestureStart) &&
                 point.X >= 0 && point.X < Canvas.Width && point.Y >= 0 && point.Y < Canvas.Height)
             {
-                _vm.MoveVertex(index, ScreenToGeo(point));
+                ShowSnapResult(_vm.MoveVertex(index, ScreenToGeo(point)));
             }
             else if (!dragged)
             {
-                _vm.AddVertex(ScreenToGeo(point));
+                ShowSnapResult(_vm.AddVertex(ScreenToGeo(point)));
             }
         }
 
         ResetGesture();
         UpdateStatus();
+    }
+
+    private string? ActiveSnapPrincipal() =>
+        AuthHeaderHandler.CaptureIdentifiedReplayPrincipal(_sessions);
+
+    private async void OnToggleSnap(object? sender, EventArgs e)
+    {
+        if (_vm.SnapEnabled)
+        {
+            DisableSnap();
+            return;
+        }
+
+        if (ActiveSnapPrincipal() is not { } principal)
+        {
+            ShowSnapStatus("Sign in to use saved inspection points.");
+            return;
+        }
+
+        SnapButton.IsEnabled = false;
+        var request = ++_snapRequest;
+        try
+        {
+            await _records.InitializeAsync();
+            if (request != _snapRequest || principal != ActiveSnapPrincipal())
+            {
+                return;
+            }
+
+            var targets = SavedInspectionSnapTargets.Select(_records.All, _settings.BaseUri, _settings.FormId, principal);
+            if (targets.Count == 0)
+            {
+                ShowSnapStatus("No points saved for this inspection form. Save an inspection with a location.");
+                return;
+            }
+
+            _snapPrincipal = principal;
+            _vm.SetSnapTargets(targets);
+            _vm.SnapEnabled = true;
+            _map.SnapPoints = targets.Select(target => target.Vertices[0]).ToArray();
+            Canvas.Invalidate();
+            SnapButton.Text = "Disable snapping";
+            ShowSnapStatus("Zoom in and tap or drag within 5 m of a marked saved point.");
+        }
+        catch (Exception)
+        {
+            if (request == _snapRequest)
+            {
+                ShowSnapStatus("Could not load saved inspection points. Try again.");
+            }
+        }
+        finally
+        {
+            SnapButton.IsEnabled = true;
+        }
+    }
+
+    private void DisableSnap(string? message = null)
+    {
+        _snapRequest++;
+        _snapPrincipal = null;
+        _vm.SnapEnabled = false;
+        _vm.SetSnapTargets(null);
+        _map.SnapPoints = [];
+        Canvas.Invalidate();
+        SnapButton.Text = "Enable snapping";
+        ShowSnapStatus(message);
+    }
+
+    private void ShowSnapResult(SnapResult result)
+    {
+        if (_vm.SnapEnabled)
+        {
+            ShowSnapStatus(result.Kind == SnapKind.Vertex
+                ? "Snapped to a saved inspection point."
+                : "No saved inspection point within 5 m.");
+        }
+    }
+
+    private void ShowSnapStatus(string? message)
+    {
+        SnapStatus.Text = message;
+        SnapStatus.IsVisible = message is not null;
+        if (message is not null)
+        {
+            SemanticScreenReader.Default.Announce(message);
+        }
     }
 
     private int? FindVertex(PointF point)
@@ -319,7 +423,11 @@ public partial class GeometryCapturePage : ContentPage
         }
     }
 
-    private void OnWindowStopped(object? sender, EventArgs e) => StopGpsCapture();
+    private void OnWindowStopped(object? sender, EventArgs e)
+    {
+        DisableSnap();
+        StopGpsCapture();
+    }
 
     protected override void OnDisappearing()
     {
@@ -330,6 +438,7 @@ public partial class GeometryCapturePage : ContentPage
 
         ResetGesture();
         _areaDownload?.Cancel();
+        DisableSnap();
         StopGpsCapture();
         base.OnDisappearing();
     }

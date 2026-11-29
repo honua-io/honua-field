@@ -106,22 +106,28 @@ public sealed class GeometryCaptureSession
     {
         ArgumentNullException.ThrowIfNull(vertex);
 
-        var snap = SnapEnabled && _snapTargets.Count > 0
+        var snap = ResolveSnap(vertex);
+        AppendVertex(snap.Point);
+        return snap;
+    }
+
+    private SnapResult ResolveSnap(FieldGeoPoint vertex) =>
+        SnapEnabled && _snapTargets.Count > 0
             ? GeoSnapping.Snap(vertex, _snapTargets, SnapToleranceMeters)
             : new SnapResult(SnapKind.None, vertex, double.PositiveInfinity);
 
+    private void AppendVertex(FieldGeoPoint vertex)
+    {
         if (Type == CapturedGeometryType.Point && _vertices.Count > 0)
         {
             _edits.Push((0, _vertices[0]));
-            _vertices[0] = snap.Point;
+            _vertices[0] = vertex;
         }
         else
         {
             _edits.Push((_vertices.Count, null));
-            _vertices.Add(snap.Point);
+            _vertices.Add(vertex);
         }
-
-        return snap;
     }
 
     /// <summary>Adds the averaged position from a GPS averager as a vertex.</summary>
@@ -129,7 +135,7 @@ public sealed class GeometryCaptureSession
     public void AddAveragedVertex(GpsAverager averager)
     {
         ArgumentNullException.ThrowIfNull(averager);
-        AddVertex(averager.Average());
+        AppendVertex(averager.Average());
     }
 
     /// <summary>Reverts the most recent vertex addition, movement, or replacement.</summary>
@@ -156,7 +162,8 @@ public sealed class GeometryCaptureSession
     /// <summary>Moves an existing vertex (drag-to-edit).</summary>
     /// <param name="index">Zero-based vertex index.</param>
     /// <param name="vertex">New position.</param>
-    public void MoveVertex(int index, FieldGeoPoint vertex)
+    /// <returns>The snap result at the new position.</returns>
+    public SnapResult MoveVertex(int index, FieldGeoPoint vertex)
     {
         ArgumentNullException.ThrowIfNull(vertex);
         if (index < 0 || index >= _vertices.Count)
@@ -164,14 +171,15 @@ public sealed class GeometryCaptureSession
             throw new ArgumentOutOfRangeException(nameof(index));
         }
 
+        var snap = ResolveSnap(vertex);
         var previous = _vertices[index];
-        if (previous.Latitude.Equals(vertex.Latitude) && previous.Longitude.Equals(vertex.Longitude))
+        if (!previous.Latitude.Equals(snap.Point.Latitude) || !previous.Longitude.Equals(snap.Point.Longitude))
         {
-            return;
+            _edits.Push((index, previous));
+            _vertices[index] = snap.Point;
         }
 
-        _edits.Push((index, previous));
-        _vertices[index] = vertex;
+        return snap;
     }
 
     /// <summary>Clears all vertices and their edit history.</summary>

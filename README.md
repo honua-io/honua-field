@@ -200,6 +200,14 @@ offline use. Set its XYZ URL in `OsmTileUrl.Template` and set the adjacent
 use separate caches. The app reports ready only when every planned tile is readable
 from disk. [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/)
 
+In **Geometry**, tap **Enable snapping** to mark points from unassigned
+published inspections saved on this device for the same server, inspection form,
+and account. This works offline. At close zoom, tapping or dragging a line or
+polygon vertex within 5 meters uses the saved coordinates. **Undo** restores the previous
+geometry, and GPS capture continues to use measured fixes. The standalone
+Geometry tab captures new geometry. Saved lines, boundaries, and downloaded
+feature layers are outside the current snapping coverage.
+
 ### Build and distribute your own build
 
 Follow [Quick start](#quick-start) for the toolchain and package feed, then build

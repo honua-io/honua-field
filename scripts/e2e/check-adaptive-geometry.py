@@ -318,8 +318,10 @@ def check_saved_snap(device, directory, draft_location):
         def tap_near_center():
             left, top, right, bottom = device.screen(
                 lambda root: node_bounds(root, "Geometry drawing area", "GeometryCanvas"), "Geometry canvas")
-            tap = ((left + right) // 2 + 8, (top + bottom) // 2)
-            report["taps"].append({"point": tap, "canvas": (left, top, right, bottom)})
+            center = ((left + right) / 2, (top + bottom) / 2)
+            tap = (int(center[0]) + 8, int(center[1]))
+            offset = tuple(pixel - origin for pixel, origin in zip(tap, center, strict=True))
+            report["taps"].append({"point": tap, "canvas": (left, top, right, bottom), "centerOffset": offset})
             device.shell("input", "tap", *map(str, tap))
 
         tap_near_center()
@@ -333,7 +335,10 @@ def check_saved_snap(device, directory, draft_location):
         device.element("Snapped to a saved inspection point.")
         snapshot(device, directory, "offline-saved-point-snap")
         report["withSnapping"] = captured_geometry(device, "Point")["coordinates"]
-        check(report["taps"][0] == report["taps"][1], "Snapped and unsnapped taps used different screen positions")
+        # The snapping controls can resize the canvas while its zoom stays fixed.
+        first, second = (tap["centerOffset"] for tap in report["taps"])
+        check(all(abs(before - after) <= 0.5 for before, after in zip(first, second, strict=True)),
+              "Snapped and unsnapped taps used different offsets from the canvas center")
         check(not matches_draft(report["withoutSnapping"]), "Unsnapped tap did not resolve away from the saved point")
         check(matches_draft(report["withSnapping"]), "Snapped export did not match the reopened draft GPS label")
         device.tap("Undo")

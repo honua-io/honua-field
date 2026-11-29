@@ -212,6 +212,8 @@ public sealed record AppSettings
                 {
                     ServerBaseUrl = endpoint.AbsoluteUri,
                     GrpcDevelopmentBaseAddress = grpcDevelopmentAddress,
+                    LayerId = server.TryGetProperty("layerId", out var layer) && layer.TryGetInt32(out var layerId)
+                        ? layerId : settings.LayerId,
                     AndroidOutboxSyncEnabled = server.TryGetProperty("androidOutboxSync", out var backgroundSync)
                         && backgroundSync.ValueKind == JsonValueKind.True,
                     RelatedFormLayers = ReadRelatedFormLayers(server),

@@ -37,8 +37,8 @@ public sealed class SlippyMapDrawable : IDrawable
     /// <summary>The captured geometry vertices, in geographic coordinates.</summary>
     public IReadOnlyList<FieldGeoPoint> Vertices { get; set; } = [];
 
-    /// <summary>Saved inspection points available for snapping.</summary>
-    public IReadOnlyList<FieldGeoPoint> SnapPoints { get; set; } = [];
+    /// <summary>Saved inspection points and downloaded paths available for snapping.</summary>
+    public IReadOnlyList<SnapTarget> SnapTargets { get; set; } = [];
 
     /// <summary>Whether the overlay should close into a ring (polygon capture).</summary>
     public bool IsPolygon { get; set; }
@@ -57,7 +57,7 @@ public sealed class SlippyMapDrawable : IDrawable
         canvas.FillRectangle(dirtyRect);
 
         DrawTiles(canvas, w, h);
-        DrawSnapPoints(canvas, w, h);
+        DrawSnapTargets(canvas, w, h);
         DrawOverlay(canvas, w, h);
         DrawAttribution(canvas, w, h);
     }
@@ -103,18 +103,56 @@ public sealed class SlippyMapDrawable : IDrawable
         }
     }
 
-    private void DrawSnapPoints(ICanvas canvas, float w, float h)
+    private void DrawSnapTargets(ICanvas canvas, float w, float h)
     {
         canvas.FillColor = Colors.White;
         canvas.StrokeColor = Color.FromArgb("#155E75");
         canvas.StrokeSize = 2;
-        foreach (var point in SnapPoints)
+        var worldSize = WebMercator.MapSize(Zoom);
+        foreach (var target in SnapTargets)
+        {
+            if (target.Vertices.Count == 0)
+            {
+                continue;
+            }
+
+            var first = Project(target.Vertices[0]);
+            var previous = first;
+            DrawVertex(first);
+            for (var i = 1; i < target.Vertices.Count; i++)
+            {
+                var current = Project(target.Vertices[i]);
+                DrawEdge(previous, current);
+                DrawVertex(current);
+                previous = current;
+            }
+
+            if (target.Closed)
+            {
+                DrawEdge(previous, first);
+            }
+        }
+
+        PointF Project(FieldGeoPoint point)
         {
             var (x, y) = WebMercator.ToScreen(point, Center, Zoom, w, h);
-            if (x >= 0 && x <= w && y >= 0 && y <= h)
+            return new PointF((float)x, (float)y);
+        }
+
+        void DrawVertex(PointF point)
+        {
+            if (point.X >= 0 && point.X <= w && point.Y >= 0 && point.Y <= h)
             {
-                canvas.FillCircle((float)x, (float)y, 5);
-                canvas.DrawCircle((float)x, (float)y, 5);
+                canvas.FillCircle(point.X, point.Y, 5);
+                canvas.DrawCircle(point.X, point.Y, 5);
+            }
+        }
+
+        void DrawEdge(PointF from, PointF to)
+        {
+            if (Math.Abs(from.X - to.X) <= worldSize / 2)
+            {
+                canvas.DrawLine(from.X, from.Y, to.X, to.Y);
             }
         }
     }

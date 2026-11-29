@@ -207,13 +207,17 @@ cache. The app reports ready when every planned tile is readable from disk.
 [Basemap configuration and upgrade behavior](docs/mobile-offline-adoption.md) ·
 [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/)
 
-In **Geometry**, tap **Enable snapping** to mark points from unassigned
-published inspections saved on this device for the same server, inspection form,
-and account. This works offline. At close zoom, tapping or dragging a line or
-polygon vertex within 5 meters uses the saved coordinates. **Undo** restores the previous
-geometry, and GPS capture continues to use measured fixes. The standalone
-Geometry tab captures new geometry. Saved lines, boundaries, and downloaded
-feature layers are outside the current snapping coverage.
+In **Geometry**, tap **Download snap features** while connected to save
+points, lines, and polygon boundaries from the configured feature layer. The
+download supports up to 5,000 features and 10,000 vertices per deployment,
+layer, and account, and stores the snapshot in the SQLCipher database. Reopen Geometry offline and tap **Enable snapping** to use
+that snapshot together with points from unassigned published inspections saved
+for the active inspection form and account.
+
+At close zoom, drawing or dragging a vertex within 5 meters of a target snaps
+to the nearest vertex or edge. **Undo** restores the previous geometry, and GPS
+capture uses measured fixes. Export includes the snapped coordinates. Download
+again while connected to refresh the layer snapshot.
 
 ### Build and distribute your own build
 

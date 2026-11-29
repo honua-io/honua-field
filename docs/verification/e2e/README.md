@@ -74,6 +74,17 @@ The offline snapping check reopens the persisted published-form draft with its s
 
 The [installed Android run](https://github.com/honua-io/honua-field/actions/runs/46240736989) verified offline snapping on the phone emulator. The exported coordinate changed from `[-157.80997854232788, 21.310001249410263]` with snapping off to `[-157.81, 21.309998333333333]` with snapping enabled. The snapped point matched the persisted GPS location at the displayed precision, and the independent Honua Server query returned the exact snapped coordinate. The adaptive run passed on both form factors in portrait and landscape. The [run artifact](https://github.com/honua-io/honua-field/actions/runs/46240736989/artifacts/15302644220) contains the recorded taps, exports, server readback and adaptive control bounds.
 
+The downloaded geometry check queries a seeded polygon directly from Honua
+Server, then downloads it through the installed app on Android phone and tablet
+layouts. On each layout the check removes the device’s server forwarding and
+restarts the app before drawing a line. It compares the full exported coordinates
+for a nearby tap, an edge drag and Undo against the server ring and the
+corresponding gestures with snapping off. It also checks that the snapshot
+does not appear after changing layers. The gate records the server ring and
+both layouts’ exports in `downloaded-snap/downloaded-snap.json` alongside
+screenshots of the snapped edge.
+
+
 ## Ordinary feature photos on Android
 
 The installed app picks a fixture image from the Android gallery in airplane mode, submits the inspection to the outbox and restarts Field. Before reconnecting, the gate verifies the server has no matching feature. After sync, the gate compares the server attachment against the JPEG saved by Field. It restarts Field again, verifies the record is Sent and checks that the feature and attachment IDs stay the same.

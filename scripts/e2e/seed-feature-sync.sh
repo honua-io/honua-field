@@ -54,6 +54,13 @@ FROM honua.layer_fields WHERE layer_id = 68910;
 INSERT INTO honua.service_layers (service_name, layer_id, layer_order)
 VALUES ('mobile_offline_demo', 68930, 2);
 
+-- Put a known ring by the Geometry editor’s default view for offline tap and drag checks.
+DELETE FROM features WHERE layer_id = 68920 AND objectid = 6892003;
+INSERT INTO features (objectid, layer_id, geometry, attributes)
+VALUES (6892003, 68920,
+        ST_GeomFromText('POLYGON((-157.81 21.31,-157.81 21.3104,-157.8096 21.3104,-157.8096 21.31,-157.81 21.31))', 4326),
+        '{"globalid":"field-downloaded-snap","zone_name":"Snap fixture","zone_status":"active","sync_version":1}'::jsonb);
+
 SELECT honua.seed_metadata_v2_compat_snapshot();
 -- The installed-app inspection fixture can leave honua.features as a view over
 -- public.features. Server activation targets honua.features first, so provision

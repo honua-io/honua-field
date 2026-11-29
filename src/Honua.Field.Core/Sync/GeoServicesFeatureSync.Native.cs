@@ -134,7 +134,8 @@ public sealed partial class GeoServicesFeatureSync
                 }
 
                 FieldGeoPoint? location = null;
-                if (feature.ToGeometry() is Point { IsEmpty: false } point)
+                var geometry = feature.ToGeometry();
+                if (geometry is Point { IsEmpty: false } point)
                 {
                     if (!IsNativeWgs84(response.SpatialReference)
                         || !double.IsFinite(point.X) || !double.IsFinite(point.Y))
@@ -165,7 +166,10 @@ public sealed partial class GeoServicesFeatureSync
                     record.Values[response.GlobalIdFieldName] = feature.GlobalId;
                 }
 
-                records.Add(new PulledRecord(feature.Id, record));
+                records.Add(new PulledRecord(feature.Id, record)
+                {
+                    Wgs84Geometry = IsNativeWgs84(response.SpatialReference) ? geometry : null,
+                });
             }
 
             if (response.ExceededTransferLimit && records.Count == 0)

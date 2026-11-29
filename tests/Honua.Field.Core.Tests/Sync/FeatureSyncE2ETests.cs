@@ -78,61 +78,108 @@ public class FeatureSyncE2ETests
     // ---- Add / update / delete happy paths -----------------------------------
 
     [SkippableFact]
-    public async Task Lost_add_acknowledgment_survives_reopen_without_creating_a_second_feature()
+    public Task Lost_add_acknowledgment_survives_reopen_without_creating_a_second_feature()
     {
         Skip.IfNot(Enabled, "HONUA_E2E_SERVER is required for the live sync test.");
+        return AssertLostAddAcknowledgmentAsync(recordCount: 1, useBatch: false);
+    }
 
-        var marker = Marker();
-        var fault = new DropCommittedAddResponse();
-        using var uploadHttp = Authed(fault);
+    [SkippableFact]
+    public Task Lost_batch_add_acknowledgment_survives_reopen_without_duplicating_features()
+    {
+        Skip.IfNot(Enabled, "HONUA_E2E_SERVER is required for the live sync test.");
+        return AssertLostAddAcknowledgmentAsync(recordCount: 2, useBatch: true);
+    }
+
+    private static async Task AssertLostAddAcknowledgmentAsync(int recordCount, bool useBatch)
+    {
+        var markers = Enumerable.Range(0, recordCount).Select(_ => Marker()).ToArray();
+        var fault = new DropCommittedAddResponse(recordCount);
         using var readHttp = Authed();
-        var sync = new GeoServicesFeatureSync(uploadHttp);
         var directory = Directory.CreateTempSubdirectory();
         var path = Path.Combine(directory.FullName, "field.db");
         const string key = "lost-ack-test-key";
 
-        SyncCenterViewModel OpenCenter(MobileRecordStore store, IReadOnlyList<FieldRecordEntry> entries) =>
+        SyncCenterViewModel OpenCenter(
+            MobileRecordStore store,
+            IReadOnlyList<FieldRecordEntry> entries,
+            GeoServicesFeatureSync sync) =>
             new(entries, (entry, ct) => sync.SubmitAsync(entry.Record, Target, ct), null, null,
                 persist: entry => store.SaveAsync(entry),
-                batchUploader: (batch, ct) => sync.SubmitBatchAsync(batch.Select(entry => entry.Record).ToArray(), Target, ct));
+                batchUploader: useBatch
+                    ? (batch, ct) => sync.SubmitBatchAsync(batch.Select(entry => entry.Record).ToArray(), Target, ct)
+                    : null);
 
         try
         {
             var store = await MobileRecordStore.OpenEncryptedAsync(path, key);
-            var record = Site(marker, r => r.Status = RecordStatus.Submitted);
-            var entry = new FieldRecordEntry(record);
-            entry.MarkPending();
-            await store.SaveAsync(entry);
+            var entries = new List<FieldRecordEntry>();
+            for (var index = 0; index < markers.Length; index++)
+            {
+                var entry = new FieldRecordEntry(Site(markers[index], record =>
+                {
+                    record.Status = RecordStatus.Submitted;
+                    record.Values["sync_version"] = index + 1;
+                }));
+                entry.MarkPending();
+                await store.SaveAsync(entry);
+                entries.Add(entry);
+            }
 
-            Assert.Equal(0, await OpenCenter(store, [entry]).SyncAsync());
-            Assert.NotNull(fault.CommittedObjectId);
-            var requestsAfterCommit = fault.EditRequests;
+            using (var uploadHttp = Authed(fault))
+            {
+                var sync = new GeoServicesFeatureSync(uploadHttp);
+                Assert.Equal(0, await OpenCenter(store, entries, sync).SyncAsync());
+            }
+
+            Assert.Equal(recordCount, fault.CommittedObjectIds.Count);
+            Assert.Equal(recordCount, fault.CommittedObjectIds.Distinct().Count());
+            Assert.Equal(fault.WriteCountAtCommit, fault.WritePaths.Count);
 
             var reopened = await MobileRecordStore.OpenEncryptedAsync(path, key);
-            var entries = await reopened.LoadAllAsync();
-            var held = Assert.Single(entries);
-            Assert.Equal(record.RecordId, held.Record.RecordId);
-            Assert.Equal(marker, held.Record.Values["site_name"]?.ToString());
-            Assert.True(held.RequiresServerVerification);
-            var secondPass = await OpenCenter(reopened, entries).SyncAsync();
+            var recovered = await reopened.LoadAllAsync();
+            Assert.Equal(recordCount, recovered.Count);
+            Assert.All(recovered, entry => Assert.True(entry.RequiresServerVerification));
+            var retryObserver = new DropCommittedAddResponse(expectedAdds: 0);
+            using var reopenedHttp = Authed(retryObserver);
+            Assert.Equal(0, await OpenCenter(reopened, recovered, new GeoServicesFeatureSync(reopenedHttp)).SyncAsync());
+            Assert.Empty(retryObserver.WritePaths);
 
-            var feature = Assert.Single((await QueryByNameAsync(readHttp, marker)).EnumerateArray());
-            Assert.Equal(fault.CommittedObjectId, ReadLong(feature.GetProperty("attributes"), "objectid"));
-            Assert.Equal(0, secondPass);
-            Assert.Equal(requestsAfterCommit, fault.EditRequests);
-            Assert.False(held.IsPendingUpload);
+            for (var index = 0; index < markers.Length; index++)
+            {
+                var marker = markers[index];
+                var held = Assert.Single(recovered, entry => entry.Record.RecordId == entries[index].Record.RecordId);
+                Assert.Equal(marker, held.Record.Values["site_name"]?.ToString());
+                Assert.True(held.RequiresServerVerification);
+                Assert.False(held.IsPendingUpload);
+                Assert.Null(held.RemoteId);
+
+                var feature = Assert.Single((await QueryByNameAsync(readHttp, marker)).EnumerateArray());
+                var attributes = feature.GetProperty("attributes");
+                Assert.Equal(fault.CommittedObjectIds[index], ReadLong(attributes, "objectid"));
+                Assert.Equal(index + 1, ReadLong(attributes, "sync_version"));
+            }
         }
         finally
         {
             directory.Delete(recursive: true);
             var cleanup = new GeoServicesFeatureSync(readHttp);
-            foreach (var feature in (await QueryByNameAsync(readHttp, marker)).EnumerateArray())
+            foreach (var marker in markers)
             {
-                var deleted = await cleanup.DeleteAsync(ReadLong(feature.GetProperty("attributes"), "objectid"), Target);
-                Assert.True(deleted.Success, deleted.Error);
+                foreach (var feature in (await QueryByNameAsync(readHttp, marker)).EnumerateArray())
+                {
+                    var deleted = await cleanup.DeleteAsync(ReadLong(feature.GetProperty("attributes"), "objectid"), Target);
+                    Assert.True(deleted.Success, deleted.Error);
+                }
             }
         }
     }
+
+    private static void AssertFixtureWritePath(string path) =>
+        Assert.True(
+            path.Equals($"/rest/services/{ServiceId}/FeatureServer/{LayerId}/applyEdits", StringComparison.OrdinalIgnoreCase)
+            || path.Equals($"/rest/services/{ServiceId}/FeatureServer/{LayerId}/addFeatures", StringComparison.OrdinalIgnoreCase),
+            $"Unexpected feature write path: {path}");
 
     [SkippableFact]
     public async Task Lost_attachment_acknowledgment_is_verified_after_reopening_without_posting_again()
@@ -197,27 +244,34 @@ public class FeatureSyncE2ETests
 
     // Deliver all protocol errors normally. Drop the first actual success only after the server
     // returns the assigned ID, as happens when the response is lost on the way back to Field.
-    private sealed class DropCommittedAddResponse() : DelegatingHandler(new HttpClientHandler())
+    private sealed class DropCommittedAddResponse(int expectedAdds) : DelegatingHandler(new HttpClientHandler())
     {
-        public long? CommittedObjectId { get; private set; }
-        public int EditRequests { get; private set; }
+        public IReadOnlyList<long> CommittedObjectIds { get; private set; } = [];
+        public List<string> WritePaths { get; } = [];
+        public int WriteCountAtCommit { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
-            var response = await base.SendAsync(request, ct);
-            if (request.RequestUri?.AbsolutePath.EndsWith("/applyEdits", StringComparison.OrdinalIgnoreCase) != true)
+            var path = request.RequestUri?.AbsolutePath;
+            var isWrite = request.Method == HttpMethod.Post
+                && path?.EndsWith("/query", StringComparison.OrdinalIgnoreCase) == false;
+            if (isWrite && path is not null)
             {
-                return response;
+                WritePaths.Add(path);
+                AssertFixtureWritePath(path);
             }
 
-            EditRequests++;
-            if (CommittedObjectId is null && response.IsSuccessStatusCode)
+            var response = await base.SendAsync(request, ct);
+            if (expectedAdds > 0 && CommittedObjectIds.Count == 0 && response.IsSuccessStatusCode
+                && isWrite)
             {
                 using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-                if (body.RootElement.TryGetProperty("addResults", out var results) && results.GetArrayLength() == 1
-                    && results[0].GetProperty("success").GetBoolean())
+                if (body.RootElement.TryGetProperty("addResults", out var results)
+                    && results.GetArrayLength() == expectedAdds
+                    && results.EnumerateArray().All(result => result.GetProperty("success").GetBoolean()))
                 {
-                    CommittedObjectId = ReadLong(results[0], "objectId");
+                    CommittedObjectIds = results.EnumerateArray().Select(result => ReadLong(result, "objectId")).ToArray();
+                    WriteCountAtCommit = WritePaths.Count;
                     response.Dispose();
                     throw new HttpRequestException("The committed response was lost.");
                 }

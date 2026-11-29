@@ -195,6 +195,7 @@ required = {
     "Batch_add_persists_each_feature_once_and_returns_matching_object_ids",
     "Ordinary_attachment_round_trips_metadata_and_photo_bytes",
     "Lost_add_acknowledgment_survives_reopen_without_creating_a_second_feature",
+    "Lost_batch_add_acknowledgment_survives_reopen_without_duplicating_features",
     "Offline_photo_survives_reopen_and_lost_upload_acknowledgment_without_duplicates",
     "Lost_attachment_acknowledgment_is_verified_after_reopening_without_posting_again",
 }

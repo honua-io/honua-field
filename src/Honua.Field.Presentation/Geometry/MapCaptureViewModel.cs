@@ -25,7 +25,7 @@ public sealed class MapCaptureViewModel : ObservableObject
     {
         _session = new GeometryCaptureSession(type);
         Vertices = [];
-        UndoCommand = new RelayCommand(Undo, () => Vertices.Count > 0);
+        UndoCommand = new RelayCommand(Undo, () => _session.CanUndo);
         ClearCommand = new RelayCommand(Clear, () => Vertices.Count > 0);
     }
 
@@ -88,7 +88,7 @@ public sealed class MapCaptureViewModel : ObservableObject
     /// <summary>Whether the geometry has enough vertices to be valid.</summary>
     public bool IsComplete => _session.IsComplete;
 
-    /// <summary>Removes the last vertex (undo).</summary>
+    /// <summary>Reverts the most recent vertex edit.</summary>
     public ICommand UndoCommand { get; }
 
     /// <summary>Clears all vertices.</summary>
@@ -117,7 +117,11 @@ public sealed class MapCaptureViewModel : ObservableObject
     public void MoveVertex(int index, FieldGeoPoint vertex)
     {
         _session.MoveVertex(index, vertex);
-        Vertices[index] = vertex;
+        var committed = _session.Vertices[index];
+        if (!ReferenceEquals(Vertices[index], committed))
+        {
+            Vertices[index] = committed;
+        }
     }
 
     /// <summary>Adds the averaged position from a pre-filled GPS averager (high-accuracy capture).</summary>

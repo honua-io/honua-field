@@ -3,7 +3,7 @@
 
 Run with the device serial and an artifact directory. The check uses screen
 size/density overrides to exercise a phone and tablet, draws a polygon through
-touch input, moves vertices, and compares captured GeoJSON after resizing and rotation.
+touch input, moves vertices, and compares captured GeoJSON after resizing, rotation, and undo.
 Use a dedicated emulator. Existing app data is kept, but the geometry page is
 reopened to begin with an empty canvas. ADB can override the adb executable.
 """
@@ -207,8 +207,9 @@ def run(device, directory, serial):
         report["layouts"]["phone-portrait"] = layout(
             device, directory, "phone-portrait", PHONE, landscape=False, side_by_side=False, count=3)
         original = captured_polygon(device)
-        expected = move_polygon_vertex(device, report["layouts"]["phone-portrait"]["map"], original, 0, (36, 38))
-        report["polygon"] = {"original": original, "phoneMoved": expected}
+        phone_moved = move_polygon_vertex(device, report["layouts"]["phone-portrait"]["map"], original, 0, (36, 38))
+        expected = phone_moved
+        report["polygon"] = {"original": original, "phoneMoved": phone_moved}
 
         for name, size, rotation, landscape, expanded in (
             ("phone-landscape", PHONE, "1", True, True),
@@ -224,9 +225,23 @@ def run(device, directory, serial):
             if name == "tablet-portrait":
                 expected = move_polygon_vertex(device, report["layouts"][name]["map"], expected, 1, (-44, 32))
                 report["polygon"]["tabletMoved"] = expected
+            if name == "tablet-landscape":
+                device.tap("Undo")
+                report["layouts"]["tablet-undo-move"] = layout(
+                    device, directory, "tablet-undo-move", TABLET, landscape=True, side_by_side=True, count=3)
+                restored = captured_polygon(device)
+                check(restored == phone_moved, "Undo on tablet did not restore the exact pre-drag polygon")
+                report["polygon"]["tabletUndoMove"] = restored
+                expected = phone_moved
         device.tap("Undo")
-        report["layouts"]["phone-portrait-undo"] = layout(
-            device, directory, "phone-portrait-undo", PHONE, landscape=False, side_by_side=False, count=2)
+        report["layouts"]["phone-undo-move"] = layout(
+            device, directory, "phone-undo-move", PHONE, landscape=False, side_by_side=False, count=3)
+        restored = captured_polygon(device)
+        check(restored == original, "Undo on phone did not restore the exact original polygon")
+        report["polygon"]["phoneUndoMove"] = restored
+        device.tap("Undo")
+        report["layouts"]["phone-undo-add"] = layout(
+            device, directory, "phone-undo-add", PHONE, landscape=False, side_by_side=False, count=2)
         report["passed"] = True
     except (RuntimeError, ValueError, subprocess.SubprocessError) as error:
         report["passed"] = False

@@ -151,7 +151,7 @@ public partial class GeometryCapturePage : ContentPage
             Math.Abs(point.X - _gestureStart.X) + Math.Abs(point.Y - _gestureStart.Y) > TapThreshold;
         if (_gpsCapture is null)
         {
-            if (dragged && _dragVertex is { } index &&
+            if (dragged && _dragVertex is { } index && !point.Equals(_gestureStart) &&
                 point.X >= 0 && point.X < Canvas.Width && point.Y >= 0 && point.Y < Canvas.Height)
             {
                 _vm.MoveVertex(index, ScreenToGeo(point));

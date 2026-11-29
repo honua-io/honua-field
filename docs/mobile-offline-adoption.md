@@ -43,12 +43,12 @@ journey. It is a test script, not evidence that the migration has shipped.
    [Field #173](https://github.com/honua-io/honua-field/issues/173)
 2. **Migrate the remaining ordinary feature requests.**
    [GeoServicesFeatureSync](../src/Honua.Field.Core/Sync/GeoServicesFeatureSync.cs)
-   already delegates feature updates and deletes, plus photo uploads, listing
-   and downloads, to the shared SDK. Field still constructs single-feature adds,
-   batch adds and paged feature queries. Migrate those requests to typed SDK
-   operations. Field owns Outbox state and the worker's follow-up when the
-   outcome is unknown, including verifying remote state before a retry and
-   keeping explicit rejections distinct from unknown outcomes.
+   sends ordinary single and batch adds through the published `Honua.Sdk.Grpc`
+   client. Updates, deletes and photo transfers use the GeoServices SDK. Paged
+   reads still construct GeoServices queries in Field. Move remaining feature
+   reads and edits to native Geo gRPC where the server exposes equivalent
+   operations, keeping the REST compatibility path. Field owns Outbox state,
+   including per-record receipts and verification after an unknown outcome.
    [SDK GlobalID support](https://github.com/honua-io/honua-sdk-dotnet/pull/601),
    [Field #209](https://github.com/honua-io/honua-field/issues/209) and
    [Field #214](https://github.com/honua-io/honua-field/issues/214)

@@ -1,12 +1,12 @@
 # Self-hosting Honua Field
 
-Honua Field is **open source under the [Apache License 2.0](../LICENSE)** and has no SaaS dependency: it talks to a server you choose by speaking
-the **GeoServices REST** protocol (FeatureServer `query` / `applyEdits`,
-`generateToken`). This guide shows how to point Field at a self-hosted Honua
-server (or any GeoServices-compatible FeatureServer, including self-hosted
-enterprise GIS servers that implement the required GeoServices REST endpoints)
-**without a vendor-specific licence and without routing data through any
-Honua-operated cloud**.
+Honua Field is open source under the [Apache License 2.0](../LICENSE). You
+choose the server that stores the data. For ordinary feature capture, Field
+sends single and batch adds to Honua Server over Geo gRPC. Configure the
+server or reverse proxy to accept HTTP/2 over TLS and route
+`/geospatial.v1.FeatureService/ApplyEdits` to the gRPC service. The same
+deployment also serves the Forms API and GeoServices routes described below.
+Field supports existing REST-only FeatureServers for ordinary feature capture.
 
 It is grounded in the app's real configuration surface — every key named here is
 read by [`AppSettings.Load()`](../src/Honua.Field.App/Services/AppSettings.cs)
@@ -44,6 +44,7 @@ bundled asset is
     "formId": "safety_inspection",                // published form ID
     "serviceId": "field_inspections",            // feature service id
     "layerId": 0,                                 // layer id within the service
+    "preferGrpc": true,                           // false for a REST-only FeatureServer
     "pinnedCertificates": []                      // optional Base64 SPKI pins
   },
   "demo": {
@@ -54,7 +55,8 @@ bundled asset is
 
 | Key | Type | Required | Maps to | Purpose |
 | --- | --- | :---: | --- | --- |
-| `server.baseUrl` | string | ✅ | `AppSettings.ServerBaseUrl` | Base URL of your FeatureServer host. Used as the HTTP client base address and for the GeoServices target. |
+| `server.baseUrl` | string | ✅ | `AppSettings.ServerBaseUrl` | Server address for ordinary feature edits, GeoServices requests and the Forms API. |
+| `server.preferGrpc` | bool | — | `AppSettings.PreferGrpc` | Defaults to `true` for ordinary feature adds. Set to `false` when configuring a REST-only FeatureServer. |
 | `server.formId` | string | — | `AppSettings.FormId` | Published form to download on the Capture screen. Defaults to `field_site`. |
 | `server.serviceId` | string | ✅ | `AppSettings.ServiceId` | The feature service id of the editable layer. |
 | `server.layerId` | int | ✅ | `AppSettings.LayerId` | The layer id within that service. |
@@ -65,8 +67,8 @@ Published inspections use `GET /api/v1/forms/{formId}` to download the current
 version and `POST /api/v1/forms/{formId}/submissions` to send a record with
 its pinned version. The worker needs read and write access to the target layer.
 
-The configured service and layer select the GeoServices endpoints Field calls
-([`GeoServicesTarget`](../src/Honua.Field.Core/Sync/GeoServicesFeatureSync.cs)):
+Native adds carry the configured service ID and layer ID in the protobuf
+request. For GeoServices requests, the service and layer select the URL.
 
 ```
 {baseUrl}/rest/services/{serviceId}/FeatureServer/{layerId}/query
@@ -81,6 +83,11 @@ app data directory with a `demo.apiKey`; it is overlaid at startup by
 [`AppSettings.ApplyLocalOverride`](../src/Honua.Field.App/Services/AppSettings.cs)
 and a malformed file never breaks startup. This is a dev convenience only — see
 authentication below for the real sign-in path.
+
+For a Debug build using a local server with separate cleartext listeners, set
+`server.baseUrl` to the HTTP port and `server.grpcDevelopmentBaseUrl` to the
+HTTP/2 port on the same loopback host in the override. Use the public HTTPS
+origin for production deployments.
 
 ## Authentication
 
@@ -139,9 +146,8 @@ Paid value lives on Honua Server, which is licensed server-side.
 
    Set `HONUA_SERVER_REPO` if your `honua-server` checkout is not a sibling `../honua-server` directory.
 
-   This serves a GeoServices FeatureServer the emulator reaches at
-   `10.0.2.2:18080` (see [`docs/verification/e2e/`](./verification/e2e/)). For a
-   real deployment, point at your own server / self-hosted enterprise GIS server instead.
+   See the [end-to-end setup](./verification/e2e/) for the emulator's HTTP
+   and HTTP/2 connections to the fixture.
 
 2. **Configure Field.** Edit
    [`appsettings.json`](../src/Honua.Field.App/Resources/Raw/appsettings.json)

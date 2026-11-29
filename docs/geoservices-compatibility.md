@@ -14,7 +14,11 @@ This matrix summarizes the GeoServices REST capabilities implemented by Honua Fi
 
 ## GeoServices REST feature services
 
-Field reads and writes GeoServices REST feature services, including services hosted by Honua Server.
+On Honua Server, ordinary single and batch adds use the Geo gRPC
+`geospatial.v1.FeatureService/ApplyEdits` method by default. The table covers
+the GeoServices requests Field also supports, including feature adds for
+REST-only deployments. After a write with an unknown outcome, the Outbox holds
+the record for verification before another add. [Server configuration](./self-hosting.md)
 
 | Capability | Honua Field | Evidence |
 | --- | :---: | --- |

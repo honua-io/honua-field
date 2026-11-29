@@ -26,6 +26,7 @@ The .NET package table is verified against `Directory.Packages.props` and `src/*
 | Plugin.Maui.Audio | 4.0.0 | MIT | https://github.com/jfversluis/Plugin.Maui.Audio |
 | SkiaSharp | 4.156.1 | MIT | https://go.microsoft.com/fwlink/?linkid=868515 |
 | SQLitePCLRaw.bundle_e_sqlcipher | 2.1.11 | Apache-2.0 | https://github.com/ericsink/SQLitePCL.raw |
+| Xamarin.AndroidX.Work.Runtime | 2.11.2.1 | MIT AND Apache-2.0 | https://github.com/dotnet/android-libraries |
 | ZXing.Net | 0.16.11 | Apache-2.0 | https://github.com/micjahn/ZXing.Net/ |
 <!-- nuget-table:end -->
 
@@ -37,3 +38,4 @@ The following attribution notices are preserved in accordance with Apache Licens
 - **ZXing.Net (`ZXing.Net`)** — Copyright 2012 Michael Jahn and ZXing authors. Licensed under the Apache License, Version 2.0. Port of ZXing ("Zebra Crossing") barcode scanning library (Copyright ZXing authors, Apache-2.0).
 - **SkiaSharp (`SkiaSharp`)** — Copyright Microsoft Corporation. Licensed under the MIT License. Bundles the Skia graphics library (Copyright Google Inc., BSD-3-Clause).
 - **Honua SDK packages (`Honua.Sdk.Field`, `Honua.Sdk.GeoServices`, `Honua.Sdk.Geometry`, `Honua.Sdk.Grpc`, `Honua.Mobile.*`)** — Copyright Honua Geo Inc. Licensed under the Apache License, Version 2.0.
+- **Android WorkManager (`Xamarin.AndroidX.Work.Runtime`)** — .NET bindings Copyright Microsoft Corporation, licensed under the MIT License. Bundles the AndroidX WorkManager runtime (Copyright The Android Open Source Project, Apache-2.0).

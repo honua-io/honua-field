@@ -189,6 +189,7 @@ jobs:
             ${{ runner.temp }}/published-android-report/adaptive/*
             ${{ runner.temp }}/published-android-report/receipt-replay/offline-saved-point-snap.*
             ${{ runner.temp }}/published-android-report/gps-geometry/*
+            ${{ runner.temp }}/published-android-report/downloaded-snap/*
             ${{ runner.temp }}/published-android-report/feature-sync/feature-sync.trx
             ${{ runner.temp }}/published-android-report/feature-sync/server-diagnostics.log
             ${{ runner.temp }}/published-android-report/*/failure-state.json

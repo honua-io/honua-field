@@ -33,7 +33,7 @@ public partial class GeometryCapturePage : ContentPage
     private readonly AppSettings _settings;
     private readonly RecordBook _records;
     private readonly OrdinaryRecordReplay _replay;
-    private readonly DownloadedSnapCache _snapCache = new(Path.Combine(FileSystem.AppDataDirectory, "snap-features-v1"));
+    private readonly Func<Task<DownloadedSnapCache>> _openSnapCache;
     private readonly IAuthSessionStore _sessions;
     private readonly OsmTileLoader _tiles;
     private readonly SlippyMapDrawable _map;
@@ -54,13 +54,17 @@ public partial class GeometryCapturePage : ContentPage
     private IReadOnlyList<SnapTarget> _savedSnapTargets = [];
     private bool _hasDownloadedSnapTargets;
     private CancellationTokenSource? _snapDownload;
+    private bool _snapDownloadCanceled;
 
-    public GeometryCapturePage(IHttpClientFactory httpClientFactory, AppSettings settings, RecordBook records, IAuthSessionStore sessions, OrdinaryRecordReplay replay)
+    public GeometryCapturePage(
+        IHttpClientFactory httpClientFactory, AppSettings settings, RecordBook records,
+        IAuthSessionStore sessions, OrdinaryRecordReplay replay, Func<Task<DownloadedSnapCache>> openSnapCache)
     {
         ArgumentNullException.ThrowIfNull(httpClientFactory);
         _settings = settings;
         _records = records;
         _replay = replay;
+        _openSnapCache = openSnapCache;
         _sessions = sessions;
         _tiles = new OsmTileLoader(
             Path.Combine(FileSystem.AppDataDirectory, "tiles"),
@@ -199,6 +203,11 @@ public partial class GeometryCapturePage : ContentPage
 
     private async void OnDownloadSnapFeatures(object? sender, EventArgs e)
     {
+        if (_snapDownload is not null)
+        {
+            return;
+        }
+
         if (_replay.CapturePullScope() is not { } scope)
         {
             ShowSnapStatus("Sign in to download features from the configured layer.");
@@ -210,6 +219,7 @@ public partial class GeometryCapturePage : ContentPage
         const int maxVertices = 10000;
         using var source = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         _snapDownload = source;
+        _snapDownloadCanceled = false;
         DownloadSnapFeaturesButton.IsEnabled = false;
         ShowSnapStatus("Downloading snap features…");
         try
@@ -247,8 +257,14 @@ public partial class GeometryCapturePage : ContentPage
                 offset = page.NextOffset;
             }
 
-            await _snapCache.SaveAsync(scope, targets.ToArray(), source.Token);
-            if (_replay.MatchesPullScope(scope))
+            var cache = await _openSnapCache();
+            if (!_replay.MatchesPullScope(scope))
+            {
+                return;
+            }
+
+            await cache.SaveAsync(scope, targets.ToArray(), source.Token);
+            if (!source.IsCancellationRequested && _replay.MatchesPullScope(scope))
             {
                 DisableSnap(targets.Count == 0
                     ? "No usable geometry was found in the configured layer."
@@ -258,14 +274,14 @@ public partial class GeometryCapturePage : ContentPage
         catch (OperationCanceledException)
         {
             // Disappearing or backgrounding the editor cancels the download.
-            if (_snapDownload == source)
+            if (!_snapDownloadCanceled)
             {
                 ShowSnapStatus("Snap feature download interrupted. Try again.");
             }
         }
         catch (Exception ex)
         {
-            if (_snapDownload == source)
+            if (!_snapDownloadCanceled)
             {
                 ShowSnapStatus(ex is InvalidOperationException ? ex.Message : "Could not download snap features. Try again.");
             }
@@ -345,9 +361,9 @@ public partial class GeometryCapturePage : ContentPage
     {
         try
         {
-            return await _snapCache.ReadAsync(scope);
+            return await (await _openSnapCache()).ReadAsync(scope);
         }
-        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException)
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or System.Text.Json.JsonException)
         {
             return [];
         }
@@ -355,9 +371,8 @@ public partial class GeometryCapturePage : ContentPage
 
     private void CancelSnapDownload()
     {
-        var source = _snapDownload;
-        _snapDownload = null;
-        source?.Cancel();
+        _snapDownloadCanceled = true;
+        _snapDownload?.Cancel();
     }
 
     private void DisableSnap(string? message = null)

@@ -209,7 +209,7 @@ from disk. [OpenStreetMap tile usage policy](https://operations.osmfoundation.or
 In **Geometry**, tap **Download snap features** while connected to save
 points, lines, and polygon boundaries from the configured feature layer. The
 download supports up to 5,000 features and 10,000 vertices per deployment,
-layer, and account. Reopen Geometry offline and tap **Enable snapping** to use
+layer, and account, and stores the snapshot in the SQLCipher database. Reopen Geometry offline and tap **Enable snapping** to use
 that snapshot together with points from unassigned published inspections saved
 for the active inspection form and account.
 

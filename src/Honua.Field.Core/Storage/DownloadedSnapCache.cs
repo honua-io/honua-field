@@ -1,71 +1,73 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Security.Cryptography;
-using System.Text;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Field.Core.Field.Geometry;
 using Honua.Field.Core.Records;
+using Microsoft.Data.Sqlite;
 
 namespace Honua.Field.Core.Storage;
 
-/// <summary>Offline snapshot of snap paths for a single deployment, layer and account.</summary>
-public sealed class DownloadedSnapCache(string directory)
+/// <summary>Encrypted offline snapshot of snap paths for a single deployment, layer and account.</summary>
+public sealed class DownloadedSnapCache(string databasePath, string encryptionKey)
+    : SqliteStoreBase(databasePath, RequireEncryptionKey(encryptionKey))
 {
+    protected override string StoreDescription => "downloaded snap database";
+
+    protected override async Task CreateSchemaAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE IF NOT EXISTS field_downloaded_snapshots (
+                scope TEXT PRIMARY KEY,
+                paths TEXT NOT NULL
+            );
+            """;
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
     /// <summary>Returns the last complete snapshot saved for this scope.</summary>
     public async Task<SnapTarget[]> ReadAsync(OrdinaryReplayScope scope)
     {
-        try
-        {
-            await using var file = File.OpenRead(PathFor(scope));
-            return await JsonSerializer.DeserializeAsync(file, DownloadedSnapJson.Default.SnapTargetArray)
-                .ConfigureAwait(false) ?? [];
-        }
-        catch (FileNotFoundException)
-        {
-            return [];
-        }
-        catch (DirectoryNotFoundException)
-        {
-            return [];
-        }
+        await using var connection = await OpenAsync(CancellationToken.None).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT paths FROM field_downloaded_snapshots WHERE scope = $scope;";
+        command.Parameters.AddWithValue("$scope", ScopeKey(scope));
+        return await command.ExecuteScalarAsync().ConfigureAwait(false) is string paths
+            ? JsonSerializer.Deserialize(paths, DownloadedSnapJson.Default.SnapTargetArray) ?? []
+            : [];
     }
 
-    /// <summary>Replaces the scope's snapshot after all paths have been written.</summary>
+    /// <summary>Atomically replaces the scope's snapshot after all paths have been downloaded.</summary>
     public async Task SaveAsync(OrdinaryReplayScope scope, SnapTarget[] targets, CancellationToken cancellationToken)
     {
-        var destination = PathFor(scope);
-        Directory.CreateDirectory(directory);
-        var temporary = destination + "." + Guid.NewGuid().ToString("N");
-        try
-        {
-            await using (var file = File.Create(temporary))
-            {
-                await JsonSerializer.SerializeAsync(file, targets, DownloadedSnapJson.Default.SnapTargetArray,
-                    cancellationToken).ConfigureAwait(false);
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporary, destination, overwrite: true);
-        }
-        finally
-        {
-            File.Delete(temporary);
-        }
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO field_downloaded_snapshots (scope, paths) VALUES ($scope, $paths)
+            ON CONFLICT(scope) DO UPDATE SET paths = excluded.paths;
+            """;
+        command.Parameters.AddWithValue("$scope", ScopeKey(scope));
+        command.Parameters.AddWithValue("$paths", JsonSerializer.Serialize(targets, DownloadedSnapJson.Default.SnapTargetArray));
+        cancellationToken.ThrowIfCancellationRequested();
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private string PathFor(OrdinaryReplayScope scope)
-    {
-        var key = JsonSerializer.Serialize(new[] {
+    private static string ScopeKey(OrdinaryReplayScope scope) => JsonSerializer.Serialize(
+        new[] {
             new Uri(scope.Target.BaseUrl.TrimEnd('/')).AbsoluteUri,
             new Uri(scope.NativeOrigin).AbsoluteUri,
             scope.Target.ServiceId,
-            scope.Target.LayerId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            scope.Target.LayerId.ToString(CultureInfo.InvariantCulture),
             scope.Principal,
         }, DownloadedSnapJson.Default.StringArray);
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
-        return Path.Combine(directory, hash + ".json");
+
+    private static string RequireEncryptionKey(string key)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        return key;
     }
 }
 

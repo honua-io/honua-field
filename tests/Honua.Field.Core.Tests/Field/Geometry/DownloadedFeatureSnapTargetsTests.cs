@@ -6,6 +6,7 @@ using Honua.Field.Core.Records;
 using Honua.Field.Core.Storage;
 using Honua.Field.Core.Sync;
 using Honua.Sdk.Field.Records;
+using Microsoft.Data.Sqlite;
 using NetTopologySuite.IO;
 
 namespace Honua.Field.Core.Tests.Field.Geometry;
@@ -45,11 +46,15 @@ public class DownloadedFeatureSnapTargetsTests
             var target = new GeoServicesTarget("https://example.test/deployment/", "survey", 123);
             var scope = new OrdinaryReplayScope(target, "account:one", "https://native.example.test");
             var point = new FieldGeoPoint(20, 10);
-            var cache = new DownloadedSnapCache(directory.FullName);
+            var path = Path.Combine(directory.FullName, "records.db");
+            const string encryptionKey = "installed-device-key";
+            var cache = new DownloadedSnapCache(path, encryptionKey);
             await cache.SaveAsync(scope, [new SnapTarget([point])], CancellationToken.None);
 
-            var reopened = new DownloadedSnapCache(directory.FullName);
+            var reopened = new DownloadedSnapCache(path, encryptionKey);
             var read = await reopened.ReadAsync(scope);
+            await Assert.ThrowsAsync<SqliteException>(() => new DownloadedSnapCache(path, "wrong-key").ReadAsync(scope));
+            Assert.Throws<ArgumentException>(() => new DownloadedSnapCache(path, ""));
             Assert.Equal(point, Assert.Single(Assert.Single(read).Vertices));
 
             foreach (var other in new[]

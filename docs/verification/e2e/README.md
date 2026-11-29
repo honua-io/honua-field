@@ -78,15 +78,24 @@ All four Maestro phases passed with Field `eae4e68` and Honua Server `1c59eb2`. 
 
 A locally installed Debug APK at Field `aae54ed` and Honua Server `ea127fc` passed the same four Maestro phases. The fixture returned one feature and one 952-byte attachment that matched Field’s saved JPEG. [Staged server readback](ordinary-photo-android.json)
 
-The [published Android workflow](../../../.github/workflows/published-android.yml) builds the Debug APK, installs Maestro and runs the [gate](../../../.github/workflows/run-published-android-gate.sh). The gate starts the pinned Server with PostGIS and local attachment storage, seeds `mobile_offline_demo/Offline Field Sites` (layer `68910`) with attachments enabled, and creates the layer-scoped worker key. It uploads `ordinary-photo/server-readback.json` and the four Maestro reports in `published-android-results`.
+The [published Android workflow](../../../.github/workflows/published-android.yml) builds the Debug APK, installs Maestro and runs the [gate](../../../.github/workflows/run-published-android-gate.sh). The gate starts the pinned Server with PostGIS and local attachment storage, seeds `mobile_offline_demo/Offline Field Sites` (layer `68910`) with attachments enabled, and creates the layer-scoped worker key. The Debug override points Field at separate loopback listeners for REST reads and attachment operations (HTTP/1 on port `5189`) and Geo gRPC feature edits (HTTP/2 on port `5190`). The gate checks the fixture request log from the start of the scenario through the final restart for exactly one HTTP/2 `/geospatial.v1.FeatureService/ApplyEdits` POST with status 200 and zero GeoServices `applyEdits` POSTs. It uploads the sanitized request counts in `ordinary-photo/edit-transport.json`, the independent data readback in `ordinary-photo/server-readback.json`, and the four Maestro reports in `published-android-results`.
 
-To run just the photo scenario against an equivalently seeded fixture, put Python 3.11+, Java, `adb`, `curl`, `jq` and Maestro 2.12.1 on PATH. Install the Debug APK on a disposable emulator, clear its Field sandbox and start with airplane mode off. Use the same display size and density as the gate (822×1782 at 320 dpi). Keep the seeded server on host port `5189` or set `HONUA_E2E_HTTP_PORT` to match the fixture. The harness toggles airplane mode and uses `adb reverse` to reconnect to the fixture. Only the worker key goes to the emulator.
+To run just the photo scenario against an equivalently seeded fixture, put Python 3.11+, Java, `adb`, `curl`, `jq` and Maestro 2.12.1 on PATH. Install the Debug APK on a disposable emulator, clear its Field sandbox and start with airplane mode off. Use the same display size and density as the gate (822×1782 at 320 dpi). Start a dedicated seeded server in Development with the following environment settings and append its console output to the log passed to the harness. Run the photo scenario without other edit traffic on the fixture. The harness toggles airplane mode and uses `adb reverse` for both ports. Only the worker key goes to the emulator.
 
 ```bash
-port=${HONUA_E2E_HTTP_PORT:-5189}
-scripts/e2e/create-fixture-worker.sh "http://127.0.0.1:$port" /path/to/fixture-admin-key \
+export HONUA_E2E_HTTP_PORT=5189 HONUA_E2E_GRPC_PORT=5190
+export ASPNETCORE_ENVIRONMENT=Development
+export Kestrel__Endpoints__Http__Url="http://127.0.0.1:$HONUA_E2E_HTTP_PORT"
+export Kestrel__Endpoints__Http__Protocols=Http1
+export Kestrel__Endpoints__Grpc__Url="http://127.0.0.1:$HONUA_E2E_GRPC_PORT"
+export Kestrel__Endpoints__Grpc__Protocols=Http2
+export Logging__LogLevel__Default=Information HONUA_BENCHMARK_QUIET_LOGS=false
+/path/to/Honua.Server >> /tmp/field-photo-server.log 2>&1 &
+
+scripts/e2e/create-fixture-worker.sh "http://127.0.0.1:$HONUA_E2E_HTTP_PORT" /path/to/fixture-admin-key \
   "mobile_offline_demo/Offline Field Sites" /path/to/worker-key
-python3 scripts/e2e/run-ordinary-photo-android.py emulator-5554 /tmp/field-photo-results /path/to/worker-key
+python3 scripts/e2e/run-ordinary-photo-android.py emulator-5554 /tmp/field-photo-results \
+  /path/to/worker-key --server-log /tmp/field-photo-server.log
 ```
 
 The [live GeoServices test](../../../tests/Honua.Field.Core.Tests/Sync/FeatureSyncE2ETests.cs) covers a dropped upload acknowledgment. After the server stores the photo and the reply is lost, the test reopens the encrypted store, verifies the remote attachment and confirms that the original feature lists one attachment and Field made only one upload request.
@@ -107,7 +116,7 @@ Maestro downloads the form as a layer-scoped worker, saves a draft offline with 
 
 AWS Device Farm also ran two iPhone simulator journeys against Honua Server and PostGIS. Each installed a previous Field build, preserved a draft or queued submission across an in-place update, then synchronized it after version 2 of the XLSForm became available. Each server readback contained one accepted version 1 receipt, two repeat rows and the original photo checksum. The runs used Field revisions `6e3db0b` and `c6551c2`. See the [Device Farm runs and readbacks](https://github.com/honua-io/honua-field/pull/208#issuecomment-7217287017) and the [upgrade harness](https://github.com/honua-io/honua-field/pull/208).
 
-## GeoServices capture topology
+## Previous GeoServices capture run
 
 - **App**: `io.honua.collect` (Release APK) on a KVM-accelerated Android-35 emulator.
 - **Server**: prebuilt `honua-server` image, Development env, on `:18080`, backed by
@@ -157,6 +166,15 @@ The [live GeoServices tests](../../../tests/Honua.Field.Core.Tests/Sync/FeatureS
 | Lost photo acknowledgement | After the server stores the photo and the reply is lost, Field reopens the encrypted store and verifies the attachment. The test counts features and attachments to detect duplicates. |
 
 The server can return error code 1000 for both transient write contention and a missing feature. Field uses the error message to decide whether to retry. The tests also account for integer attributes returned as strings from server JSONB storage.
+
+The [live Geo gRPC tests](../../../tests/Honua.Field.Core.Tests/Sync/FeatureSyncE2ETests.Grpc.cs) use both fixture listeners and the seeded layer's GlobalID field. For a single add and a batch add, they inspect the HTTP/2 request, including the scoped idempotency key and client GlobalIDs, then drop a successful server receipt. They reopen the encrypted Outbox, verify the entries are held for server verification, and query the server independently to check the stored object IDs and GlobalIDs. The separate Web Mercator fixture (layer `68930`) verifies that a WGS84 capture takes the REST path for both single and batch writes, receives a spatial reference rejection, and leaves the layer empty.
+
+```bash
+HONUA_E2E_SERVER="http://127.0.0.1:$HONUA_E2E_HTTP_PORT" \
+HONUA_E2E_GRPC_SERVER="http://127.0.0.1:$HONUA_E2E_GRPC_PORT" \
+HONUA_E2E_APIKEY="$(cat /path/to/fixture-admin-key)" \
+  dotnet test tests/Honua.Field.Core.Tests --filter FullyQualifiedName~FeatureSyncE2ETests
+```
 
 Bring the stack up/down with `scripts/e2e/up.sh` / `scripts/e2e/down.sh`.
 

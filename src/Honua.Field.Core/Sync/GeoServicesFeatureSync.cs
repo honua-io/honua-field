@@ -3,12 +3,18 @@
 
 using System.Globalization;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text.Json;
+using Grpc.Core;
+using Grpc.Net.Client;
 using Honua.Sdk.Abstractions.Features;
 using Honua.Sdk.Field.Records;
 using Honua.Sdk.GeoServices.FeatureServer;
 using Honua.Sdk.GeoServices.FeatureServer.Exceptions;
 using Honua.Sdk.GeoServices.FeatureServer.Models;
+using Honua.Sdk.Grpc;
+using NetTopologySuite.Geometries;
+using GrpcEdits = Honua.Sdk.Grpc.Models;
 
 namespace Honua.Field.Core.Sync;
 
@@ -172,6 +178,8 @@ public sealed class GeoServicesFeatureSync
     private readonly HttpClient _http;
     private readonly HttpClient _uploadHttp;
     private readonly FeatureSyncRetryPolicy _retry;
+    private readonly HttpClient? _grpcHttp;
+    private readonly Uri? _grpcDevelopmentBaseAddress;
 
     /// <summary>Creates the sync client over a configured HTTP client.</summary>
     /// <param name="http">HTTP client (base address/auth headers set by the host).</param>
@@ -185,14 +193,22 @@ public sealed class GeoServicesFeatureSync
     /// client would defeat that and abort large media on slow links. Defaults to
     /// <paramref name="http"/> when not supplied (e.g. in tests).
     /// </param>
+    /// <param name="grpcHttp">Optional HTTP/2 client for native feature adds. Defaults to the authenticated HTTP client.</param>
+    /// <param name="grpcDevelopmentBaseAddress">Optional alternate cleartext HTTP/2 port on the same development host.</param>
+    /// <param name="preferGrpc">Whether to use native gRPC first for ordinary feature adds.</param>
     public GeoServicesFeatureSync(
         HttpClient http,
         FeatureSyncRetryPolicy? retryPolicy = null,
-        HttpClient? uploadHttp = null)
+        HttpClient? uploadHttp = null,
+        HttpClient? grpcHttp = null,
+        Uri? grpcDevelopmentBaseAddress = null,
+        bool preferGrpc = true)
     {
         _http = http ?? throw new ArgumentNullException(nameof(http));
         _uploadHttp = uploadHttp ?? _http;
         _retry = retryPolicy ?? FeatureSyncRetryPolicy.Default;
+        _grpcHttp = preferGrpc ? grpcHttp ?? _http : null;
+        _grpcDevelopmentBaseAddress = grpcDevelopmentBaseAddress;
     }
 
     /// <summary>Submits a record as an <c>add</c> edit to the target layer.</summary>
@@ -201,29 +217,11 @@ public sealed class GeoServicesFeatureSync
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The sync result with the server-assigned object id on success.</returns>
     /// <remarks>
-    /// An <c>add</c> is <em>not idempotent</em>: the Feature Server is not a dedup
-    /// authority, so a retried add creates a second feature. When a request fails
-    /// without a server response (transport reset, request timeout, or a 5xx that
-    /// may have committed before the connection dropped) it is impossible to tell
-    /// whether the add already committed, so this method does <strong>not</strong>
-    /// auto-retry an add in that ambiguous window — it surfaces the failure for the
-    /// caller to verify the outcome on the server before retrying. Adds are
-    /// still retried on a server-acknowledged transient per-edit failure
-    /// (HTTP 200 with <c>success:false</c> under <c>rollbackOnFailure</c>), which is
-    /// provably non-committed.
-    /// <para>
-    /// To make the add idempotent across a re-attempt the caller <em>does</em> make
-    /// (a next sync pass, a restart, or a re-queue after a lost response), the add
-    /// carries a stable client-generated GlobalID derived from
-    /// <see cref="FieldRecord.RecordId"/> (see <see cref="GlobalIdFor(FieldRecord)"/>),
-    /// sent under the <c>globalid</c> attribute with <c>useGlobalIds=true</c>. The
-    /// same record always sends the same key, so a server that dedupes on GlobalID
-    /// turns a duplicate add into a no-op — the at-most-once guarantee. The
-    /// matching server-side dedupe is a honua-server follow-up; until then the
-    /// client key is inert but harmless and the suppress-on-ambiguity behaviour
-    /// above still prevents auto-retry duplicates. If the server explicitly rejects
-    /// GlobalID editing before writing, the add is sent without that edit mode.
-    /// </para>
+    /// Native gRPC uses a stable idempotency key for the exact edit and a stable
+    /// client-generated GlobalID when the layer supports it. Field holds an
+    /// ambiguous result for server verification without replaying the add. The
+    /// GeoServices compatibility path uses the same stable GlobalID and retains
+    /// its existing retry for a server-confirmed transient per-row rejection.
     /// </remarks>
     public Task<FeatureSyncResult> SubmitAsync(
         FieldRecord record,
@@ -232,18 +230,28 @@ public sealed class GeoServicesFeatureSync
     {
         ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(target);
-        string addsJson;
-        try
-        {
-            addsJson = BuildFeaturesJson(record, null, includeGlobalId: true);
-        }
-        catch (ArgumentException)
-        {
-            return Task.FromResult(AddEncodingFailure());
-        }
-
         return PostEditsAsync(
-            ct => AttemptAddAsync(target, addsJson, useGlobalIds: true, ct), idempotent: false, cancellationToken);
+            async ct =>
+            {
+                var results = await TryGrpcAddsAsync(target, [record], rollbackOnFailure: true, ct)
+                    .ConfigureAwait(false);
+                if (results is not null)
+                {
+                    return results[0];
+                }
+
+                string addsJson;
+                try
+                {
+                    addsJson = BuildFeaturesJson(record, null, includeGlobalId: true);
+                }
+                catch (ArgumentException)
+                {
+                    return AddEncodingFailure();
+                }
+
+                return await AttemptAddAsync(target, addsJson, useGlobalIds: true, ct).ConfigureAwait(false);
+            }, idempotent: false, cancellationToken);
     }
 
     /// <summary>
@@ -289,9 +297,8 @@ public sealed class GeoServicesFeatureSync
     /// result for every record.
     /// </returns>
     /// <remarks>
-    /// Like <see cref="SubmitAsync"/>, a batch of <c>adds</c> is <em>not idempotent</em>;
-    /// a transport failure with no server response is ambiguous, so the batch is not
-    /// auto-retried here. The Outbox holds unacknowledged adds for server verification.
+    /// Native gRPC keys the complete ordered batch. The Outbox holds each
+    /// unacknowledged add for server verification after an ambiguous response.
     /// <c>rollbackOnFailure</c> is intentionally <em>not</em> set for the batch so one
     /// bad record does not reject the whole batch; each record's outcome is reported
     /// independently in its result.
@@ -308,18 +315,25 @@ public sealed class GeoServicesFeatureSync
             return [];
         }
 
-        string addsJson;
         try
         {
-            addsJson = BuildFeaturesArrayJson(records);
-        }
-        catch (ArgumentException)
-        {
-            return Enumerable.Repeat(AddEncodingFailure(), records.Count).ToArray();
-        }
+            var results = await TryGrpcAddsAsync(target, records, rollbackOnFailure: false, cancellationToken)
+                .ConfigureAwait(false);
+            if (results is not null)
+            {
+                return results;
+            }
 
-        try
-        {
+            string addsJson;
+            try
+            {
+                addsJson = BuildFeaturesArrayJson(records);
+            }
+            catch (ArgumentException)
+            {
+                return Enumerable.Repeat(AddEncodingFailure(), records.Count).ToArray();
+            }
+
             return await AttemptBatchAsync(target, addsJson, records.Count, useGlobalIds: true, cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -331,6 +345,264 @@ public sealed class GeoServicesFeatureSync
         {
             return FailEach(records.Count, ex.Message); // request timeout
         }
+    }
+
+    private async Task<IReadOnlyList<FeatureSyncResult>?> TryGrpcAddsAsync(
+        GeoServicesTarget target,
+        IReadOnlyList<FieldRecord> records,
+        bool rollbackOnFailure,
+        CancellationToken cancellationToken)
+    {
+        if (_grpcHttp is null)
+        {
+            return null;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var address = new Uri(target.BaseUrl, UriKind.Absolute);
+        if (address.AbsolutePath != "/")
+        {
+            // GrpcChannel addresses the generated RPC at the origin, so a target
+            // mounted below a path must use its configured FeatureServer route.
+            return null;
+        }
+
+        if (_grpcDevelopmentBaseAddress is { IsAbsoluteUri: true } development
+            && address.Scheme == Uri.UriSchemeHttp && development.Scheme == Uri.UriSchemeHttp
+            && address.Host.Equals(development.Host, StringComparison.OrdinalIgnoreCase)
+            && EndpointSecurity.IsDevelopmentLoopback(development)
+            && development.PathAndQuery == "/" && development.Fragment.Length == 0 && development.UserInfo.Length == 0)
+        {
+            address = development;
+        }
+
+        GrpcEdits.Feature[] adds;
+        string key;
+        try
+        {
+            adds = records.Select(BuildGrpcAdd).ToArray();
+            key = BuildGrpcAddKey(target, records, adds, rollbackOnFailure);
+        }
+        catch (ArgumentException)
+        {
+            return Enumerable.Repeat(AddEncodingFailure(), records.Count).ToArray();
+        }
+
+        // The native point payload carries coordinates in layer units without a
+        // source CRS. Keep a mixed batch together on REST unless its target is
+        // confirmed to accept the captured WGS84 coordinates directly.
+        if (adds.Any(add => add.NtsGeometry is not null)
+            && !await HasWgs84LayerAsync(target, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        using var channel = GrpcChannel.ForAddress(address, new GrpcChannelOptions { HttpClient = _grpcHttp });
+        using var grpc = new HonuaGrpcClient(channel, new HonuaGrpcClientOptions
+        {
+            Timeout = _grpcHttp.Timeout == Timeout.InfiniteTimeSpan ? TimeSpan.FromSeconds(100) : _grpcHttp.Timeout
+        });
+        var request = new GrpcEdits.ApplyEditsRequest
+        {
+            ServiceId = target.ServiceId,
+            LayerId = target.LayerId,
+            Adds = adds,
+            UseGlobalIds = true,
+            RollbackOnFailure = rollbackOnFailure,
+            IdempotencyKey = key,
+        };
+
+        try
+        {
+            var response = await grpc.ApplyEditsAsync(request, cancellationToken).ConfigureAwait(false);
+            return ReadGrpcAddResults(response, adds);
+        }
+        catch (HonuaGrpcException ex) when (ex.InnerException is RpcException
+            { StatusCode: StatusCode.FailedPrecondition, Status.Detail: "The layer does not declare a global-ID field." })
+        {
+            // The server validates this layer schema before any edits. Keep the
+            // batch on gRPC and deduplicate it using the receipt key instead.
+            cancellationToken.ThrowIfCancellationRequested();
+            var unkeyedAdds = adds.Select(add => new GrpcEdits.Feature
+            {
+                Attributes = add.Attributes,
+                NtsGeometry = add.NtsGeometry,
+            }).ToArray();
+            try
+            {
+                var response = await grpc.ApplyEditsAsync(request with
+                {
+                    Adds = unkeyedAdds,
+                    UseGlobalIds = false,
+                    IdempotencyKey = key + "-no-global-id",
+                }, cancellationToken).ConfigureAwait(false);
+                return ReadGrpcAddResults(response, unkeyedAdds);
+            }
+            catch (HonuaGrpcException retryError)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return FailEach(records.Count, retryError.Message);
+            }
+        }
+        catch (HonuaGrpcException ex)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // A native unsupported-method response proves dispatch never reached ApplyEdits.
+            // HTTP failures can also map to Unimplemented and do not prove this.
+            if (ex.InnerException is RpcException rpc && IsUnsupportedGrpcMethod(rpc))
+            {
+                return null;
+            }
+
+            return FailEach(records.Count, ex.Message);
+        }
+    }
+
+    private static bool IsUnsupportedGrpcMethod(RpcException rpc) =>
+        rpc.StatusCode == StatusCode.Unimplemented
+        && (rpc.Status.Detail is "Method is unimplemented." or "Service is unimplemented.");
+
+    private async Task<bool> HasWgs84LayerAsync(GeoServicesTarget target, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(_http.Timeout);
+            var client = CreateFeatureServerClient(_http, target);
+            var layer = await client.GetLayerInfoAsync(target.ServiceId, target.LayerId, deadline.Token)
+                .ConfigureAwait(false);
+            var declared = layer.SpatialReference;
+            var extent = layer.Extent?.SpatialReference;
+            return layer.Id == target.LayerId
+                && IsWgs84(declared ?? extent)
+                && (extent is null || IsWgs84(extent));
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is Honua.Sdk.Abstractions.HonuaException or HttpRequestException or JsonException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return false;
+        }
+    }
+
+    private static bool IsWgs84(FeatureServerSpatialReference? reference) =>
+        reference is { Wkid: 4326, LatestWkid: 0 or 4326 } or { Wkid: 0, LatestWkid: 4326 };
+
+    private static GrpcEdits.Feature BuildGrpcAdd(FieldRecord record)
+    {
+        var attributes = new SortedDictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var (key, value) in GetWritableAttributes(record, DefaultObjectIdField, includeGlobalId: true))
+        {
+            attributes.Add(key, value switch
+            {
+                JsonElement { ValueKind: JsonValueKind.Number } element when element.TryGetInt64(out var integer) => integer,
+                JsonElement { ValueKind: JsonValueKind.Number } element => (object)element.GetDouble(),
+                // A persisted whole-valued double can rehydrate as a JSON integer.
+                double number when number == Math.Truncate(number)
+                    && long.TryParse(number.ToString("R", CultureInfo.InvariantCulture),
+                        NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer) => integer,
+                JsonElement { ValueKind: JsonValueKind.True } => true,
+                JsonElement { ValueKind: JsonValueKind.False } => false,
+                _ => value,
+            });
+        }
+
+        Point? point = null;
+        if (record.Location is { } location)
+        {
+            if (!double.IsFinite(location.Longitude) || !double.IsFinite(location.Latitude))
+            {
+                throw new ArgumentException("The record location must be finite.");
+            }
+
+            point = new Point(location.Longitude, location.Latitude) { SRID = 4326 };
+        }
+
+        return new GrpcEdits.Feature
+        {
+            GlobalId = string.IsNullOrWhiteSpace(record.RecordId) ? string.Empty : Guid.Parse(GlobalIdFor(record)).ToString("D"),
+            Attributes = attributes,
+            NtsGeometry = point,
+        };
+    }
+
+    private static string BuildGrpcAddKey(
+        GeoServicesTarget target, IReadOnlyList<FieldRecord> records,
+        IReadOnlyList<GrpcEdits.Feature> adds, bool rollbackOnFailure)
+    {
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartArray();
+            writer.WriteStringValue(target.ServiceId);
+            writer.WriteNumberValue(target.LayerId);
+            writer.WriteBooleanValue(rollbackOnFailure);
+            for (var index = 0; index < adds.Count; index++)
+            {
+                var add = adds[index];
+                writer.WriteStartArray();
+                writer.WriteStringValue(records[index].RecordId);
+                writer.WriteStringValue(add.GlobalId);
+                if (add.NtsGeometry is Point point)
+                {
+                    writer.WriteNumberValue(point.X);
+                    writer.WriteNumberValue(point.Y);
+                }
+                writer.WriteStartArray();
+                foreach (var (key, value) in add.Attributes)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteBoolean("double", value is double);
+                    writer.WriteString("name", key);
+                    WriteAttribute(writer, "value", value!);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+                writer.WriteEndArray();
+            }
+            writer.WriteEndArray();
+        }
+
+        return "field-add-v1-" + Convert.ToHexString(SHA256.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length)));
+    }
+
+    private static IReadOnlyList<FeatureSyncResult> ReadGrpcAddResults(
+        GrpcEdits.ApplyEditsResponse response, IReadOnlyList<GrpcEdits.Feature> adds)
+    {
+        var unresolved = FeatureSyncResult.Fail(
+            response.Error?.Message ?? "The server returned no add result that confirms the outcome for this record.",
+            response.Error?.Code);
+        var results = new FeatureSyncResult[adds.Count];
+        Array.Fill(results, unresolved);
+        if (response.Error is not null || response.AddResults.Count > adds.Count
+            || response.UpdateResults.Count != 0 || response.DeleteResults.Count != 0)
+        {
+            return results;
+        }
+
+        var repeatedObjectIds = response.AddResults.Where(edit => edit.ObjectId > 0)
+            .GroupBy(edit => edit.ObjectId).Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet();
+        for (var index = 0; index < response.AddResults.Count; index++)
+        {
+            var edit = response.AddResults[index];
+            var matchesGlobalId = adds[index].GlobalId.Length == 0
+                || (Guid.TryParse(edit.GlobalId, out var returnedId) && returnedId == Guid.Parse(adds[index].GlobalId));
+            if (edit.Success && edit.ObjectId > 0 && edit.Error is null
+                && matchesGlobalId && !repeatedObjectIds.Contains(edit.ObjectId))
+            {
+                results[index] = FeatureSyncResult.Ok(edit.ObjectId);
+            }
+            else if (!edit.Success && edit.ObjectId <= 0 && edit.Error is { } error
+                && (string.IsNullOrEmpty(edit.GlobalId) || matchesGlobalId))
+            {
+                results[index] = FeatureSyncResult.Fail(error.Message, error.Code) with { DefinitiveEditRejection = true };
+            }
+        }
+
+        return results;
     }
 
     private static FeatureSyncResult AddEncodingFailure() =>
@@ -1085,8 +1357,13 @@ public sealed class GeoServicesFeatureSync
             var isLast = attempt >= _retry.MaxAttempts;
             try
             {
-                result = (await send(cancellationToken).ConfigureAwait(false))
-                    with { Attempts = attempt };
+                result = await send(cancellationToken).ConfigureAwait(false);
+                if (result.AddNotDispatched)
+                {
+                    return result with { Attempts = attempt - 1 };
+                }
+
+                result = result with { Attempts = attempt };
 
                 if (result.Success || isLast || (!idempotent && !result.DefinitiveEditRejection)
                     || !IsRetryable(result, idempotent))
@@ -1340,20 +1617,36 @@ public sealed class GeoServicesFeatureSync
             writer.WriteString(DefaultGlobalIdField, GlobalIdFor(record.RecordId));
         }
 
+        foreach (var (key, value) in GetWritableAttributes(record, objectIdField, includeGlobalId))
+        {
+            WriteAttribute(writer, key, value);
+        }
+
+        writer.WriteEndObject();
+        writer.WriteEndObject();
+    }
+
+    private static IEnumerable<KeyValuePair<string, object>> GetWritableAttributes(
+        FieldRecord record, string objectIdField, bool includeGlobalId)
+    {
         foreach (var (key, value) in record.Values)
         {
-            if (value is null
+            if (value is null or JsonElement { ValueKind: JsonValueKind.Null }
                 || string.Equals(key, objectIdField, StringComparison.OrdinalIgnoreCase)
                 || (includeGlobalId && string.Equals(key, DefaultGlobalIdField, StringComparison.OrdinalIgnoreCase)))
             {
                 continue;
             }
 
-            WriteAttribute(writer, key, value);
+            yield return new(key, value switch
+            {
+                string or bool => value,
+                sbyte or byte or short or ushort or int or uint or long => Convert.ToInt64(value, CultureInfo.InvariantCulture),
+                float or double or decimal => (object)Convert.ToDouble(value, CultureInfo.InvariantCulture),
+                JsonElement { ValueKind: JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False } => value,
+                _ => value.ToString() ?? string.Empty,
+            });
         }
-
-        writer.WriteEndObject();
-        writer.WriteEndObject();
     }
 
     private static void WriteAttribute(Utf8JsonWriter writer, string key, object value)
@@ -1366,11 +1659,11 @@ public sealed class GeoServicesFeatureSync
             case bool b:
                 writer.WriteBoolean(key, b);
                 break;
-            case sbyte or byte or short or ushort or int or uint or long:
-                writer.WriteNumber(key, Convert.ToInt64(value, CultureInfo.InvariantCulture));
+            case long integer:
+                writer.WriteNumber(key, integer);
                 break;
-            case float or double or decimal:
-                writer.WriteNumber(key, Convert.ToDouble(value, CultureInfo.InvariantCulture));
+            case double number:
+                writer.WriteNumber(key, number);
                 break;
             case JsonElement { ValueKind: JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False } element:
                 writer.WritePropertyName(key);

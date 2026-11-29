@@ -14,7 +14,14 @@ This matrix summarizes the GeoServices REST capabilities implemented by Honua Fi
 
 ## GeoServices REST feature services
 
-Field reads and writes GeoServices REST feature services, including services hosted by Honua Server.
+On Honua Server, ordinary single and batch adds use the Geo gRPC
+`geospatial.v1.FeatureService/ApplyEdits` method by default. When any record
+in the request has a captured location, Field reads the layer metadata to
+confirm EPSG:4326 before using gRPC. For a projected or unconfirmed layer CRS,
+Field sends the entire request through GeoServices REST and declares EPSG:4326
+on each captured point so the server can interpret the coordinates. After a
+write with an unknown outcome, the Outbox holds the record for verification
+before another add. [Server configuration](./self-hosting.md)
 
 | Capability | Honua Field | Evidence |
 | --- | :---: | --- |

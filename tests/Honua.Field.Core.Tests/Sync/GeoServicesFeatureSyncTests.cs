@@ -73,7 +73,7 @@ public class GeoServicesFeatureSyncTests
     {
         var handler = new CapturingHandler(HttpStatusCode.OK, """{"addResults":[{"objectId":6892003,"success":true}]}""");
         using var http = new HttpClient(handler);
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
 
         var result = await sync.SubmitAsync(Record(), new GeoServicesTarget("http://server:18080", "mobile_offline_demo", 68910));
 
@@ -89,7 +89,7 @@ public class GeoServicesFeatureSyncTests
     {
         var handler = new CapturingHandler(HttpStatusCode.OK, """{"error":{"code":400,"message":"bad geometry"}}""");
         using var http = new HttpClient(handler);
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
 
         var result = await sync.SubmitAsync(Record(), new GeoServicesTarget("http://server", "s", 1));
 
@@ -107,7 +107,7 @@ public class GeoServicesFeatureSyncTests
         record.Values["saved_number"] = JsonSerializer.SerializeToElement(7);
         record.Values["saved_boolean"] = JsonSerializer.SerializeToElement(true);
         record.Values["saved_null"] = JsonSerializer.SerializeToElement<object?>(null);
-        var result = await new GeoServicesFeatureSync(http).UpdateAsync(42, record, new GeoServicesTarget("http://s", "svc", 9));
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).UpdateAsync(42, record, new GeoServicesTarget("http://s", "svc", 9));
 
         Assert.True(result.Success);
         Assert.Equal(42, result.ObjectId);
@@ -127,7 +127,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new CapturingHandler(HttpStatusCode.OK, """{"deleteResults":[{"objectId":7,"success":true}]}""");
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http).DeleteAsync(7, new GeoServicesTarget("http://s", "svc", 9));
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).DeleteAsync(7, new GeoServicesTarget("http://s", "svc", 9));
 
         Assert.True(result.Success);
         Assert.Equal(7, result.ObjectId);
@@ -141,7 +141,7 @@ public class GeoServicesFeatureSyncTests
     public async Task UpdateAsync_rejects_receipts_that_do_not_confirm_exactly_one_edit(string response)
     {
         using var http = new HttpClient(new CapturingHandler(HttpStatusCode.OK, response));
-        var sync = new GeoServicesFeatureSync(http, FeatureSyncRetryPolicy.None);
+        var sync = new GeoServicesFeatureSync(http, FeatureSyncRetryPolicy.None, preferGrpc: false);
 
         var result = await sync.UpdateAsync(42, Record(), new GeoServicesTarget("http://s", "svc", 9));
 
@@ -156,7 +156,7 @@ public class GeoServicesFeatureSyncTests
             """{"updateResults":[{"objectId":99,"success":false,"error":{"code":1000,"description":"Feature not found."}}]}""");
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http, FeatureSyncRetryPolicy.None)
+        var result = await new GeoServicesFeatureSync(http, FeatureSyncRetryPolicy.None, preferGrpc: false)
             .UpdateAsync(99, Record(), new GeoServicesTarget("http://s", "svc", 9));
 
         Assert.False(result.Success);
@@ -192,7 +192,7 @@ public class GeoServicesFeatureSyncTests
     {
         var handler = new CapturingMultipartHandler(HttpStatusCode.OK, """{"addAttachmentResult":{"objectId":555,"success":true}}""");
         using var http = new HttpClient(handler);
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
         var file = TempFileWithBytes();
         try
         {
@@ -224,7 +224,7 @@ public class GeoServicesFeatureSyncTests
         var file = TempFileWithBytes();
         try
         {
-            var result = await new GeoServicesFeatureSync(http)
+            var result = await new GeoServicesFeatureSync(http, preferGrpc: false)
                 .AddAttachmentAsync(1, file, null, new GeoServicesTarget("http://s", "svc", 9));
 
             Assert.True(result.Success);
@@ -244,7 +244,7 @@ public class GeoServicesFeatureSyncTests
         var file = TempFileWithBytes();
         try
         {
-            var result = await new GeoServicesFeatureSync(http)
+            var result = await new GeoServicesFeatureSync(http, preferGrpc: false)
                 .AddAttachmentAsync(42, file, "image/jpeg", new GeoServicesTarget("http://s", "svc", 9));
 
             Assert.False(result.Success);
@@ -266,7 +266,7 @@ public class GeoServicesFeatureSyncTests
         var file = TempFileWithBytes();
         try
         {
-            var result = await new GeoServicesFeatureSync(http)
+            var result = await new GeoServicesFeatureSync(http, preferGrpc: false)
                 .AddAttachmentAsync(42, file, "image/jpeg", new GeoServicesTarget("http://s", "svc", 9));
 
             Assert.False(result.Success);
@@ -282,7 +282,7 @@ public class GeoServicesFeatureSyncTests
     public async Task AddAttachmentAsync_validates_arguments()
     {
         using var http = new HttpClient(new CapturingMultipartHandler(HttpStatusCode.OK, "{}"));
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
 
         await Assert.ThrowsAsync<ArgumentNullException>(() =>
             sync.AddAttachmentAsync(1, "f", null, null!));
@@ -325,7 +325,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new SequencedHandler((HttpStatusCode.OK, TransientFail), (HttpStatusCode.OK, TransientFail), (HttpStatusCode.OK, OkUpdate));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http, FastRetry).UpdateAsync(9, Record(), T);
+        var result = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).UpdateAsync(9, Record(), T);
 
         Assert.True(result.Success);
         Assert.Equal(3, result.Attempts);
@@ -338,7 +338,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new SequencedHandler((HttpStatusCode.InternalServerError, "boom"), (HttpStatusCode.OK, OkUpdate));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http, FastRetry).UpdateAsync(9, Record(), T);
+        var result = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).UpdateAsync(9, Record(), T);
 
         Assert.True(result.Success);
         Assert.Equal(2, handler.Calls);
@@ -351,7 +351,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new SequencedHandler((HttpStatusCode.OK, notFound));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http, FastRetry).UpdateAsync(9, Record(), T);
+        var result = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).UpdateAsync(9, Record(), T);
 
         Assert.False(result.Success);
         Assert.Equal(1, handler.Calls); // permanent failure not retried
@@ -363,7 +363,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new SequencedHandler((HttpStatusCode.Unauthorized, """{"error":{"code":401,"message":"unauthorized"}}"""));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http, FastRetry).SubmitAsync(Record(), T);
+        var result = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).SubmitAsync(Record(), T);
 
         Assert.False(result.Success);
         Assert.Equal(1, handler.Calls); // 401 not retried
@@ -375,7 +375,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new SequencedHandler((HttpStatusCode.OK, TransientFail));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http, FastRetry).UpdateAsync(9, Record(), T);
+        var result = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).UpdateAsync(9, Record(), T);
 
         Assert.False(result.Success);
         Assert.Equal(4, result.Attempts);
@@ -396,7 +396,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new FlakyHandler(new HttpRequestException("connection reset"), (HttpStatusCode.OK, OkAdd));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http, FastRetry).SubmitAsync(Record(), T);
+        var result = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).SubmitAsync(Record(), T);
 
         Assert.False(result.Success);
         Assert.Equal(1, handler.Calls); // never retried -> cannot duplicate
@@ -413,7 +413,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new SequencedHandler((HttpStatusCode.BadRequest, unsupported), (HttpStatusCode.OK, OkAdd));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http, FastRetry).SubmitAsync(Record(), T);
+        var result = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).SubmitAsync(Record(), T);
 
         Assert.Equal(fallback, result.Success);
         Assert.Equal(fallback ? 2 : 1, handler.Calls);
@@ -435,7 +435,7 @@ public class GeoServicesFeatureSyncTests
             (HttpStatusCode.OK, OkAdd));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http, FastRetry).SubmitAsync(Record(), T);
+        var result = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).SubmitAsync(Record(), T);
 
         Assert.False(result.Success);
         Assert.Equal(502, result.ErrorCode);
@@ -450,7 +450,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new SequencedHandler((HttpStatusCode.InternalServerError, "boom"), (HttpStatusCode.OK, OkAdd));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http, FastRetry).SubmitAsync(Record(), T);
+        var result = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).SubmitAsync(Record(), T);
 
         Assert.False(result.Success);
         Assert.Equal(500, result.ErrorCode);
@@ -466,7 +466,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new SequencedHandler((HttpStatusCode.OK, transientAddFail), (HttpStatusCode.OK, OkAdd));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http, FastRetry).SubmitAsync(Record(), T);
+        var result = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).SubmitAsync(Record(), T);
 
         Assert.True(result.Success);
         Assert.Equal(5, result.ObjectId);
@@ -509,7 +509,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new QueryHandler((HttpStatusCode.OK, body));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http).QueryAsync(
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).QueryAsync(
             new GeoServicesTarget("http://server:18080", "mobile_offline_demo", 68910), "status = 'open'");
 
         Assert.True(result.Success);
@@ -543,7 +543,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new QueryHandler((HttpStatusCode.OK, page1), (HttpStatusCode.OK, page2));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
 
         Assert.True(result.Success);
         Assert.Equal(2, handler.CapturedUris.Count);
@@ -569,7 +569,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new QueryHandler((HttpStatusCode.OK, page1), (HttpStatusCode.OK, page2));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
 
         Assert.True(result.Success);
         Assert.Equal(2, handler.CapturedUris.Count);
@@ -605,7 +605,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new QueryHandler((HttpStatusCode.OK, page1), (HttpStatusCode.OK, page2));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
 
         Assert.True(result.Success);
         Assert.Equal(2, handler.CapturedUris.Count);
@@ -636,7 +636,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new QueryHandler((HttpStatusCode.OK, page1), (HttpStatusCode.OK, page2));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
 
         Assert.True(result.Success);
         Assert.Equal(2, handler.CapturedUris.Count); // did not break early on the all-dropped page
@@ -650,7 +650,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new QueryHandler((HttpStatusCode.OK, """{"error":{"code":400,"message":"Invalid where clause"}}"""));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
 
         Assert.False(result.Success);
         Assert.Equal("Invalid where clause", result.Error);
@@ -665,7 +665,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new QueryHandler((HttpStatusCode.InternalServerError, "boom"));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
 
         Assert.False(result.Success);
         Assert.Equal(500, result.ErrorCode);
@@ -676,7 +676,7 @@ public class GeoServicesFeatureSyncTests
     {
         using var http = new HttpClient(new ThrowingHandler(new HttpRequestException("connection refused")));
 
-        var result = await new GeoServicesFeatureSync(http).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
 
         Assert.False(result.Success);
         Assert.Contains("connection refused", result.Error);
@@ -689,7 +689,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new QueryHandler((HttpStatusCode.OK, "this is not json"));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
 
         Assert.False(result.Success);
         Assert.Contains("Invalid response", result.Error);
@@ -701,7 +701,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new QueryHandler((HttpStatusCode.OK, """{"features":[]}"""));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http).QueryAsync(new GeoServicesTarget("http://s", "svc", 9), "   ");
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).QueryAsync(new GeoServicesTarget("http://s", "svc", 9), "   ");
 
         Assert.True(result.Success);
         Assert.Contains("where=1%3D1", handler.CapturedUris[0].AbsoluteUri); // 1=1
@@ -725,7 +725,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new QueryHandler((HttpStatusCode.OK, body));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
 
         Assert.True(result.Success);
         var pulled = Assert.Single(result.Records); // first two are skipped
@@ -745,7 +745,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new CapturingHandler(HttpStatusCode.OK, """{"unrelated":true}""");
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http, FeatureSyncRetryPolicy.None)
+        var result = await new GeoServicesFeatureSync(http, FeatureSyncRetryPolicy.None, preferGrpc: false)
             .SubmitAsync(Record(), T);
 
         Assert.False(result.Success);
@@ -758,7 +758,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new CapturingHandler(HttpStatusCode.OK, "not json");
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http, FeatureSyncRetryPolicy.None)
+        var result = await new GeoServicesFeatureSync(http, FeatureSyncRetryPolicy.None, preferGrpc: false)
             .SubmitAsync(Record(), T);
 
         Assert.False(result.Success);
@@ -773,7 +773,7 @@ public class GeoServicesFeatureSyncTests
         var file = TempFileWithBytes();
         try
         {
-            var result = await new GeoServicesFeatureSync(http)
+            var result = await new GeoServicesFeatureSync(http, preferGrpc: false)
                 .AddAttachmentAsync(1, file, "image/jpeg", new GeoServicesTarget("http://s", "svc", 9));
 
             Assert.False(result.Success);
@@ -793,13 +793,13 @@ public class GeoServicesFeatureSyncTests
         try
         {
             using var http1 = new HttpClient(new CapturingMultipartHandler(HttpStatusCode.OK, """{"nope":1}"""));
-            var unexpected = await new GeoServicesFeatureSync(http1)
+            var unexpected = await new GeoServicesFeatureSync(http1, preferGrpc: false)
                 .AddAttachmentAsync(1, file, "image/jpeg", new GeoServicesTarget("http://s", "svc", 9));
             Assert.False(unexpected.Success);
             Assert.Contains("addAttachmentResult", unexpected.Error);
 
             using var http2 = new HttpClient(new CapturingMultipartHandler(HttpStatusCode.OK, "garbage"));
-            var invalid = await new GeoServicesFeatureSync(http2)
+            var invalid = await new GeoServicesFeatureSync(http2, preferGrpc: false)
                 .AddAttachmentAsync(1, file, "image/jpeg", new GeoServicesTarget("http://s", "svc", 9));
             Assert.False(invalid.Success);
             Assert.Contains("Invalid response", invalid.Error);
@@ -837,7 +837,7 @@ public class GeoServicesFeatureSyncTests
     public async Task Submit_and_update_validate_null_arguments()
     {
         using var http = new HttpClient(new CapturingHandler(HttpStatusCode.OK, "{}"));
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
 
         await Assert.ThrowsAsync<ArgumentNullException>(() => sync.SubmitAsync(null!, T));
         await Assert.ThrowsAsync<ArgumentNullException>(() => sync.SubmitAsync(Record(), null!));
@@ -859,7 +859,7 @@ public class GeoServicesFeatureSyncTests
             (HttpStatusCode.OK, OkUpdate));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http, FastRetry).UpdateAsync(9, Record(), T);
+        var result = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).UpdateAsync(9, Record(), T);
 
         Assert.True(result.Success);
         Assert.Equal(2, handler.Calls);
@@ -871,7 +871,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new CapturingHandler(HttpStatusCode.OK, OkUpdate);
         using var http = new HttpClient(handler);
 
-        await new GeoServicesFeatureSync(http).UpdateAsync(42, Record(), T, objectIdField: "OBJECTID");
+        await new GeoServicesFeatureSync(http, preferGrpc: false).UpdateAsync(42, Record(), T, objectIdField: "OBJECTID");
 
         // The id rides under the layer's actual field name, not a hardcoded "objectid".
         var updates = Uri.UnescapeDataString(handler.CapturedBody!);
@@ -887,7 +887,7 @@ public class GeoServicesFeatureSyncTests
             """{"addResults":[{"objectId":11,"success":true},{"objectId":0,"success":false,"error":{"code":1000,"description":"bad"}},{"objectId":13,"success":true}]}""");
         using var http = new HttpClient(handler);
 
-        var results = await new GeoServicesFeatureSync(http).SubmitBatchAsync([Record(), Record(), Record()], T);
+        var results = await new GeoServicesFeatureSync(http, preferGrpc: false).SubmitBatchAsync([Record(), Record(), Record()], T);
 
         Assert.Equal(3, results.Count);
         Assert.True(results[0].Success);
@@ -917,7 +917,7 @@ public class GeoServicesFeatureSyncTests
         using var http = new HttpClient(handler);
         FieldRecord[] records = [Record(), Record("r2")];
 
-        var results = await new GeoServicesFeatureSync(http, FastRetry).SubmitBatchAsync(records, T);
+        var results = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).SubmitBatchAsync(records, T);
 
         Assert.Equal(2, handler.Calls);
         Assert.Equal(new long?[] { 11, 12 }, results.Select(result => result.ObjectId));
@@ -940,7 +940,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new SequencedHandler((status, body), (HttpStatusCode.OK, OkAdd));
         using var http = new HttpClient(handler);
 
-        await new GeoServicesFeatureSync(http, FastRetry).SubmitBatchAsync([Record(), Record("r2")], T);
+        await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).SubmitBatchAsync([Record(), Record("r2")], T);
 
         Assert.Equal(1, handler.Calls);
     }
@@ -953,7 +953,7 @@ public class GeoServicesFeatureSyncTests
             (HttpStatusCode.OK, OkAdd));
         using var http = new HttpClient(handler);
 
-        var results = await new GeoServicesFeatureSync(http, FastRetry).SubmitBatchAsync([Record(), Record("r2")], T);
+        var results = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).SubmitBatchAsync([Record(), Record("r2")], T);
 
         Assert.Equal(1, handler.Calls);
         Assert.True(results[0].Success);
@@ -975,7 +975,7 @@ public class GeoServicesFeatureSyncTests
             """), (HttpStatusCode.OK, OkAdd));
         using var http = new HttpClient(handler);
 
-        var results = await new GeoServicesFeatureSync(http, FastRetry).SubmitBatchAsync(
+        var results = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).SubmitBatchAsync(
             [Record(), Record("r2"), Record("r3")], T);
 
         Assert.Equal(1, handler.Calls);
@@ -1012,7 +1012,7 @@ public class GeoServicesFeatureSyncTests
         using var http = new HttpClient(handler);
         var records = Enumerable.Range(0, 8).Select(i => Record($"r{i}")).ToArray();
 
-        var results = await new GeoServicesFeatureSync(http).SubmitBatchAsync(records, T);
+        var results = await new GeoServicesFeatureSync(http, preferGrpc: false).SubmitBatchAsync(records, T);
 
         Assert.Equal(records.Length, results.Count);
         Assert.All(results.Take(7), result =>
@@ -1032,7 +1032,7 @@ public class GeoServicesFeatureSyncTests
     {
         using var http = new HttpClient(new CapturingHandler(HttpStatusCode.OK, body));
 
-        var result = Assert.Single(await new GeoServicesFeatureSync(http).SubmitBatchAsync([Record()], T));
+        var result = Assert.Single(await new GeoServicesFeatureSync(http, preferGrpc: false).SubmitBatchAsync([Record()], T));
 
         Assert.False(result.Success);
         Assert.Null(result.ObjectId);
@@ -1045,7 +1045,7 @@ public class GeoServicesFeatureSyncTests
     {
         var handler = new CapturingHandler(HttpStatusCode.OK, OkAdd);
         using var http = new HttpClient(handler);
-        var sync = new GeoServicesFeatureSync(http, FastRetry);
+        var sync = new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false);
         var invalid = Record("invalid");
         invalid.Location = new FieldGeoPoint(21.30, double.PositiveInfinity);
 
@@ -1077,7 +1077,7 @@ public class GeoServicesFeatureSyncTests
     public async Task Adds_hold_for_verification_after_transport_failure(HttpRequestError error)
     {
         using var http = new HttpClient(new ThrowingHandler(new HttpRequestException(error, "network failure")));
-        var sync = new GeoServicesFeatureSync(http, FastRetry);
+        var sync = new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false);
 
         var direct = await sync.SubmitAsync(Record(), T);
         var batch = Assert.Single(await sync.SubmitBatchAsync([Record()], T));
@@ -1099,7 +1099,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new FlakyHandler(new HttpRequestException("connection reset"), (HttpStatusCode.OK, OkAdd));
         using var http = new HttpClient(handler);
 
-        var results = await new GeoServicesFeatureSync(http, FastRetry).SubmitBatchAsync([Record(), Record("r2")], T);
+        var results = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).SubmitBatchAsync([Record(), Record("r2")], T);
 
         Assert.Equal(1, handler.Calls);
         Assert.All(results, result =>
@@ -1115,7 +1115,7 @@ public class GeoServicesFeatureSyncTests
         var handler = new CapturingHandler(HttpStatusCode.OK, """{"error":{"code":498,"message":"token expired"}}""");
         using var http = new HttpClient(handler);
 
-        var results = await new GeoServicesFeatureSync(http).SubmitBatchAsync([Record(), Record()], T);
+        var results = await new GeoServicesFeatureSync(http, preferGrpc: false).SubmitBatchAsync([Record(), Record()], T);
 
         Assert.Equal(2, results.Count);
         Assert.All(results, r => Assert.False(r.Success));
@@ -1136,7 +1136,7 @@ public class GeoServicesFeatureSyncTests
              """{ "objectIdFieldName": "objectid", "exceededTransferLimit": true, "features": [ { "attributes": { "objectid": 1 } } ] }"""));
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).QueryAsync(new GeoServicesTarget("http://s", "svc", 9));
 
         Assert.False(result.Success);
         Assert.Contains("did not stop paging", result.Error);

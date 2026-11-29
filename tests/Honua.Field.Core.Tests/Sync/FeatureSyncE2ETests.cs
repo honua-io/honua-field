@@ -21,7 +21,7 @@ namespace Honua.Field.Core.Tests.Sync;
 /// Bring a server up with <c>scripts/e2e/up.sh</c>.
 /// </summary>
 [Collection("e2e")]
-public class FeatureSyncE2ETests
+public partial class FeatureSyncE2ETests
 {
     private static readonly string? ServerUrl = Environment.GetEnvironmentVariable("HONUA_E2E_SERVER");
     private static readonly string? ApiKey = Environment.GetEnvironmentVariable("HONUA_E2E_APIKEY");
@@ -128,7 +128,7 @@ public class FeatureSyncE2ETests
 
             using (var uploadHttp = Authed(fault))
             {
-                var sync = new GeoServicesFeatureSync(uploadHttp);
+                var sync = new GeoServicesFeatureSync(uploadHttp, preferGrpc: false);
                 Assert.Equal(0, await OpenCenter(store, entries, sync).SyncAsync());
             }
 
@@ -142,7 +142,7 @@ public class FeatureSyncE2ETests
             Assert.All(recovered, entry => Assert.True(entry.RequiresServerVerification));
             var retryObserver = new DropCommittedAddResponse(expectedAdds: 0);
             using var reopenedHttp = Authed(retryObserver);
-            Assert.Equal(0, await OpenCenter(reopened, recovered, new GeoServicesFeatureSync(reopenedHttp)).SyncAsync());
+            Assert.Equal(0, await OpenCenter(reopened, recovered, new GeoServicesFeatureSync(reopenedHttp, preferGrpc: false)).SyncAsync());
             Assert.Empty(retryObserver.WritePaths);
 
             for (var index = 0; index < markers.Length; index++)
@@ -163,7 +163,7 @@ public class FeatureSyncE2ETests
         finally
         {
             directory.Delete(recursive: true);
-            var cleanup = new GeoServicesFeatureSync(readHttp);
+            var cleanup = new GeoServicesFeatureSync(readHttp, preferGrpc: false);
             foreach (var marker in markers)
             {
                 foreach (var feature in (await QueryByNameAsync(readHttp, marker)).EnumerateArray())
@@ -187,7 +187,7 @@ public class FeatureSyncE2ETests
         Skip.IfNot(Enabled, "HONUA_E2E_SERVER is required for the live sync test.");
 
         using var readHttp = Authed();
-        var server = new GeoServicesFeatureSync(readHttp);
+        var server = new GeoServicesFeatureSync(readHttp, preferGrpc: false);
         var record = Site(Marker(), record => record.Status = RecordStatus.Submitted);
         var entry = new FieldRecordEntry(record);
         entry.MarkPending();
@@ -196,7 +196,7 @@ public class FeatureSyncE2ETests
         var objectId = Assert.IsType<long>(added.ObjectId);
         using var fault = new DropCommittedAttachmentResponse();
         using var uploadHttp = Authed(fault);
-        var sync = new GeoServicesFeatureSync(uploadHttp);
+        var sync = new GeoServicesFeatureSync(uploadHttp, preferGrpc: false);
         var directory = Directory.CreateTempSubdirectory();
         var path = Path.Combine(directory.FullName, "field.db");
         const string key = "lost-photo-ack-test-key";
@@ -287,7 +287,7 @@ public class FeatureSyncE2ETests
         Skip.IfNot(Enabled, "HONUA_E2E_SERVER is not set; bring a server up with scripts/e2e/up.sh to run E2E tests.");
 
         using var http = Authed();
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
         var markers = new[] { Marker(), Marker() };
         var records = markers.Select((marker, index) => Site(marker, r => r.Values["sync_version"] = index + 1)).ToArray();
         try
@@ -328,7 +328,7 @@ public class FeatureSyncE2ETests
         var marker = Marker();
         var record = Site(marker, r => { r.Values["priority"] = "high"; r.Values["sync_version"] = 7; });
 
-        var result = await new GeoServicesFeatureSync(http).SubmitAsync(record, Target);
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).SubmitAsync(record, Target);
 
         Assert.True(result.Success, result.Error);
         Assert.NotNull(result.ObjectId);
@@ -354,7 +354,7 @@ public class FeatureSyncE2ETests
 
 
         using var http = Authed();
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
         var marker = Marker();
 
         var added = await sync.SubmitAsync(Site(marker), Target);
@@ -376,7 +376,7 @@ public class FeatureSyncE2ETests
 
 
         using var http = Authed();
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
         var marker = Marker();
         var added = await sync.SubmitAsync(Site(marker), Target);
         Assert.True(added.Success, added.Error);
@@ -394,7 +394,7 @@ public class FeatureSyncE2ETests
         Skip.IfNot(Enabled, "HONUA_E2E_SERVER is not set; bring a server up with scripts/e2e/up.sh to run E2E tests.");
 
         using var http = Authed();
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
         const string fileName = "inspection.png";
         const string contentType = "image/png";
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", fileName);
@@ -458,7 +458,7 @@ public class FeatureSyncE2ETests
         var fault = new DropCommittedAttachmentResponse();
         using var uploadHttp = Authed(fault);
         using var readHttp = Authed();
-        var sync = new GeoServicesFeatureSync(uploadHttp);
+        var sync = new GeoServicesFeatureSync(uploadHttp, preferGrpc: false);
         var online = false;
         Exception? replayFailure = null;
 
@@ -551,7 +551,7 @@ public class FeatureSyncE2ETests
         finally
         {
             directory.Delete(recursive: true);
-            var cleanup = new GeoServicesFeatureSync(readHttp);
+            var cleanup = new GeoServicesFeatureSync(readHttp, preferGrpc: false);
             foreach (var feature in (await QueryByNameAsync(readHttp, marker)).EnumerateArray())
             {
                 var deleted = await cleanup.DeleteAsync(ReadLong(feature.GetProperty("attributes"), "objectid"), Target);
@@ -618,7 +618,7 @@ public class FeatureSyncE2ETests
 
 
         using var http = Authed();
-        var result = await new GeoServicesFeatureSync(http).UpdateAsync(999_000_111, Site(Marker()), Target);
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).UpdateAsync(999_000_111, Site(Marker()), Target);
 
         Assert.False(result.Success);
         Assert.Contains("not found", result.Error, StringComparison.OrdinalIgnoreCase);
@@ -631,7 +631,7 @@ public class FeatureSyncE2ETests
 
 
         using var http = Authed();
-        var result = await new GeoServicesFeatureSync(http).DeleteAsync(999_000_222, Target);
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).DeleteAsync(999_000_222, Target);
 
         Assert.True(result.Success, result.Error);
         Assert.Equal(999_000_222L, result.ObjectId);
@@ -645,7 +645,7 @@ public class FeatureSyncE2ETests
 
         using var anon = new HttpClient { BaseAddress = new Uri(ServerUrl!) }; // no X-API-Key
         var marker = Marker();
-        var result = await new GeoServicesFeatureSync(anon).SubmitAsync(Site(marker), Target);
+        var result = await new GeoServicesFeatureSync(anon, preferGrpc: false).SubmitAsync(Site(marker), Target);
 
         Assert.False(result.Success);
         Assert.NotNull(result.Error);
@@ -665,7 +665,7 @@ public class FeatureSyncE2ETests
 
         const int n = 12;
         using var http = Authed();
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
         var markers = Enumerable.Range(0, n).Select(_ => Marker()).ToArray();
 
         // Fire all submissions concurrently — stresses server-side id assignment.
@@ -690,7 +690,7 @@ public class FeatureSyncE2ETests
 
         const int n = 10;
         using var http = Authed();
-        var sync = new GeoServicesFeatureSync(http); // default retry policy
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false); // default retry policy
         var marker = Marker();
 
         var added = await sync.SubmitAsync(Site(marker), Target);
@@ -721,7 +721,7 @@ public class FeatureSyncE2ETests
 
 
         using var http = Authed();
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
         var marker = Marker();
 
         var r1 = await sync.SubmitAsync(Site(marker), Target);

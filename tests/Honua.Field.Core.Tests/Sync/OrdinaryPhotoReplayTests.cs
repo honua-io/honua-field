@@ -112,7 +112,7 @@ public sealed class OrdinaryPhotoReplayTests : IDisposable
     }
 
     private Task<bool> ReplayAsync(FieldRecordEntry entry, HttpClient http, Func<FieldRecordEntry, Task> persist)
-        => OrdinaryPhotoReplay.ReplayAsync(entry, new GeoServicesFeatureSync(http), Target, _media.FullName, persist);
+        => OrdinaryPhotoReplay.ReplayAsync(entry, new GeoServicesFeatureSync(http, preferGrpc: false), Target, _media.FullName, persist);
 
     public void Dispose() => _media.Delete(recursive: true);
 

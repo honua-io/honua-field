@@ -123,7 +123,7 @@ public class GeoServicesFeatureSyncIdempotencyTests
         using var http = new HttpClient(server);
         var record = Site("rec-stable");
 
-        var result = await new GeoServicesFeatureSync(http).SubmitAsync(record, Target);
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).SubmitAsync(record, Target);
 
         Assert.True(result.Success, result.Error);
         Assert.Equal(1, server.FeatureCount);
@@ -137,7 +137,7 @@ public class GeoServicesFeatureSyncIdempotencyTests
         // re-sends the SAME GlobalID and the server dedupes it.
         using var server = new DedupingFeatureServer(dropFirstResponse: true);
         using var http = new HttpClient(server);
-        var sync = new GeoServicesFeatureSync(http, FeatureSyncRetryPolicy.None);
+        var sync = new GeoServicesFeatureSync(http, FeatureSyncRetryPolicy.None, preferGrpc: false);
         var record = Site("rec-lost");
 
         var first = await sync.SubmitAsync(record, Target);
@@ -157,7 +157,7 @@ public class GeoServicesFeatureSyncIdempotencyTests
         // double-tap or an over-eager re-sync) dedupe to one feature.
         using var server = new DedupingFeatureServer();
         using var http = new HttpClient(server);
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
         var record = Site("rec-twice");
 
         var a = await sync.SubmitAsync(record, Target);
@@ -185,7 +185,7 @@ public class GeoServicesFeatureSyncIdempotencyTests
             """{"deleteResults":[{"objectId":42,"success":false,"error":{"code":1000,"description":"Feature not found."}}]}""");
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http).DeleteAsync(42, Target);
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).DeleteAsync(42, Target);
 
         Assert.True(result.Success);
         Assert.Equal(42, result.ObjectId);
@@ -199,7 +199,7 @@ public class GeoServicesFeatureSyncIdempotencyTests
             """{"deleteResults":[{"objectId":42,"success":false,"error":{"code":403,"description":"Permission denied."}}]}""");
         using var http = new HttpClient(handler);
 
-        var result = await new GeoServicesFeatureSync(http).DeleteAsync(42, Target);
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: false).DeleteAsync(42, Target);
 
         Assert.False(result.Success);
         Assert.Contains("Permission denied", result.Error);

@@ -13,11 +13,10 @@ Field syncs to, and its deployment is out of scope here.
   Keystore / iOS Keychain — never in the database, app config, or plaintext
   (`DbKeyProvider`). The encrypted DB can only be opened on that device by that
   app install.
-- **On the server, when synced:** records sync to the FeatureServer you
-  configure (`ServerBaseUrl` / `ServiceId` / `LayerId` in `AppSettings`) over the
-  **GeoServices REST** protocol (`GeoServicesFeatureSync`). That server is the
-  system of record; Field does not route data through any Honua-operated SaaS,
-  and there is no separate vendor data silo.
+- **On the server** — Field sends records to the server and layer selected in
+  `AppSettings`. Ordinary adds use Geo gRPC by default. GeoServices requests
+  and published form submissions go to the configured server as well. That
+  server is the system of record.
 
 ## How the connection is secured
 

@@ -11,11 +11,13 @@ forms (conditional visibility, calculations, validation, repeatable sections),
 encrypted offline storage (SQLCipher), connectivity-aware bidirectional sync
 with field-level conflict review, GPS/geometry capture, photo/signature/barcode
 capture, bulk export (CSV, GeoJSON, KML, Excel, GeoPackage, Shapefile), and
-optional AI-assisted capture. Field speaks the **GeoServices REST protocol**
-natively (FeatureServer `query`/`applyEdits`, `generateToken`), so it syncs to a
-self-hosted [Honua server](https://github.com/honua-io/honua-server) — or an
-existing GeoServices REST feature service — with **no third-party license and no vendor cloud** in
-between.
+optional AI-assisted capture. Field sends ordinary feature adds to Honua Server
+using **Geo gRPC** over HTTP/2. Adds containing captured locations use gRPC
+when layer metadata confirms EPSG:4326. Other coordinate systems and unknown
+layer CRS use GeoServices REST with the capture CRS declared on each point.
+Field also uses GeoServices REST for paged reads, updates, deletes and
+attachments. Published XLSForm submissions use the versioned Forms API.
+Field can also sync to a REST-only FeatureServer. [Self-hosting guide](docs/self-hosting.md)
 
 From the geometry screen, choose **Add GPS vertex** to average three fresh
 location fixes with reported accuracy of 25 m or better. Use it for a point
@@ -155,9 +157,9 @@ upgrade checks for drafts, assignments, photos and sync history.
 
 The server is set in configuration, not code:
 [`Resources/Raw/appsettings.json`](src/Honua.Field.App/Resources/Raw/appsettings.json)
-(`server.baseUrl`, `server.formId`, `server.serviceId`, `server.layerId`, optional
-`server.pinnedCertificates`). It is embedded at build time, so change it before you
-build. Users sign in on the Account tab against that server's token endpoint. The
+(`server.baseUrl`, `server.formId`, `server.serviceId`, `server.layerId` and optional
+`server.pinnedCertificates`). For a REST-only FeatureServer, set `server.preferGrpc`
+to `false` before building. Users sign in on the Account tab against that server's token endpoint. The
 [self-hosting guide](docs/self-hosting.md) documents every key.
 
 ### Forms
@@ -247,7 +249,7 @@ Repo docs:
 
 | Repo | Role |
 | --- | --- |
-| [honua-server](https://github.com/honua-io/honua-server) | The multi-protocol geospatial server Field syncs to (FeatureServer + form packages API). |
+| [honua-server](https://github.com/honua-io/honua-server) | The multi-protocol geospatial server Field syncs to (Geo gRPC, FeatureServer and the Forms API). |
 | [honua-mobile](https://github.com/honua-io/honua-mobile) | .NET MAUI mobile SDK foundation (transport, GeoPackage offline storage, location) — consumed as `Honua.Mobile.*` packages. |
 | [honua-sdk-dotnet](https://github.com/honua-io/honua-sdk-dotnet) | Platform-neutral .NET SDK — consumed as `Honua.Sdk.*` packages. |
 | [honua-console](https://github.com/honua-io/honua-console) | Web console for administering the server Field talks to. |

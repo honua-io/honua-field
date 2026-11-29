@@ -20,7 +20,7 @@ if [ ! -f "${SNAPSHOT_SQL}" ] || [ ! -f "${SEED_SQL}" ]; then
   echo "error: required honua-server seed files not found under '${SERVER_REPO}' (expected tests/seed/client-compat-v1.sql and tests/seed/mobile-offline-demo-v1.sql). Set HONUA_SERVER_REPO to a local honua-server checkout." >&2
   exit 1
 fi
-PGPORT="${PGPORT:-55432}"; HTTPPORT="${HTTPPORT:-18080}"
+PGPORT="${PGPORT:-55432}"; HTTPPORT="${HTTPPORT:-18080}"; GRPCPORT="${GRPCPORT:-18081}"
 # Admin/API key for the ephemeral e2e server. No literal default is committed:
 # supply HONUA_E2E_APIKEY, or read the generated key from the private file reported below.
 ADMIN_PW="${HONUA_E2E_APIKEY:-$(head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')}"
@@ -44,6 +44,7 @@ run_srv() {
   docker run -d --name honua-e2e-srv --network honua-e2e \
     -e Licensing__DevGrantEdition=Pro -e ASPNETCORE_ENVIRONMENT=Development \
     -e ConnectionStrings__DefaultConnection="Host=honua-e2e-pg;Database=honua_dev;Username=honua_user;Password=$PGPW" \
+    -e Kestrel__Endpoints__Grpc__Url="http://+:8081" -e Kestrel__Endpoints__Grpc__Protocols="Http2" \
     -e Kestrel__Endpoints__Http__Url="http://+:8080" -e Kestrel__Endpoints__Http__Protocols="Http1" \
     -e Security__ConnectionEncryption__MasterKey="$MK" -e Security__ConnectionEncryption__Salt="$SALT" \
     -e HONUA_ADMIN_PASSWORD="$ADMIN_PW" \
@@ -52,7 +53,7 @@ run_srv() {
     -e Authentication__PortalCredentialVerifier__FallBackToAdminVerifier="true" \
     -e Geocoding__Enabled="false" \
     -e Geocoding__Nominatim__BaseUrl="https://nominatim.openstreetmap.org/" \
-    -p "127.0.0.1:${HTTPPORT}:8080" "$IMAGE" >/dev/null
+    -p "127.0.0.1:${HTTPPORT}:8080" -p "127.0.0.1:${GRPCPORT}:8081" "$IMAGE" >/dev/null
 }
 wait_ready() { for _ in $(seq 1 40); do sleep 3; [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:${HTTPPORT}/healthz/ready)" = "200" ] && return 0; done; return 1; }
 
@@ -69,3 +70,4 @@ if [[ -z ${HONUA_E2E_APIKEY:-} ]]; then
   echo "Generated HONUA_E2E_APIKEY in $key_file. Remove this file after the test."
 fi
 echo "Ready at http://localhost:${HTTPPORT} (service mobile_offline_demo / layer 68910)."
+echo "Set HONUA_E2E_GRPC_SERVER=http://localhost:${GRPCPORT} for the Geo gRPC tests."

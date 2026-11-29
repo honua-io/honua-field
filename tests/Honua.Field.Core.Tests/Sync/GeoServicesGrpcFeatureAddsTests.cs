@@ -1,0 +1,325 @@
+// Copyright (c) Honua Geo Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using Geospatial.V1;
+using Google.Protobuf;
+using Grpc.Core;
+using Honua.Field.Core.Records;
+using Honua.Field.Core.Storage;
+using Honua.Field.Core.Sync;
+using Honua.Field.Presentation.Sync;
+using Honua.Sdk.Field.Records;
+
+namespace Honua.Field.Core.Tests.Sync;
+
+public class GeoServicesGrpcFeatureAddsTests
+{
+    private static readonly GeoServicesTarget Target = new("https://example.test", "svc", 3);
+
+    [Fact]
+    public async Task Default_single_add_sends_a_stable_key_and_decodes_the_native_receipt()
+    {
+        using var wire = new EditWire((edit, _) => Reply(new EditResult
+        {
+            Success = true,
+            ObjectId = 101,
+            GlobalId = edit.Adds[0].GlobalId,
+        }));
+        using var http = new HttpClient(wire);
+        var sync = new GeoServicesFeatureSync(http);
+        var first = Site("record-1");
+        first.Values["status"] = "ready";
+        first.Values["count"] = 2d;
+        var reordered = Site("record-1");
+        reordered.Values["count"] = JsonSerializer.SerializeToElement(2d);
+        reordered.Values["status"] = "ready";
+
+        Assert.Equal(101, (await sync.SubmitAsync(first, Target)).ObjectId);
+        Assert.Equal(101, (await sync.SubmitAsync(reordered, Target)).ObjectId);
+        reordered.Values["count"] = 3L;
+        Assert.Equal(101, (await sync.SubmitAsync(reordered, Target)).ObjectId);
+
+        var request = wire.Requests[0];
+        Assert.Equal("svc", request.ServiceId);
+        Assert.Equal(3, request.LayerId);
+        Assert.Equal(3, wire.MetadataRequests);
+        Assert.Equal(0, wire.RestRequests);
+        Assert.True(request.UseGlobalIds);
+        Assert.True(request.RollbackOnFailure);
+        Assert.Equal(Guid.Parse(GeoServicesFeatureSync.GlobalIdFor(first)), Guid.Parse(request.Adds[0].GlobalId));
+        Assert.Equal("ready", request.Adds[0].Attributes["status"].StringValue);
+        Assert.Matches("^field-add-v1-[0-9A-F]{64}$", request.IdempotencyKey);
+        Assert.Equal(request.IdempotencyKey, wire.Requests[1].IdempotencyKey);
+        Assert.NotEqual(request.IdempotencyKey, wire.Requests[2].IdempotencyKey);
+    }
+
+    [Fact]
+    public async Task Batch_preserves_confirmed_rows_when_the_response_omits_an_outcome()
+    {
+        using var wire = new EditWire((edit, _) => Reply(new EditResult
+        {
+            Success = true,
+            ObjectId = 201,
+            GlobalId = edit.Adds[0].GlobalId,
+        }));
+        using var http = new HttpClient(wire);
+        var sync = new GeoServicesFeatureSync(http);
+
+        var results = await sync.SubmitBatchAsync([Site("one"), Site("two")], Target);
+
+        var request = Assert.Single(wire.Requests);
+        Assert.False(request.RollbackOnFailure);
+        Assert.Equal(2, request.Adds.Count);
+        Assert.Equal(201, results[0].ObjectId);
+        Assert.False(results[1].Success);
+        Assert.False(results[1].DefinitiveEditRejection);
+        Assert.Equal(0, wire.RestRequests);
+    }
+
+    [Fact]
+    public async Task Batch_aggregate_error_invalidates_claimed_row_success()
+    {
+        using var wire = new EditWire((edit, _) => Reply(new EditResult
+        {
+            Success = true,
+            ObjectId = 202,
+            GlobalId = edit.Adds[0].GlobalId,
+        }, new ErrorDetail { Code = 400, Message = "Aggregate write error" }));
+        using var http = new HttpClient(wire);
+        var sync = new GeoServicesFeatureSync(http);
+
+        var results = await sync.SubmitBatchAsync([Site("one"), Site("two")], Target);
+
+        Assert.All(results, row =>
+        {
+            Assert.False(row.Success);
+            Assert.False(row.DefinitiveEditRejection);
+            Assert.Equal(400, row.ErrorCode);
+        });
+        Assert.Single(wire.Requests);
+        Assert.Equal(0, wire.RestRequests);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Unsolicited_edit_receipts_invalidate_claimed_add_success(bool update)
+    {
+        using var wire = new EditWire((edit, _) =>
+        {
+            var receipt = new ApplyEditsResponse
+            {
+                AddResults = { new EditResult { Success = true, ObjectId = 203, GlobalId = edit.Adds[0].GlobalId } },
+            };
+            (update ? receipt.UpdateResults : receipt.DeleteResults).Add(new EditResult { Success = true, ObjectId = 204 });
+            return Reply(receipt);
+        });
+        using var http = new HttpClient(wire);
+        var result = await new GeoServicesFeatureSync(http).SubmitAsync(Site("one"), Target);
+
+        Assert.False(result.Success);
+        Assert.False(result.DefinitiveEditRejection);
+        Assert.Single(wire.Requests);
+        Assert.Equal(0, wire.RestRequests);
+    }
+
+    [Theory]
+    [InlineData("""{"id":3,"spatialReference":{"wkid":3857}}""")]
+    [InlineData("""{"id":3}""")]
+    [InlineData("""{"id":3,"spatialReference":{"wkid":4326},"extent":{"spatialReference":{"wkid":3857}}}""")]
+    [InlineData("invalid JSON")]
+    public async Task Projected_and_unknown_crs_keep_a_mixed_batch_together_on_rest(string metadata)
+    {
+        using var wire = new EditWire((_, _) => throw new InvalidOperationException("Mixed batch was sent over gRPC."), metadata);
+        using var http = new HttpClient(wire);
+        var withoutLocation = new FieldRecord { RecordId = "no-location", FormId = "f" };
+
+        var results = await new GeoServicesFeatureSync(http).SubmitBatchAsync([withoutLocation, Site("site")], Target);
+
+        Assert.Equal(2, results.Count);
+        Assert.Equal(1, wire.MetadataRequests);
+        Assert.Empty(wire.Requests);
+        Assert.Equal(1, wire.RestRequests);
+        using var adds = JsonDocument.Parse(Uri.UnescapeDataString(wire.RestBodies.Single().Split('&')
+            .Single(field => field.StartsWith("adds=", StringComparison.Ordinal))["adds=".Length..]));
+        Assert.False(adds.RootElement[0].TryGetProperty("geometry", out _));
+        Assert.Equal(4326, adds.RootElement[1].GetProperty("geometry").GetProperty("spatialReference").GetProperty("wkid").GetInt32());
+    }
+
+    [Fact]
+    public async Task Adds_without_locations_use_native_without_a_crs_lookup()
+    {
+        using var wire = new EditWire((edit, _) =>
+            Reply(new EditResult { Success = true, ObjectId = 205, GlobalId = edit.Adds[0].GlobalId }), """{"id":3}""");
+        using var http = new HttpClient(wire);
+        var record = new FieldRecord { RecordId = "no-location", FormId = "f" };
+
+        Assert.True((await new GeoServicesFeatureSync(http).SubmitAsync(record, Target)).Success);
+        Assert.Equal(0, wire.MetadataRequests);
+        Assert.Single(wire.Requests);
+        Assert.Equal(0, wire.RestRequests);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Invalid_location_is_rejected_before_any_request_including_metadata(bool preferGrpc)
+    {
+        using var wire = new EditWire((_, _) => throw new InvalidOperationException("Invalid point was sent."));
+        using var http = new HttpClient(wire);
+        var record = Site("invalid");
+        record.Location = new FieldGeoPoint(21.30, double.PositiveInfinity);
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: preferGrpc).SubmitAsync(record, Target);
+
+        Assert.True(result.AddNotDispatched);
+        Assert.Equal(0, result.Attempts);
+        Assert.Equal(0, wire.MetadataRequests);
+        Assert.Empty(wire.Requests);
+        Assert.Equal(0, wire.RestRequests);
+    }
+
+    [Fact]
+    public async Task Exact_missing_global_id_schema_reissues_only_native_and_scopes_its_key()
+    {
+        using var wire = new EditWire((_, count) => count == 1
+            ? GrpcFailure(StatusCode.FailedPrecondition, "The layer does not declare a global-ID field.")
+            : Reply(new EditResult { Success = true, ObjectId = 301 }));
+        using var http = new HttpClient(wire);
+        var sync = new GeoServicesFeatureSync(http);
+
+        var result = await sync.SubmitAsync(Site("one"), Target);
+
+        Assert.Equal(301, result.ObjectId);
+        Assert.Equal(2, wire.Requests.Count);
+        Assert.True(wire.Requests[0].UseGlobalIds);
+        Assert.False(wire.Requests[1].UseGlobalIds);
+        Assert.Empty(wire.Requests[1].Adds[0].GlobalId);
+        Assert.Equal(wire.Requests[0].IdempotencyKey + "-no-global-id", wire.Requests[1].IdempotencyKey);
+        Assert.Equal(0, wire.RestRequests);
+    }
+
+    [Theory]
+    [InlineData(StatusCode.Unimplemented, "Method is unimplemented.", 1)]
+    [InlineData(StatusCode.Unimplemented, "upstream connection failed", 0)]
+    [InlineData(StatusCode.Unimplemented, "", 0)]
+    [InlineData(StatusCode.FailedPrecondition, "Global-ID selectors are unavailable.", 0)]
+    [InlineData(StatusCode.Unavailable, "connection lost", 0)]
+    public async Task Only_explicit_rpc_unavailability_allows_compatibility_dispatch(StatusCode status, string detail, int restRequests)
+    {
+        using var wire = new EditWire((_, _) => GrpcFailure(status, detail));
+        using var http = new HttpClient(wire);
+        var sync = new GeoServicesFeatureSync(http);
+
+        var result = await sync.SubmitAsync(Site("one"), Target);
+
+        Assert.Single(wire.Requests);
+        Assert.Equal(restRequests, wire.RestRequests);
+        Assert.Equal(restRequests == 1, result.Success);
+        Assert.False(result.DefinitiveEditRejection);
+    }
+
+    [Fact]
+    public async Task Previously_persisted_uploading_add_stays_held_after_reopen()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(directory.FullName, "field.db");
+            const string key = "prior-ordinary-add-test-key";
+            var store = await MobileRecordStore.OpenEncryptedAsync(path, key);
+            var record = Site("prior");
+            record.Status = RecordStatus.Submitted;
+            var entry = new FieldRecordEntry(record);
+            entry.MarkPending();
+            entry.MarkUploading();
+            await store.SaveAsync(entry);
+
+            var reopened = await MobileRecordStore.OpenEncryptedAsync(path, key);
+            var entries = await reopened.LoadAllAsync();
+            Assert.True(Assert.Single(entries).RequiresServerVerification);
+            using var wire = new EditWire((_, _) => throw new InvalidOperationException("Held add was sent."));
+            using var http = new HttpClient(wire);
+            var sync = new GeoServicesFeatureSync(http);
+            var center = new SyncCenterViewModel(entries, (pending, ct) => sync.SubmitAsync(pending.Record, Target, ct),
+                null, null, persist: pending => reopened.SaveAsync(pending));
+
+            Assert.Equal(0, await center.SyncAsync());
+            Assert.Empty(wire.Requests);
+            Assert.Equal(0, wire.RestRequests);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static FieldRecord Site(string id) =>
+        new() { RecordId = id, FormId = "f", Location = new FieldGeoPoint(21.30, -157.82) };
+
+    private static HttpResponseMessage Reply(EditResult result, ErrorDetail? error = null) =>
+        Reply(new ApplyEditsResponse { AddResults = { result }, Error = error });
+
+    private static HttpResponseMessage Reply(ApplyEditsResponse receipt)
+    {
+        var message = receipt.ToByteArray();
+        var frame = new byte[5 + message.Length];
+        BinaryPrimitives.WriteInt32BigEndian(frame.AsSpan(1, 4), message.Length);
+        message.CopyTo(frame, 5);
+        var response = GrpcResponse(frame);
+        response.TrailingHeaders.TryAddWithoutValidation("grpc-status", "0");
+        return response;
+    }
+
+    private static HttpResponseMessage GrpcFailure(StatusCode status, string detail)
+    {
+        var response = GrpcResponse([]);
+        response.Headers.TryAddWithoutValidation("grpc-status", ((int)status).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        response.Headers.TryAddWithoutValidation("grpc-message", Uri.EscapeDataString(detail));
+        return response;
+    }
+
+    private static HttpResponseMessage GrpcResponse(byte[] frame) => new(HttpStatusCode.OK)
+    {
+        Version = HttpVersion.Version20,
+        Content = new ByteArrayContent(frame) { Headers = { ContentType = new MediaTypeHeaderValue("application/grpc") } },
+    };
+
+    private sealed class EditWire(Func<ApplyEditsRequest, int, HttpResponseMessage> respond,
+        string metadata = """{"id":3,"spatialReference":{"wkid":4326}}""") : HttpMessageHandler
+    {
+        public List<ApplyEditsRequest> Requests { get; } = [];
+        public List<string> RestBodies { get; } = [];
+        public int RestRequests { get; private set; }
+        public int MetadataRequests { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Get)
+            {
+                Assert.EndsWith("/FeatureServer/3", request.RequestUri!.AbsolutePath, StringComparison.Ordinal);
+                MetadataRequests++;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(metadata) };
+            }
+
+            if (request.RequestUri!.AbsolutePath != "/geospatial.v1.FeatureService/ApplyEdits")
+            {
+                RestRequests++;
+                RestBodies.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"addResults":[{"objectId":401,"success":true}]}"""),
+                };
+            }
+
+            Assert.Equal(HttpVersion.Version20, request.Version);
+            var frame = await request.Content!.ReadAsByteArrayAsync(cancellationToken);
+            var edit = ApplyEditsRequest.Parser.ParseFrom(frame, 5, frame.Length - 5);
+            Requests.Add(edit);
+            return respond(edit, Requests.Count);
+        }
+    }
+}

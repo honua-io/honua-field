@@ -4,6 +4,7 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest.mock import patch
 
 harness = runpy.run_path(str(Path(__file__).with_name("run-ordinary-scope-android.py")))
 query = harness["LAYER_PATH"] + "/query"
@@ -63,6 +64,33 @@ class OrdinaryScopeTransportTests(unittest.TestCase):
             with self.subTest(line=line):
                 with self.assertRaisesRegex(RuntimeError, "Missing successful alternate-authority"):
                     harness["verify_blocked"](self.parse(line), 1)
+
+    def test_waits_for_delayed_oracle_log_and_preserves_earlier_write_attempts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "server.log"
+            log.write_text(request("GET", query, user_agent=agent) + "\n")
+            wait = harness["await_fixture_transport"]
+
+            def append_delayed_requests(_):
+                with log.open("a") as output:
+                    output.write(request("POST", "/geospatial.v1.FeatureService/CommitAttachmentUpload",
+                                         host=original, protocol="HTTP/2") + "\n")
+                    output.write(request("GET", query, user_agent=agent) + "\n")
+
+            with patch.object(wait.__globals__["time"], "sleep", side_effect=append_delayed_requests) as sleep:
+                evidence = wait(log, 0, agent, alternate, 2)
+                sleep.assert_called_once()
+            self.assertEqual(2, evidence["oracleQueries"])
+            with self.assertRaisesRegex(RuntimeError, "received a write attempt"):
+                harness["verify_blocked"](evidence, 2)
+
+    def test_missing_reads_fail_after_polling_deadline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "server.log"
+            log.write_text(request("GET", query, user_agent=agent) + "\n")
+            evidence = harness["await_fixture_transport"](log, 0, agent, alternate, 2, timeout=0)
+            with self.assertRaisesRegex(RuntimeError, "Missing successful alternate-authority"):
+                harness["verify_blocked"](evidence, 2)
 
     def test_malformed_fixture_evidence_fails_closed(self):
         with self.assertRaisesRegex(RuntimeError, "Malformed fixture HTTP request log"):

@@ -35,19 +35,26 @@ class Screen:
         # XCUITest accessibilityIdentifier and visible label can differ.
         pattern = json.dumps(label)
         matches = self.driver.find_elements(
-            AppiumBy.IOS_PREDICATE, f"(name == {pattern} OR label == {pattern}) AND visible == 1")
+            AppiumBy.IOS_PREDICATE, f"(name == {pattern} OR label == {pattern} OR value == {pattern}) AND visible == 1")
         height = self.driver.get_window_size()["height"]
         visible = [e for e in matches if 0 < e.rect["y"] + e.rect["height"] / 2 < height]
         return visible[index] if index < len(visible) else None
 
     def seek(self, label, *, index=0, scroll=False, timeout=25):
         deadline = time.monotonic() + timeout
+        direction = "up"
+        previous = None
         while time.monotonic() < deadline:
             element = self.find(label, index=index)
             if element is not None:
                 return element
             if scroll:
-                self.driver.execute_script("mobile: swipe", {"direction": "up"})
+                # Repeat rows and the capture actions can be on opposite sides of the viewport.
+                source = self.driver.page_source
+                if source == previous:
+                    direction = "down" if direction == "up" else "up"
+                previous = source
+                self.driver.execute_script("mobile: swipe", {"direction": direction})
             else:
                 time.sleep(.5)
         raise TimeoutError(f"Field did not show {label!r} (index {index})")
@@ -57,9 +64,11 @@ class Screen:
         self.driver.execute_script("mobile: tap", {"x": int(rect["x"] + rect["width"] / 2),
                                                  "y": int(rect["y"] + rect["height"] / 2)})
 
-    def wait_text(self, pattern, *, timeout=45):
+    def wait_text(self, pattern, *, timeout=45, location_permission=False):
         end = time.monotonic() + timeout
         while time.monotonic() < end:
+            if location_permission:
+                self.accept_permission(("Allow While Using App", "Allow Once"))
             for node in ElementTree.fromstring(self.driver.page_source).iter():
                 if node.get("visible") == "true":
                     for attribute in ("label", "value"):
@@ -75,23 +84,28 @@ class Screen:
         elif self.driver.is_keyboard_shown():
             self.driver.hide_keyboard()
 
+    def accept_permission(self, choices):
+        with suppress(WebDriverException):
+            buttons = self.driver.execute_script("mobile: alert", {"action": "getButtons"})
+            allow = next((s for s in choices if s in buttons), None)
+            if allow:
+                self.driver.execute_script("mobile: alert", {"action": "accept", "buttonLabel": allow})
+
     def until_permission_granted(self, next_label):
         deadline = time.monotonic() + 65
         while time.monotonic() < deadline:
             if self.find(next_label):
                 return
-            with suppress(WebDriverException):
-                buttons = self.driver.execute_script("mobile: alert", {"action": "getButtons"})
-                allow = next((s for s in ("Allow While Using App", "Allow Once", "Allow", "OK") if s in buttons), None)
-                if allow:
-                    self.driver.execute_script("mobile: alert", {"action": "accept", "buttonLabel": allow})
+            self.accept_permission(("Allow While Using App", "Allow Once", "Allow", "OK"))
             time.sleep(.6)
         raise TimeoutError(f"Did not reach {next_label!r} after requesting permission")
 
 
 def capture(screen, name):
     screen.tap("NewInspectionBtn")
-    screen.seek("name").send_keys(name)
+    name_field = screen.seek("name")
+    name_field.click()
+    name_field.send_keys(name)
     screen.finish_entry()
     screen.tap("choice_Open")
     screen.tap("choice_Closed")
@@ -104,11 +118,12 @@ def capture(screen, name):
     screen.tap("Skip")
     screen.seek("1 attached", scroll=True)
     screen.tap("Capture current location", scroll=True)
-    point = screen.wait_text(r"-?\d+\.\d+,\s*-?\d+\.\d+.*", timeout=45)
+    point = screen.wait_text(r"-?\d+\.\d+,\s*-?\d+\.\d+.*", timeout=45, location_permission=True)
     latitude, longitude = re.match(r"(-?\d+\.\d+),\s*(-?\d+\.\d+)", point).groups()
     screen.tap("Add", scroll=True)
     screen.tap("Add", scroll=True)
     note = screen.seek("note", index=1, scroll=True)
+    note.click()
     note.clear()
     note.send_keys("Offline visit two")
     screen.finish_entry()
@@ -124,10 +139,8 @@ def submit_draft(screen, *, legacy):
     if legacy:
         screen.tap("Open draft")
     screen.seek("1 attached", scroll=True)
-    screen.seek("note", scroll=True)
-    screen.wait_text("Offline visit one")
-    screen.seek("note", index=1, scroll=True)
-    screen.wait_text("Offline visit two")
+    screen.seek("Offline visit one", scroll=True)
+    screen.seek("Offline visit two", scroll=True)
     screen.tap("Submit", scroll=True)
     screen.wait_text(r"Drafts 0 · Outbox 1 · Conflicts 0 · Sent 0")
 
@@ -187,6 +200,7 @@ def run(args):
         driver = webdriver.Remote(options=options, client_config=AppiumClientConfig(
             remote_server_addr=running["endpoints"]["remoteDriverEndpoint"], timeout=90))
         config = json.dumps({"demo": {"apiKey": args.worker_key.read_text().strip()}}).encode()
+        farm_tools.wait_for_ios_build(driver, old)
         if driver.query_app_state(BUNDLE) >= 3:
             driver.terminate_app(BUNDLE)
         driver.push_file(DOCUMENTS + "appsettings.local.json", base64.b64encode(config).decode())
@@ -200,9 +214,11 @@ def run(args):
         report["phase"] = "baseline offline capture"
         latitude, longitude = capture(screen, name)
         digest = photo_hash(driver)
+        report.update(capturedLatitude=float(latitude), capturedLongitude=float(longitude), attachmentSha256=digest)
         if args.scenario == "outbox":
             submit_draft(screen, legacy=False)
         identifier = screen.wait_text("[a-f0-9]{32}")
+        report["recordId"] = identifier
         driver.save_screenshot(str(args.output / "before-upgrade.png"))
         driver.terminate_app(BUNDLE)
         version = subprocess.check_output([SCRIPTS / "publish-next-inspection-version.sh", str(args.server_port),
@@ -251,7 +267,7 @@ def run(args):
             "--attachment-sha256", digest, "--expected-idempotency-key", identifier,
             "--report", args.output / "server-readback.json"], check=True,
             env={**os.environ, "GITHUB_SHA": args.candidate.stem})
-        report.update(outcome="passed", recordId=identifier, attachmentSha256=digest)
+        report["outcome"] = "passed"
     finally:
         if driver:
             if report["outcome"] != "passed":

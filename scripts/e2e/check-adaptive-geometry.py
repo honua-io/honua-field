@@ -108,6 +108,10 @@ def captured_geometry(device, geometry_type):
 
     geometry = device.screen(read, f"captured {geometry_type} GeoJSON")
     device.tap("OK")
+    # ADB returns from the tap before the native alert dismisses. A swipe sent
+    # during that transition can be consumed by the outgoing dialog window.
+    device.screen(lambda root: node_bounds(root, "Geometry drawing area", "GeometryCanvas")
+                  if node_bounds(root, "OK") is None else None, "geometry canvas after closing the alert")
     return geometry
 
 
@@ -148,8 +152,10 @@ def move_polygon_vertex(device, viewport, polygon, index, offset):
           "Dragging a polygon vertex changed a different vertex")
     actual_x, actual_y = project(*moved[index])
     # Android can report an ACTION_UP coordinate or the preceding move sample.
-    check(abs(actual_x * density + origin_x - ex) <= 8 and abs(actual_y * density + origin_y - ey) <= 8,
-          "Dragged polygon vertex did not reach the destination")
+    actual = (round(actual_x * density + origin_x), round(actual_y * density + origin_y))
+    check(abs(actual[0] - ex) <= 8 and abs(actual[1] - ey) <= 8,
+          f"Dragged polygon vertex {index} from {(sx, sy)} toward {(ex, ey)} reached {actual}. "
+          f"Canvas {viewport}, original {ring[index]}, captured {moved[index]}")
     return result
 
 

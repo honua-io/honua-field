@@ -182,6 +182,7 @@ jobs:
             ${{ runner.temp }}/published-android-report/*/server-readback.json
             ${{ runner.temp }}/published-android-report/ordinary-photo/edit-transport.json
             ${{ runner.temp }}/published-android-report/ordinary-photo/upload-resume.json
+            ${{ runner.temp }}/published-android-report/background-outbox/background-readback.json
             ${{ runner.temp }}/published-android-report/ordinary-scope/blocked-*.json
             ${{ runner.temp }}/published-android-report/*/correction-ledger.json
             ${{ runner.temp }}/published-android-report/*/[0-9]-*.xml

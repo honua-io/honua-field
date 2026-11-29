@@ -20,7 +20,13 @@ public sealed class SlippyMapDrawable : IDrawable
 
     /// <summary>Creates the drawable over a tile loader.</summary>
     /// <param name="tiles">The tile source.</param>
-    public SlippyMapDrawable(OsmTileLoader tiles) => _tiles = tiles;
+    private readonly string _attribution;
+
+    public SlippyMapDrawable(OsmTileLoader tiles, string attribution)
+    {
+        _tiles = tiles;
+        _attribution = attribution;
+    }
 
     /// <summary>The geographic point shown at the centre of the viewport.</summary>
     public FieldGeoPoint Center { get; set; } = new(21.31, -157.81);
@@ -201,10 +207,10 @@ public sealed class SlippyMapDrawable : IDrawable
         }
     }
 
-    private static void DrawAttribution(ICanvas canvas, float w, float h)
+    private void DrawAttribution(ICanvas canvas, float w, float h)
     {
         canvas.FontColor = Colors.Black;
         canvas.FontSize = 10;
-        canvas.DrawString("© OpenStreetMap contributors", w - 4, h - 4, HorizontalAlignment.Right);
+        canvas.DrawString(_attribution, w - 4, h - 4, HorizontalAlignment.Right);
     }
 }

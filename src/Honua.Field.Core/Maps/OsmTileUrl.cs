@@ -23,9 +23,6 @@ public static class OsmTileUrl
     /// </summary>
     public const string Template = PublicTemplate;
 
-    /// <summary>Opt in only when the configured provider authorizes offline prefetch.</summary>
-    public const bool AllowOfflinePrefetch = false;
-
     private const string PublicTemplate = "https://tile.openstreetmap.org/{0}/{1}/{2}.png";
 
     /// <summary>Checks explicit permission and excludes public OpenStreetMap hosts.</summary>
@@ -46,7 +43,10 @@ public static class OsmTileUrl
     public static string CacheDirectory(string root, string template) =>
         string.Equals(template, PublicTemplate, StringComparison.Ordinal)
             ? root
-            : Path.Combine(root, "sources", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(template))));
+            : Path.Combine(root, "sources", SourceId(template));
+
+    internal static string SourceId(string template) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(template)));
 
     /// <summary>
     /// Builds the absolute URL for an XYZ slippy-map tile on the public OSM tile
@@ -57,7 +57,11 @@ public static class OsmTileUrl
     /// <param name="y">Tile row.</param>
     /// <returns>The tile request URL, formatted invariantly.</returns>
     public static string For(int zoom, int x, int y) =>
-        string.Format(CultureInfo.InvariantCulture, Template, zoom, x, y);
+        For(Template, zoom, x, y);
+
+    /// <summary>Formats a provider template using zoom, column and row in that order.</summary>
+    public static string For(string template, int zoom, int x, int y) =>
+        string.Format(CultureInfo.InvariantCulture, template, zoom, x, y);
 
     /// <summary>
     /// The deterministic in-memory cache key for a tile, <c>"{zoom}/{x}/{y}"</c>.

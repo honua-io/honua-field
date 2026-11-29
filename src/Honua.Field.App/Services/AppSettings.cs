@@ -3,6 +3,7 @@
 
 using System.Reflection;
 using System.Text.Json;
+using Honua.Field.Core.Maps;
 using Honua.Field.Core.Sync;
 
 namespace Honua.Field.App.Services;
@@ -47,6 +48,16 @@ public sealed record AppSettings
     /// <summary>Optional alternate HTTP/2 port for a loopback development server.</summary>
     public Uri? GrpcDevelopmentBaseAddress { get; init; }
 
+    /// <summary>Whether Android automatically replays pending ordinary records.</summary>
+    public bool AndroidOutboxSyncEnabled { get; init; } = true;
+
+    /// <summary>The XYZ raster tile template, using zoom, column and row.</summary>
+    public string BasemapTemplate { get; init; } = OsmTileUrl.Template;
+    /// <summary>The provider attribution displayed on the map.</summary>
+    public string BasemapAttribution { get; init; } = "© OpenStreetMap contributors";
+    /// <summary>Whether the configured tile provider authorizes offline downloads.</summary>
+    public bool AllowBasemapPrefetch { get; init; }
+
     /// <summary>The server base address.</summary>
     public Uri BaseUri => new(ServerBaseUrl);
 
@@ -87,7 +98,39 @@ public sealed record AppSettings
 
         // Fail fast on a cleartext endpoint to a non-loopback host (no credential leak).
         EndpointSecurity.EnsureSecureTransport(settings.BaseUri);
-        return ApplyLocalOverride(settings);
+        return ApplyLocalOverride(ReadBasemap(root, settings));
+    }
+
+    private static AppSettings ReadBasemap(JsonElement root, AppSettings settings)
+    {
+        if (!root.TryGetProperty("basemap", out var basemap))
+        {
+            return settings;
+        }
+
+        var template = basemap.GetProperty("template").GetString();
+        var attribution = basemap.GetProperty("attribution").GetString();
+        if (string.IsNullOrWhiteSpace(template) || string.IsNullOrWhiteSpace(attribution)
+            || !template.Contains("{0}", StringComparison.Ordinal)
+            || !template.Contains("{1}", StringComparison.Ordinal)
+            || !template.Contains("{2}", StringComparison.Ordinal)
+            || !Uri.TryCreate(template, UriKind.Absolute, out var uri)
+            || !string.IsNullOrEmpty(uri.UserInfo)
+            || !string.IsNullOrEmpty(uri.Fragment)
+            || !Uri.IsWellFormedUriString(OsmTileUrl.For(template, 2, 1, 0), UriKind.Absolute)
+            || uri.Scheme is not ("http" or "https"))
+        {
+            throw new FormatException("Basemap configuration requires an absolute XYZ tile template and an attribution.");
+        }
+
+        EndpointSecurity.EnsureSecureTransport(uri);
+        return settings with
+        {
+            BasemapTemplate = template,
+            BasemapAttribution = attribution,
+            AllowBasemapPrefetch = basemap.TryGetProperty("allowOfflinePrefetch", out var allow)
+                && allow.ValueKind == JsonValueKind.True,
+        };
     }
 
     private static IReadOnlyDictionary<string, int> ReadRelatedFormLayers(JsonElement server)
@@ -171,10 +214,14 @@ public sealed record AppSettings
                     GrpcDevelopmentBaseAddress = grpcDevelopmentAddress,
                     LayerId = server.TryGetProperty("layerId", out var layer) && layer.TryGetInt32(out var layerId)
                         ? layerId : settings.LayerId,
+                    AndroidOutboxSyncEnabled = server.TryGetProperty("androidOutboxSync", out var backgroundSync)
+                        && backgroundSync.ValueKind == JsonValueKind.True,
                     RelatedFormLayers = ReadRelatedFormLayers(server),
                     FormId = server.TryGetProperty("formId", out var id) ? id.GetString() ?? settings.FormId : settings.FormId,
                 };
             }
+
+            settings = ReadBasemap(document.RootElement, settings);
 #endif
             return settings with { DemoApiKey = ReadApiKey(document.RootElement) ?? settings.DemoApiKey };
         }

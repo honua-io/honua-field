@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import runpy
 import subprocess
+import time
 from urllib.parse import unquote, urlsplit
 from urllib.request import Request, urlopen
 import uuid
@@ -50,6 +51,18 @@ def fixture_transport(log, offset, agent, http_host):
             writes.append({"transport": "GeoServices", "method": method,
                            "host": host, "status": int(status), "protocol": protocol})
     return {"oracleQueries": oracle_reads, "writeRequests": writes}
+
+
+def await_fixture_transport(log, offset, agent, http_host, count, timeout=5):
+    # The HTTP client can receive the response before the server logs completion.
+    # Keep the original offset so each snapshot includes all earlier writes.
+    deadline = time.monotonic() + timeout
+    while True:
+        evidence = fixture_transport(log, offset, agent, http_host)
+        remaining = deadline - time.monotonic()
+        if evidence["oracleQueries"] >= count or remaining <= 0:
+            return evidence
+        time.sleep(min(0.1, remaining))
 
 
 def verify_blocked(evidence, count):
@@ -107,7 +120,7 @@ def attempt(args, device, phase, markers, original, alternate, key, agent):
             for marker in markers:
                 readback(f"http://{alternate[0]}{LAYER_PATH}", key, marker, agent)
         finally:
-            evidence = fixture_transport(args.server_log, offset, agent, alternate[0])
+            evidence = await_fixture_transport(args.server_log, offset, agent, alternate[0], len(markers))
             evidence.update({"queuedRecords": len(markers), "originalHttpAuthority": original[0],
                              "originalGrpcAuthority": original[1], "alternateHttpAuthority": alternate[0],
                              "alternateGrpcAuthority": alternate[1]})
@@ -181,7 +194,7 @@ def main():
         feature = readback(layer_url, key, feature_marker, agent, feature_only=True)
         with_photo = readback(layer_url, key, photo_marker, agent, image)
         check(feature["featureId"] != with_photo["featureId"], "Expected two distinct records")
-        transport = fixture_transport(args.server_log, offset, agent, original[0])
+        transport = await_fixture_transport(args.server_log, offset, agent, original[0], 2)
         writes = transport["writeRequests"]
         operations = {entry.get("operation") for entry in writes}
         result = {"apkSha256": apk, "androidUid": uid, "featureOnly": feature,

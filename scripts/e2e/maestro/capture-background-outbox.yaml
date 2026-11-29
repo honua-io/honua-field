@@ -1,0 +1,54 @@
+appId: io.honua.collect
+---
+- launchApp
+- addMedia:
+    - inspection.png
+- extendedWaitUntil:
+    visible: Sample Inspection Demo
+    timeout: 90000
+- tapOn: Sample Inspection Demo
+- tapOn:
+    id: '(.*:id/)?site_name'
+- inputText: ${INSPECTION_NAME}
+- hideKeyboard
+- tapOn:
+    id: '(.*:id/)?status'
+- tapOn: New
+- scrollUntilVisible:
+    element: Add photo
+- tapOn: Add photo
+- tapOn: Choose from gallery
+- tapOn:
+    id: '.*:id/(icon_thumbnail|thumbnail)'
+    index: 0
+- tapOn: Skip
+- assertVisible: 1 attached
+- scrollUntilVisible:
+    element: Sign
+- tapOn: Sign
+- extendedWaitUntil:
+    visible: Save
+    timeout: 10000
+- swipe:
+    start: 30%, 45%
+    end: 70%, 60%
+    duration: 650
+- tapOn: Save
+- scrollUntilVisible:
+    element: Capture current location
+- tapOn: Capture current location
+- extendedWaitUntil:
+    visible: '47\.61000, -122\.34000.*'
+    timeout: 18000
+- scrollUntilVisible:
+    element: Submit
+- tapOn: Submit
+- runFlow:
+    when:
+      visible: Submit
+    commands:
+      - back
+- tapOn: Sync
+- extendedWaitUntil:
+    visible: 'Outbox ${OUTBOX_COUNT} · Conflicts 0 · Sent 0 · Failed 0'
+    timeout: 15000

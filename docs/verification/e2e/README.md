@@ -7,7 +7,7 @@ PostgreSQL — the full capture → sync → store loop.
 ## Public NuGet package qualification
 
 Field consumes the `Honua.Sdk.*` 5.2.0 release and Honua Mobile
-0.1.0-alpha.1 from NuGet.org. The Mobile packages are `Honua.Mobile.Sdk`,
+0.1.0-alpha.2 from NuGet.org. The Mobile packages are `Honua.Mobile.Sdk`,
 `Honua.Mobile.Offline`, `Honua.Mobile.Maui` and `Honua.Mobile.Offline.Tasks`.
 The assigned-work pilot selects `Honua.Mobile.Offline.Tasks` and has its own
 lock files. The app build exercises the MAUI package.
@@ -100,6 +100,12 @@ The installed recovery scenario uses a deterministic image that Field saves as a
 Field owns the encrypted outbox, local photo retention and restart recovery. It calls the public `HonuaGrpcClient` API in `Honua.Sdk.Grpc` for Begin, chunk writes and Commit. If the server reports that the saved session is missing or expired, Field looks for a unique attachment with the original filename, size and SHA-256. Core tests cover that lookup.
 
 The `published-android-results` artifact contains the eight Maestro phase reports, sanitized request counts in `ordinary-photo/edit-transport.json`, the replay trace in `ordinary-photo/upload-resume.json` and the independent readback and revisions in `ordinary-photo/server-readback.json`. The full Android gate passed with Field `14ec131` and Honua Server `ea127fc`. The earlier candidate also passed all eight photo phases. [Passing Android run](https://github.com/honua-io/honua-field/actions/runs/46236691364) · [Passing artifact](https://github.com/honua-io/honua-field/actions/runs/46236691364/artifacts/15300987020) · [Earlier candidate artifact](https://github.com/honua-io/honua-field/actions/runs/46235420650/artifacts/15301020742)
+
+### Android Outbox replay after reconnect
+
+The [background Outbox gate](../../../scripts/e2e/run-background-outbox-android.py) uses the installed app to queue a GPS fix, a photo and a hand-drawn signature offline. It backgrounds Field, ends its process with Android's `am kill` and restores networking from outside the app. WorkManager can start the app process without opening its activity. The gate checks that the original Honua Server received one feature and both original media files before it opens Field to check Sent.
+
+The `background-outbox/background-readback.json` artifact includes the recorded GPS point, media checksums and native Geo gRPC request counts. The gate checks for duplicate features and attachments after Field opens again.
 
 ### Switching servers with ordinary inspections queued
 

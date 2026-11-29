@@ -88,6 +88,9 @@ public sealed class RecordBook
         }
     }
 
+    /// <summary>Raised after a submitted record is durably saved and tracked.</summary>
+    public event EventHandler<FieldRecordEntry>? SubmissionSaved;
+
     /// <summary>Adds a freshly submitted record to the Outbox and persists it.</summary>
     /// <param name="record">The submitted record (review status past Draft).</param>
     /// <param name="submission">Optional versioned submission captured with this record.</param>
@@ -130,7 +133,9 @@ public sealed class RecordBook
             entry.MarkPending();
         }
 
-        return await PersistAndTrackAsync(entry).ConfigureAwait(false);
+        await PersistAndTrackAsync(entry).ConfigureAwait(false);
+        SubmissionSaved?.Invoke(this, entry);
+        return entry;
     }
 
     /// <summary>Saves and tracks an unfinished published form under its existing record ID.</summary>

@@ -326,7 +326,18 @@ public static class MauiProgram
 		builder.Services.AddSingleton<IRecordStore>(sp => sp.GetRequiredService<LazyRecordStore>());
 		builder.Services.AddSingleton<Func<Task<DownloadedSnapCache>>>(_ => async () =>
 			new DownloadedSnapCache(dbPath, await databaseKey.GetOrCreateAsync().ConfigureAwait(false)));
-		builder.Services.AddSingleton(sp => new RecordBook(sp.GetRequiredService<IRecordStore>()));
+#if ANDROID
+		builder.Services.AddSingleton(sp => new OutboxWorkScheduler(global::Android.App.Application.Context,
+			settings, sp.GetRequiredService<ILogger<OutboxWorkScheduler>>()));
+#endif
+		builder.Services.AddSingleton(sp =>
+		{
+			var book = new RecordBook(sp.GetRequiredService<IRecordStore>());
+#if ANDROID
+			sp.GetRequiredService<OutboxWorkScheduler>().Observe(book);
+#endif
+			return book;
+		});
 		builder.Services.AddSingleton<IRelatedRecordStore>(_ => new LazyRelatedRecordStore(async _ =>
 			new SqliteRelatedRecordStore(dbPath, await databaseKey.GetOrCreateAsync().ConfigureAwait(false))));
 		builder.Services.AddSingleton<IRecordHistoryStore>(_ => new LazyRecordHistoryStore(async _ =>

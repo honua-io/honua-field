@@ -20,7 +20,7 @@
   -->
   <PropertyGroup>
     <HonuaSdkDotNetTrainVersion>5.2.0</HonuaSdkDotNetTrainVersion>
-    <HonuaMobileVersion>0.1.0-alpha.1</HonuaMobileVersion>
+    <HonuaMobileVersion>0.1.0-alpha.2</HonuaMobileVersion>
     <MauiVersion>11.0.10</MauiVersion>
   </PropertyGroup>
 
@@ -60,6 +60,7 @@
 
   <!-- App / MAUI runtime. -->
   <ItemGroup>
+    <PackageVersion Include="Xamarin.AndroidX.Work.Runtime" Version="2.11.2.1" />
     <PackageVersion Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Debug" Version="11.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Http" Version="11.0.0" />

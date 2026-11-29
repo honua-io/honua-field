@@ -178,9 +178,11 @@ disconnecting or restarting Field. **Save draft** keeps the inspection in
 
 **Sample Inspection Demo** opens the bundled feature-layer form. Sign in before
 going offline so Field can associate the inspection with your account. To try
-photo collection, enter a site name, choose a status, tap **Add photo**, then
-**Submit**. You can close Field while the inspection is in the outbox. Once
-connected, open **Sync** and tap **Sync now**. If Honua Server accepts the
+capture, enter a site name, choose a status, and use **Add photo**, **Sign**,
+and **Capture current location**. Tap **Submit** to save the inspection to the
+outbox. Android WorkManager attempts to send it once a network is available,
+even while Field is closed. You can also open **Sync** and tap **Sync now**.
+If Honua Server accepts the
 feature first, the inspection stays in **Outbox** with the status **Feature
 sent. Photos still need sync.** Tap **Sync now** again on the original layer.
 If the server refuses the upload because the worker lacks access, restore
@@ -196,15 +198,14 @@ recover the record data as CSV or GeoJSON.
 
 ### Basemap
 
-The embedded map uses the XYZ raster URL in
-[`OsmTileUrl.Template`](src/Honua.Field.Core/Maps/OsmTileUrl.cs).
+The embedded map defaults to the public OpenStreetMap XYZ raster source.
 With the public OpenStreetMap source, **Check offline area** checks tiles already
 cached at the current zoom. The public service's policy prohibits offline area
 prefetch. For **Download area**, configure a source you operate or license for
-offline use. Set its XYZ URL in `OsmTileUrl.Template` and set the adjacent
-`AllowOfflinePrefetch` to `true` before building. Alternate URL templates
-use separate caches. The app reports ready only when every planned tile is readable
-from disk. [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/)
+offline use in the bundled app settings. Each configured URL template has its own
+cache. The app reports ready when every planned tile is readable from disk.
+[Basemap configuration and upgrade behavior](docs/mobile-offline-adoption.md) ·
+[OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/)
 
 In **Geometry**, tap **Download snap features** while connected to save
 points, lines, and polygon boundaries from the configured feature layer. The
@@ -243,7 +244,6 @@ Platform verification is summarized under [Status](#status).
 
 These need a source change today; there is no setting for them yet:
 
-- **Basemap source:** a compile-time constant (`OsmTileUrl.Template`), one source only.
 - **Bundled inspection target:** the sample inspection uses the single service
   and layer in `appsettings.json`. Published inspections use the layer bound to the form on Honua Server.
 - **Runtime or MDM configuration:** `ManagedAppConfig` exists in Core but is not

@@ -79,6 +79,12 @@ public partial class FormPage : ContentPage
             {
                 record.Location ??= model.Session.VisibleFields.Select(field => field.Value)
                     .OfType<FieldGeoPoint>().FirstOrDefault() ?? assignmentLocation;
+                // Location widgets supply the feature geometry rather than a layer attribute.
+                foreach (var field in model.Session.Fields.Where(field => CaptureWidget.For(field.Field.Type) == CaptureWidgetKind.Location))
+                {
+                    record.Values.Remove(field.FieldId);
+                }
+
                 var replayScope = OrdinaryReplayScope.Capture(target, sessions, nativeBaseUrl);
                 var photos = new List<OrdinaryFeaturePhoto>();
                 foreach (var media in model.Session.VisibleFields.SelectMany(field => field.Media))

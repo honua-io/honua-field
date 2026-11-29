@@ -489,7 +489,7 @@ public sealed class GeoServicesFeatureSync
     }
 
     private static bool IsWgs84(FeatureServerSpatialReference? reference) =>
-        reference is { Wkid: 4326, LatestWkid: null or 4326 } or { Wkid: null, LatestWkid: 4326 };
+        reference is { Wkid: 4326, LatestWkid: 0 or 4326 } or { Wkid: 0, LatestWkid: 4326 };
 
     private static GrpcEdits.Feature BuildGrpcAdd(FieldRecord record)
     {

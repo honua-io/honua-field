@@ -880,20 +880,34 @@ public sealed partial class GeoServicesFeatureSync
     /// <param name="target">Target service/layer.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The result with the server-assigned attachment object id on success.</returns>
-    public async Task<FeatureSyncResult> AddAttachmentAsync(
+    public Task<FeatureSyncResult> AddAttachmentAsync(
         long objectId,
         string filePath,
         string? contentType,
         GeoServicesTarget target,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        AddAttachmentWithCheckpointAsync(objectId, filePath, contentType, target, null, cancellationToken);
+
+    internal async Task<FeatureSyncResult> AddAttachmentWithCheckpointAsync(
+        long objectId,
+        string filePath,
+        string? contentType,
+        GeoServicesTarget target,
+        Func<Task>? beforeCommit,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
 
         if (_nativeOnly)
         {
-            return await UploadNativeAttachmentAsync(target, objectId, filePath, contentType, cancellationToken)
+            return await UploadNativeAttachmentAsync(target, objectId, filePath, contentType, beforeCommit, cancellationToken)
                 .ConfigureAwait(false);
+        }
+
+        if (beforeCommit is not null)
+        {
+            await beforeCommit().ConfigureAwait(false);
         }
 
         using var fileStream = new FileStream(

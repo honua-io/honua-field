@@ -66,15 +66,20 @@ public static class OrdinaryPhotoReplay
             }
 
             var held = photo with { State = OrdinaryPhotoState.NeedsVerification };
-            await entry.UpdateOrdinaryPhotoAsync(held, persist).ConfigureAwait(false);
-            var result = await sync.AddAttachmentAsync(objectId, path, photo.ContentType, target, cancellationToken).ConfigureAwait(false);
+            var checkpointed = false;
+            var result = await sync.AddAttachmentWithCheckpointAsync(objectId, path, photo.ContentType, target,
+                async () =>
+                {
+                    await entry.UpdateOrdinaryPhotoAsync(held, persist).ConfigureAwait(false);
+                    checkpointed = true;
+                }, cancellationToken).ConfigureAwait(false);
             if (result.Success && result.ObjectId is > 0)
             {
                 await entry.UpdateOrdinaryPhotoAsync(held with { State = OrdinaryPhotoState.Synced, ServerAttachmentId = result.ObjectId }, persist).ConfigureAwait(false);
             }
             else
             {
-                if (result.DefinitiveEditRejection)
+                if (checkpointed && result.DefinitiveEditRejection)
                 {
                     await entry.UpdateOrdinaryPhotoAsync(photo, persist).ConfigureAwait(false);
                 }

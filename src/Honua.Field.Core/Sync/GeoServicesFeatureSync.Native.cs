@@ -357,13 +357,15 @@ public sealed partial class GeoServicesFeatureSync
         hash.Length == 32 && StringComparer.OrdinalIgnoreCase.Equals(Convert.ToHexString(hash), expected);
 
     private async Task<FeatureSyncResult> UploadNativeAttachmentAsync(
-        GeoServicesTarget target, long objectId, string filePath, string? contentType, CancellationToken cancellationToken)
+        GeoServicesTarget target, long objectId, string filePath, string? contentType,
+        Func<Task>? beforeCommit, CancellationToken cancellationToken)
     {
         if (objectId <= 0 || GetNativeAddress(target) is not { } address)
         {
             return NativeUnavailable("A valid object ID and a native Honua server origin are required.");
         }
 
+        var checkpointing = false;
         var committing = false;
         try
         {
@@ -423,6 +425,15 @@ public sealed partial class GeoServicesFeatureSync
                 }
             }
 
+            // Begin and chunks only stage bytes. Persist verification state before publication.
+            token.ThrowIfCancellationRequested();
+            if (beforeCommit is not null)
+            {
+                checkpointing = true;
+                await beforeCommit().ConfigureAwait(false);
+                checkpointing = false;
+            }
+
             committing = true;
             var receipt = await client.CommitAttachmentUploadAsync(new Native.CommitAttachmentUploadRequest
             {
@@ -435,18 +446,18 @@ public sealed partial class GeoServicesFeatureSync
                 ? FeatureSyncResult.Ok(attachment.AttachmentId)
                 : FeatureSyncResult.Fail("The server did not confirm the expected attachment.");
         }
-        catch (HonuaGrpcException ex)
+        catch (HonuaGrpcException ex) when (!checkpointing)
         {
             cancellationToken.ThrowIfCancellationRequested();
             return !committing && ex.InnerException is RpcException rpc && IsUnsupportedGrpcMethod(rpc)
                 ? NativeUnavailable("This server does not support native attachment upload.")
                 : FeatureSyncResult.Fail(ex.Message);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (!checkpointing && !cancellationToken.IsCancellationRequested)
         {
             return FeatureSyncResult.Fail("The attachment upload timed out.");
         }
-        catch (IOException)
+        catch (IOException) when (!checkpointing)
         {
             return FeatureSyncResult.Fail("The captured attachment could not be read.");
         }

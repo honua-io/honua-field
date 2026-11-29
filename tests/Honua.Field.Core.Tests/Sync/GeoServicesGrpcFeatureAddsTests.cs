@@ -55,6 +55,135 @@ public class GeoServicesGrpcFeatureAddsTests
         }
     }
 
+    [Theory]
+    [InlineData("begin-unavailable")]
+    [InlineData("chunk-timeout")]
+    [InlineData("chunk-invalid-progress")]
+    [InlineData("checkpoint-io")]
+    [InlineData("commit-unavailable")]
+    public async Task Native_photo_restart_resumes_before_commit_and_verifies_after_commit(string fault)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            const string name = "capture.jpg";
+            byte[] bytes = [1, 2, 3];
+            await File.WriteAllBytesAsync(Path.Combine(directory.FullName, name), bytes);
+            var hash = SHA256.HashData(bytes);
+            var record = Site("photo");
+            var persisted = new OrdinaryFeaturePhoto(Guid.NewGuid(), name, "image/jpeg", name, Convert.ToHexString(hash), Target);
+            var key = "";
+            var offset = 0L;
+            var commits = 0;
+            var begins = 0;
+            var lists = 0;
+            var restarting = false;
+            using var wire = new AttachmentWire((route, data) =>
+            {
+                AttachmentUploadSession Session(long next) => new() { SessionId = "session", MaxChunkBytes = 2, NextOffsetBytes = next };
+
+                switch (route)
+                {
+                    case "BeginAttachmentUpload":
+                        begins++;
+                        var begin = BeginAttachmentUploadRequest.Parser.ParseFrom(data);
+                        if (key.Length == 0)
+                        {
+                            key = begin.Upload.IdempotencyKey;
+                            Assert.NotEmpty(key);
+                        }
+                        Assert.Equal(key, begin.Upload.IdempotencyKey);
+                        Assert.Equal(OrdinaryPhotoState.Pending, persisted.State);
+                        return fault == "begin-unavailable" && !restarting
+                            ? GrpcFailure(StatusCode.Unavailable, "Begin response lost.")
+                            : Reply(new BeginAttachmentUploadResponse { Session = Session(offset) });
+                    case "UploadAttachmentChunk":
+                        var chunk = UploadAttachmentChunkRequest.Parser.ParseFrom(data);
+                        Assert.Equal(offset, chunk.OffsetBytes);
+                        Assert.Equal("session", chunk.SessionId);
+                        Assert.Equal(bytes.Skip((int)offset).Take(2), chunk.Content);
+                        Assert.Equal(OrdinaryPhotoState.Pending, persisted.State);
+                        offset += chunk.Content.Length;
+                        if (!restarting && offset == 2)
+                        {
+                            if (fault == "chunk-timeout")
+                            {
+                                return GrpcFailure(StatusCode.DeadlineExceeded, "Chunk receipt timed out.");
+                            }
+                            if (fault == "chunk-invalid-progress")
+                            {
+                                return Reply(new UploadAttachmentChunkResponse { Session = Session(0) });
+                            }
+                        }
+                        return Reply(new UploadAttachmentChunkResponse { Session = Session(offset) });
+                    case "CommitAttachmentUpload":
+                        commits++;
+                        Assert.Equal("session", CommitAttachmentUploadRequest.Parser.ParseFrom(data).SessionId);
+                        Assert.Equal(bytes.Length, offset);
+                        Assert.Equal(OrdinaryPhotoState.NeedsVerification, persisted.State);
+                        return fault == "commit-unavailable"
+                            ? GrpcFailure(StatusCode.Unavailable, "Commit response lost.")
+                            : Reply(new CommitAttachmentUploadResponse { Attachment = Attachment() });
+                    case "ListAttachments":
+                        lists++;
+                        Assert.True(restarting);
+                        return Reply(new ListAttachmentsResponse { Attachments = { Attachment() } });
+                    default:
+                        throw new InvalidOperationException($"Unexpected attachment route {route}");
+                }
+            });
+            using var http = new HttpClient(wire);
+            AttachmentDescriptor Attachment() => new()
+            {
+                AttachmentId = 99,
+                Name = name,
+                ContentType = "image/jpeg",
+                SizeBytes = bytes.Length,
+                Sha256 = ByteString.CopyFrom(hash),
+            };
+            async Task<bool> Replay()
+            {
+                var entry = new FieldRecordEntry(record);
+                entry.MarkSynced("42");
+                entry.RestoreOrdinaryPhotos([persisted]);
+                var sync = new GeoServicesFeatureSync(http, nativeOnly: true);
+                return await OrdinaryPhotoReplay.ReplayAsync(entry, sync, Target, directory.FullName, current =>
+                {
+                    if (fault == "checkpoint-io" && !restarting)
+                    {
+                        return Task.FromException(new IOException("Checkpoint write failed."));
+                    }
+                    persisted = Assert.Single(current.OrdinaryPhotos);
+                    return Task.CompletedTask;
+                });
+            }
+
+            if (fault == "checkpoint-io")
+            {
+                await Assert.ThrowsAsync<IOException>(Replay);
+            }
+            else
+            {
+                Assert.False(await Replay());
+            }
+            var possiblyCommitted = fault == "commit-unavailable";
+            Assert.Equal(possiblyCommitted ? OrdinaryPhotoState.NeedsVerification : OrdinaryPhotoState.Pending, persisted.State);
+            Assert.Equal(possiblyCommitted ? 1 : 0, commits);
+
+            restarting = true;
+            Assert.True(await Replay());
+            Assert.Equal(OrdinaryPhotoState.Synced, persisted.State);
+            Assert.Equal(99L, persisted.ServerAttachmentId);
+            Assert.Equal(possiblyCommitted ? 1 : 2, begins);
+            Assert.Equal(possiblyCommitted ? 1 : 0, lists);
+            Assert.Equal(1, commits);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Default_single_add_sends_a_stable_key_and_decodes_the_native_receipt()
     {
@@ -401,6 +530,19 @@ public class GeoServicesGrpcFeatureAddsTests
         Version = HttpVersion.Version20,
         Content = new ByteArrayContent(frame) { Headers = { ContentType = new MediaTypeHeaderValue("application/grpc") } },
     };
+
+    private sealed class AttachmentWire(Func<string, byte[], HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            const string service = "/geospatial.v1.FeatureService/";
+            Assert.Equal(HttpVersion.Version20, request.Version);
+            var path = request.RequestUri!.AbsolutePath;
+            Assert.StartsWith(service, path, StringComparison.Ordinal);
+            var data = await request.Content!.ReadAsByteArrayAsync(cancellationToken);
+            return respond(path[service.Length..], data[5..]);
+        }
+    }
 
     private sealed class EditWire(Func<ApplyEditsRequest, int, HttpResponseMessage> respond,
         string metadata = """{"id":3,"spatialReference":{"wkid":4326}}""", int? nativeWkid = null,

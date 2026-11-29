@@ -336,8 +336,9 @@ public sealed class FieldRecordEntry
         };
         if (!validReceipt || (photo.NativeCommit is { } commit
             && (photo.State != OrdinaryPhotoState.NeedsVerification || string.IsNullOrWhiteSpace(commit.SessionId)
-                || commit.Address is not { IsAbsoluteUri: true } || commit.ObjectId <= 0 || commit.SizeBytes < 0
-                || (existing.NativeCommit is not null && existing.NativeCommit != commit)))
+                || commit.Address is not { IsAbsoluteUri: true } || commit.ObjectId <= 0 || commit.SizeBytes < 0))
+            || (existing.NativeCommit is not null && existing.NativeCommit != photo.NativeCommit
+                && photo.State != OrdinaryPhotoState.Synced)
             || (existing.State == OrdinaryPhotoState.Synced && existing != photo))
         {
             throw new ArgumentException("The photo checkpoint or attachment receipt is invalid.", nameof(photo));

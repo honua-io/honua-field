@@ -183,6 +183,53 @@ public class GeoServicesGrpcFeatureAddsTests
     }
 
     [Fact]
+    public async Task Phone_pull_pages_with_the_layer_object_id_and_preserves_other_attributes()
+    {
+        var offsets = new List<long>();
+        using var wire = new EditWire((_, _) => throw new InvalidOperationException("Unexpected edit."), query: request =>
+        {
+            offsets.Add(request.ResultOffsetLong);
+            Assert.Equal("svc", request.ServiceId);
+            Assert.Equal(3, request.LayerId);
+            Assert.Equal("status = 'open'", request.Where);
+            Assert.Equal("*", Assert.Single(request.OutFields));
+            Assert.Empty(request.OrderBy);
+            Assert.Equal(4326, request.OutSr.Wkid);
+            Assert.True(request.ReturnGeometry);
+            var id = 501 + request.ResultOffsetLong;
+            return new QueryFeaturesResponse
+            {
+                ObjectIdFieldName = "FID",
+                ExceededTransferLimit = request.ResultOffsetLong == 0,
+                Features =
+                {
+                    new Feature
+                    {
+                        Id = id,
+                        Attributes =
+                        {
+                            ["fid"] = new AttributeValue { Int64Value = id },
+                            ["objectid"] = new AttributeValue { StringValue = "asset reference" },
+                        },
+                    },
+                },
+            };
+        });
+        using var http = new HttpClient(wire);
+        var result = await new GeoServicesFeatureSync(http, nativeOnly: true).QueryAsync(Target, "status = 'open'");
+
+        Assert.True(result.Success, result.Error);
+        Assert.Equal(new long[] { 0, 1 }, offsets);
+        Assert.Equal(new long[] { 501, 502 }, result.Records.Select(row => row.ObjectId));
+        Assert.All(result.Records, row =>
+        {
+            Assert.False(row.Record.Values.ContainsKey("fid"));
+            Assert.Equal("asset reference", row.Record.Values["objectid"]);
+        });
+        Assert.Equal(0, wire.RestRequests);
+    }
+
+    [Fact]
     public async Task Adds_without_locations_use_native_without_a_crs_lookup()
     {
         using var wire = new EditWire((edit, _) =>
@@ -321,7 +368,8 @@ public class GeoServicesGrpcFeatureAddsTests
     };
 
     private sealed class EditWire(Func<ApplyEditsRequest, int, HttpResponseMessage> respond,
-        string metadata = """{"id":3,"spatialReference":{"wkid":4326}}""", int? nativeWkid = null) : HttpMessageHandler
+        string metadata = """{"id":3,"spatialReference":{"wkid":4326}}""", int? nativeWkid = null,
+        Func<QueryFeaturesRequest, QueryFeaturesResponse>? query = null) : HttpMessageHandler
     {
         public List<ApplyEditsRequest> Requests { get; } = [];
         public List<string> RestBodies { get; } = [];
@@ -350,6 +398,13 @@ public class GeoServicesGrpcFeatureAddsTests
                         SpatialReference = new SpatialReference { Wkid = wkid },
                     },
                 });
+            }
+
+            if (request.RequestUri.AbsolutePath == "/geospatial.v1.FeatureService/QueryFeatures" && query is not null)
+            {
+                Assert.Equal(HttpVersion.Version20, request.Version);
+                var data = await request.Content!.ReadAsByteArrayAsync(cancellationToken);
+                return Reply(query(QueryFeaturesRequest.Parser.ParseFrom(data, 5, data.Length - 5)));
             }
 
             if (request.RequestUri.AbsolutePath != "/geospatial.v1.FeatureService/ApplyEdits")

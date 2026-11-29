@@ -116,13 +116,15 @@ public sealed partial class GeoServicesFeatureSync
                 LayerId = target.LayerId,
                 Where = string.IsNullOrWhiteSpace(where) ? "1=1" : where,
                 OutSr = new Native.SpatialReference { Wkid = 4326 },
+                OutFields = ["*"],
                 ReturnGeometry = true,
+                // The server orders paged reads by this layer's declared object ID.
                 ResultOffset = offset,
                 ResultRecordCount = pageSize,
-                OrderBy = DefaultObjectIdField,
             }, cancellationToken).ConfigureAwait(false);
 
             var records = new List<PulledRecord>(response.Features.Count);
+            var objectIdField = string.IsNullOrEmpty(response.ObjectIdFieldName) ? DefaultObjectIdField : response.ObjectIdFieldName;
             foreach (var feature in response.Features)
             {
                 if (feature.Id <= 0)
@@ -151,8 +153,7 @@ public sealed partial class GeoServicesFeatureSync
                 };
                 foreach (var (name, value) in feature.Attributes)
                 {
-                    if (!name.Equals(response.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase)
-                        && !name.Equals(DefaultObjectIdField, StringComparison.OrdinalIgnoreCase))
+                    if (!name.Equals(objectIdField, StringComparison.OrdinalIgnoreCase))
                     {
                         record.Values[name] = value;
                     }

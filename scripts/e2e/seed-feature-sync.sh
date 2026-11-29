@@ -36,7 +36,8 @@ INSERT INTO honua.layers (
 SELECT 68930, 'Projected Field Sites', 'Web Mercator point layer for edit CRS verification.',
     table_schema, table_name, primary_key_column, geometry_column, storage_options, 3857,
     temporal_column, geometry_type, 3857,
-    ST_Transform(ST_MakeEnvelope(-123, 46, -121, 48, 4326), 3857), false, enabled,
+    -- The catalog stores every layer's geographic extent as geometry(Polygon,4326).
+    ST_MakeEnvelope(-123, 46, -121, 48, 4326), false, enabled,
     jsonb_build_object('accessPolicy', metadata->'accessPolicy')
 FROM honua.layers WHERE layer_id = 68910;
 INSERT INTO honua.layer_fields (

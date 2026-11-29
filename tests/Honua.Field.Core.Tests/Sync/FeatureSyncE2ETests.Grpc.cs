@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Net;
 using System.Text.Json;
 using Geospatial.V1;
@@ -230,7 +231,8 @@ public partial class FeatureSyncE2ETests
                 return response;
             }
 
-            var receipt = ApplyEditsResponse.Parser.ParseFrom(Unframe(bytes));
+            var encoding = ResponseHeader(response, "grpc-encoding", out _);
+            var receipt = ApplyEditsResponse.Parser.ParseFrom(Unframe(bytes, encoding));
             ResponseOutcome += $" Received {receipt.AddResults.Count} of {Edits[^1].Adds.Count} add results.";
             if (receipt.Error is { } error)
             {
@@ -291,12 +293,22 @@ public partial class FeatureSyncE2ETests
             return new string(value.Take(240).Select(ch => char.IsControl(ch) ? ' ' : ch).ToArray());
         }
 
-        private static byte[] Unframe(byte[] frame)
+        private static byte[] Unframe(byte[] frame, string? encoding = null)
         {
             Assert.True(frame.Length >= 5, "Expected a complete unary gRPC frame.");
-            Assert.Equal(0, (int)frame[0]);
             Assert.Equal(frame.Length - 5, BinaryPrimitives.ReadInt32BigEndian(frame.AsSpan(1, 4)));
-            return frame[5..];
+            if (frame[0] == 0)
+            {
+                return frame[5..];
+            }
+
+            Assert.Equal(1, (int)frame[0]);
+            Assert.Equal("gzip", encoding);
+            using var payload = new MemoryStream(frame, 5, frame.Length - 5);
+            using var gzip = new GZipStream(payload, CompressionMode.Decompress);
+            using var decoded = new MemoryStream();
+            gzip.CopyTo(decoded);
+            return decoded.ToArray();
         }
     }
 

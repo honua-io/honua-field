@@ -3,13 +3,14 @@
 
 Run with the device serial and an artifact directory. The check uses screen
 size/density overrides to exercise a phone and tablet, draws a polygon through
-touch input, and compares the captured GeoJSON after resizing and rotation.
+touch input, moves vertices, and compares captured GeoJSON after resizing, rotation, and undo.
 Use a dedicated emulator. Existing app data is kept, but the geometry page is
 reopened to begin with an empty canvas. ADB can override the adb executable.
 """
 
 import argparse
 import json
+import math
 import os
 import re
 import runpy
@@ -110,7 +111,46 @@ def captured_polygon(device):
           and len({tuple(point) for point in rings[0]}) == 3,
           "Captured geometry did not contain three distinct vertices and a closing coordinate")
     device.tap("OK")
+    # ADB returns from the tap before the native alert dismisses. A swipe sent
+    # during that transition can be consumed by the outgoing dialog window.
+    device.screen(lambda root: node_bounds(root, "Geometry drawing area", "GeometryCanvas")
+                  if node_bounds(root, "OK") is None else None, "geometry canvas after closing the alert")
     return geometry
+
+
+def move_polygon_vertex(device, viewport, polygon, index, offset):
+    # Match the initial map view without using screenshots or basemap tiles.
+    # Neither adding a vertex nor resizing changes the geographic centre.
+    world = 256 * 2**12
+
+    def project(lon, lat):
+        return ((lon + 180) / 360 * world,
+                (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * world)
+
+    center_x, center_y = project(-157.81, 21.31)
+    left, top, right, bottom = viewport
+    density = 240 / 160
+    origin_x = (left + right) / 2 - center_x * density
+    origin_y = (top + bottom) / 2 - center_y * density
+    ring = polygon["coordinates"][0]
+    x, y = project(*ring[index])
+    sx, sy = round(x * density + origin_x), round(y * density + origin_y)
+    dx, dy = offset
+    ex, ey = sx + dx, sy + dy
+    check(left < sx < right and top < sy < bottom and left < ex < right and top < ey < bottom,
+          "Vertex movement leaves the canvas")
+    device.shell("input", "swipe", str(sx), str(sy), str(ex), str(ey), "550")
+    result = captured_polygon(device)
+    moved = result["coordinates"][0]
+    check(all(moved[i] == ring[i] for i in range(len(ring) - 1) if i != index),
+          "Dragging a polygon vertex changed a different vertex")
+    actual_x, actual_y = project(*moved[index])
+    # Android can report an ACTION_UP coordinate or the preceding move sample.
+    actual = (round(actual_x * density + origin_x), round(actual_y * density + origin_y))
+    check(abs(actual[0] - ex) <= 8 and abs(actual[1] - ey) <= 8,
+          f"Dragged polygon vertex {index} from {(sx, sy)} toward {(ex, ey)} reached {actual}. "
+          f"Canvas {viewport}, original {ring[index]}, captured {moved[index]}")
+    return result
 
 
 def read_override(device, command):
@@ -164,6 +204,7 @@ def run(device, directory, serial):
         device.shell("input", "tap", str((l + r) // 2), str((t + b) // 2))
         device.tap("Polygon")
         device.element("Polygon: 0 vertex(es)")
+        phone = layout(device, directory, "phone-polygon-empty", PHONE, landscape=False, side_by_side=False, count=0)
         left, top, right, bottom = phone["map"]
         for count, (x, y) in enumerate(((0.3, 0.3), (0.7, 0.35), (0.5, 0.7)), start=1):
             device.shell("input", "tap", str(int(left + x * (right - left))),
@@ -171,8 +212,10 @@ def run(device, directory, serial):
             device.element(f"Polygon: {count} vertex(es)" + (" ✓" if count == 3 else ""))
         report["layouts"]["phone-portrait"] = layout(
             device, directory, "phone-portrait", PHONE, landscape=False, side_by_side=False, count=3)
-        expected = captured_polygon(device)
-        report["polygon"] = expected
+        original = captured_polygon(device)
+        phone_moved = move_polygon_vertex(device, report["layouts"]["phone-portrait"]["map"], original, 0, (36, 38))
+        expected = phone_moved
+        report["polygon"] = {"original": original, "phoneMoved": phone_moved}
 
         for name, size, rotation, landscape, expanded in (
             ("phone-landscape", PHONE, "1", True, True),
@@ -185,9 +228,26 @@ def run(device, directory, serial):
             report["layouts"][name] = layout(
                 device, directory, name, size, landscape=landscape, side_by_side=expanded, count=3)
             check(captured_polygon(device) == expected, f"{name} changed the captured polygon")
+            if name == "tablet-portrait":
+                expected = move_polygon_vertex(device, report["layouts"][name]["map"], expected, 1, (-44, 32))
+                report["polygon"]["tabletMoved"] = expected
+            if name == "tablet-landscape":
+                device.tap("Undo")
+                report["layouts"]["tablet-undo-move"] = layout(
+                    device, directory, "tablet-undo-move", TABLET, landscape=True, side_by_side=True, count=3)
+                restored = captured_polygon(device)
+                check(restored == phone_moved, "Undo on tablet did not restore the exact pre-drag polygon")
+                report["polygon"]["tabletUndoMove"] = restored
+                expected = phone_moved
         device.tap("Undo")
-        report["layouts"]["phone-portrait-undo"] = layout(
-            device, directory, "phone-portrait-undo", PHONE, landscape=False, side_by_side=False, count=2)
+        report["layouts"]["phone-undo-move"] = layout(
+            device, directory, "phone-undo-move", PHONE, landscape=False, side_by_side=False, count=3)
+        restored = captured_polygon(device)
+        check(restored == original, "Undo on phone did not restore the exact original polygon")
+        report["polygon"]["phoneUndoMove"] = restored
+        device.tap("Undo")
+        report["layouts"]["phone-undo-add"] = layout(
+            device, directory, "phone-undo-add", PHONE, landscape=False, side_by_side=False, count=2)
         report["passed"] = True
     except (RuntimeError, ValueError, subprocess.SubprocessError) as error:
         report["passed"] = False

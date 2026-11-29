@@ -34,6 +34,7 @@ public sealed class GeometryCaptureSession
     public const double DefaultSnapToleranceMeters = 5.0;
 
     private readonly List<FieldGeoPoint> _vertices = [];
+    private readonly Stack<(int Index, FieldGeoPoint? Previous)> _edits = new();
     private readonly List<SnapTarget> _snapTargets = [];
 
     /// <summary>Creates a capture session for a geometry type.</summary>
@@ -63,6 +64,9 @@ public sealed class GeometryCaptureSession
 
     /// <summary>Number of vertices captured.</summary>
     public int Count => _vertices.Count;
+
+    /// <summary>Whether a captured edit can be undone.</summary>
+    public bool CanUndo => _edits.Count > 0;
 
     /// <summary>
     /// Whether the geometry has enough vertices to be valid: 1 for a point, 2+
@@ -106,12 +110,17 @@ public sealed class GeometryCaptureSession
             ? GeoSnapping.Snap(vertex, _snapTargets, SnapToleranceMeters)
             : new SnapResult(SnapKind.None, vertex, double.PositiveInfinity);
 
-        if (Type == CapturedGeometryType.Point)
+        if (Type == CapturedGeometryType.Point && _vertices.Count > 0)
         {
-            _vertices.Clear();
+            _edits.Push((0, _vertices[0]));
+            _vertices[0] = snap.Point;
+        }
+        else
+        {
+            _edits.Push((_vertices.Count, null));
+            _vertices.Add(snap.Point);
         }
 
-        _vertices.Add(snap.Point);
         return snap;
     }
 
@@ -123,16 +132,24 @@ public sealed class GeometryCaptureSession
         AddVertex(averager.Average());
     }
 
-    /// <summary>Removes the most recently added vertex.</summary>
-    /// <returns><see langword="true"/> if a vertex was removed.</returns>
+    /// <summary>Reverts the most recent vertex addition, movement, or replacement.</summary>
+    /// <returns><see langword="true"/> if an edit was reverted.</returns>
     public bool Undo()
     {
-        if (_vertices.Count == 0)
+        if (!_edits.TryPop(out var edit))
         {
             return false;
         }
 
-        _vertices.RemoveAt(_vertices.Count - 1);
+        if (edit.Previous is { } previous)
+        {
+            _vertices[edit.Index] = previous;
+        }
+        else
+        {
+            _vertices.RemoveAt(edit.Index);
+        }
+
         return true;
     }
 
@@ -147,11 +164,22 @@ public sealed class GeometryCaptureSession
             throw new ArgumentOutOfRangeException(nameof(index));
         }
 
+        var previous = _vertices[index];
+        if (previous.Latitude.Equals(vertex.Latitude) && previous.Longitude.Equals(vertex.Longitude))
+        {
+            return;
+        }
+
+        _edits.Push((index, previous));
         _vertices[index] = vertex;
     }
 
-    /// <summary>Clears all vertices.</summary>
-    public void Clear() => _vertices.Clear();
+    /// <summary>Clears all vertices and their edit history.</summary>
+    public void Clear()
+    {
+        _vertices.Clear();
+        _edits.Clear();
+    }
 
     /// <summary>Serializes the captured geometry as RFC 7946 GeoJSON.</summary>
     /// <returns>GeoJSON geometry text.</returns>

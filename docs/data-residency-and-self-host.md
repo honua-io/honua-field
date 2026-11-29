@@ -14,9 +14,9 @@ Field syncs to, and its deployment is out of scope here.
   (`DbKeyProvider`). The encrypted DB can only be opened on that device by that
   app install.
 - **On the server** — Field sends records to the server and layer selected in
-  `AppSettings`. Ordinary adds use Geo gRPC by default. GeoServices requests
-  and published form submissions go to the configured server as well. That
-  server is the system of record.
+  `AppSettings`. Ordinary feature sync uses Geo gRPC. Published form
+  submissions use the versioned Forms API on the same server. That server is
+  the system of record.
 
 ## How the connection is secured
 
@@ -46,7 +46,7 @@ a third-party or Honua account. First-class enterprise SSO (OIDC/SAML) is tracke
 
 Field is offline-first: capture, validation, visibility, calculated fields,
 repeats, and conflict detection all run with no network.
-In an air-gapped environment, Field syncs to a FeatureServer reachable on the
+In an air-gapped environment, Field syncs to a Honua Server reachable on the
 local network (the self-hosted Honua server or an on-prem self-hosted enterprise GIS server),
 with optional certificate pinning to that host. No outbound internet connection is
 required for the core capture-and-sync loop.

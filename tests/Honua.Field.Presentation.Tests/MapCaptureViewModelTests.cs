@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json;
 using Honua.Field.Core.Field.Geometry;
 using Honua.Field.Presentation.Geometry;
 using Honua.Sdk.Field.Records;
@@ -9,6 +10,82 @@ namespace Honua.Field.Presentation.Tests;
 
 public class MapCaptureViewModelTests
 {
+    [Theory]
+    [InlineData(CapturedGeometryType.Line)]
+    [InlineData(CapturedGeometryType.Polygon)]
+    public void Moving_the_first_vertex_preserves_order_and_updates_captured_geojson(CapturedGeometryType type)
+    {
+        var vm = new MapCaptureViewModel(type);
+        var second = new FieldGeoPoint(1, 2);
+        var third = new FieldGeoPoint(3, 4);
+        var moved = new FieldGeoPoint(7, 8);
+        var first = new FieldGeoPoint(5, 6, 3);
+        vm.AddVertex(first);
+        vm.AddVertex(second);
+        vm.AddVertex(third);
+
+        var originalGeoJson = vm.ToGeoJson();
+        vm.MoveVertex(0, moved);
+
+        Assert.True(vm.IsComplete);
+        Assert.Equal(new[] { moved, second, third }, vm.Vertices);
+        using var geometry = JsonDocument.Parse(vm.ToGeoJson());
+        var coordinates = geometry.RootElement.GetProperty("coordinates");
+        var isPolygon = type == CapturedGeometryType.Polygon;
+        var vertices = isPolygon ? coordinates[0] : coordinates;
+        Assert.Equal(isPolygon ? 4 : 3, vertices.GetArrayLength());
+        Assert.Equal(8, vertices[0][0].GetDouble());
+        Assert.Equal(7, vertices[0][1].GetDouble());
+        if (isPolygon)
+        {
+            Assert.Equal(vertices[0].GetRawText(), vertices[3].GetRawText());
+        }
+
+        vm.UndoCommand.Execute(null);
+
+        Assert.True(vm.IsComplete);
+        Assert.Equal(new[] { first, second, third }, vm.Vertices);
+        Assert.Same(first, vm.Vertices[0]);
+        Assert.Equal(originalGeoJson, vm.ToGeoJson());
+
+        vm.UndoCommand.Execute(null);
+        Assert.Equal(new[] { first, second }, vm.Vertices);
+    }
+
+    [Fact]
+    public void Returning_to_the_same_coordinates_leaves_the_last_add_on_top_of_undo_history()
+    {
+        var vm = new MapCaptureViewModel(CapturedGeometryType.Line);
+        var first = new FieldGeoPoint(1, 2, 3);
+        vm.AddVertex(first);
+        vm.AddVertex(new FieldGeoPoint(4, 5));
+
+        vm.MoveVertex(0, new FieldGeoPoint(1, 2));
+
+        Assert.Same(first, vm.Vertices[0]);
+        vm.UndoCommand.Execute(null);
+        Assert.Same(first, Assert.Single(vm.Vertices));
+    }
+
+    [Fact]
+    public void Undo_restores_the_previous_point_after_gps_and_tap_replacements()
+    {
+        var vm = new MapCaptureViewModel(CapturedGeometryType.Point);
+        var first = new FieldGeoPoint(1, 2, 3);
+        vm.AddVertex(first);
+        vm.AddAveragedVertex(new[] { new FieldGeoPoint(4, 5, 6) });
+        var averaged = Assert.Single(vm.Vertices);
+        vm.AddVertex(new FieldGeoPoint(7, 8));
+
+        vm.UndoCommand.Execute(null);
+        Assert.Same(averaged, Assert.Single(vm.Vertices));
+        vm.UndoCommand.Execute(null);
+        Assert.Same(first, Assert.Single(vm.Vertices));
+        vm.UndoCommand.Execute(null);
+        Assert.Empty(vm.Vertices);
+        Assert.False(vm.UndoCommand.CanExecute(null));
+    }
+
     [Fact]
     public void Snapping_disabled_by_default_keeps_the_tapped_vertex()
     {
@@ -198,6 +275,12 @@ public class MapCaptureViewModelTests
         vm.ClearCommand.Execute(null);
         Assert.Empty(vm.Vertices);
         Assert.False(vm.ClearCommand.CanExecute(null));
+        Assert.False(vm.UndoCommand.CanExecute(null));
+
+        vm.AddVertex(new FieldGeoPoint(3, 3));
+        vm.UndoCommand.Execute(null);
+        Assert.Empty(vm.Vertices);
+        Assert.False(vm.UndoCommand.CanExecute(null));
     }
 
     [Fact]

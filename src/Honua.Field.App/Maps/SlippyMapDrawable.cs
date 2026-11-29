@@ -34,6 +34,9 @@ public sealed class SlippyMapDrawable : IDrawable
     /// <summary>Whether the overlay should close into a ring (polygon capture).</summary>
     public bool IsPolygon { get; set; }
 
+    /// <summary>The screen position of the vertex being dragged.</summary>
+    public (int Index, PointF Position)? VertexPreview { get; set; }
+
     /// <inheritdoc />
     public void Draw(ICanvas canvas, RectF dirtyRect)
     {
@@ -100,6 +103,12 @@ public sealed class SlippyMapDrawable : IDrawable
         var pts = new PointF[Vertices.Count];
         for (var i = 0; i < Vertices.Count; i++)
         {
+            if (VertexPreview is { } preview && preview.Index == i)
+            {
+                pts[i] = preview.Position;
+                continue;
+            }
+
             var (sx, sy) = WebMercator.ToScreen(Vertices[i], Center, Zoom, w, h);
             pts[i] = new PointF((float)sx, (float)sy);
         }

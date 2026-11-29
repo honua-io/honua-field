@@ -37,16 +37,13 @@ public sealed record AppSettings
     /// </summary>
     public IReadOnlyList<string> PinnedCertificateSpki { get; init; } = Array.Empty<string>();
 
-    /// <summary>Prefer native gRPC for ordinary feature adds.</summary>
-    public bool PreferGrpc { get; init; } = true;
-
     /// <summary>Optional alternate HTTP/2 port for a loopback development server.</summary>
     public Uri? GrpcDevelopmentBaseAddress { get; init; }
 
     /// <summary>The server base address.</summary>
     public Uri BaseUri => new(ServerBaseUrl);
 
-    /// <summary>The GeoServices feature-layer target derived from settings.</summary>
+    /// <summary>The Honua feature-layer target derived from settings.</summary>
     public GeoServicesTarget Target => new(ServerBaseUrl, ServiceId, LayerId);
 
     /// <summary>
@@ -75,7 +72,6 @@ public sealed record AppSettings
             FormId = server.TryGetProperty("formId", out var form) ? form.GetString() ?? "field_site" : "field_site",
             DemoApiKey = ReadApiKey(root), // null in source — no credential ships in the binary
             PinnedCertificateSpki = ReadPins(server),
-            PreferGrpc = ReadPreferGrpc(server),
 #if DEBUG
             GrpcDevelopmentBaseAddress = ReadGrpcDevelopmentAddress(server, new Uri(serverBaseUrl, UriKind.Absolute)),
 #endif
@@ -85,11 +81,6 @@ public sealed record AppSettings
         EndpointSecurity.EnsureSecureTransport(settings.BaseUri);
         return ApplyLocalOverride(settings);
     }
-
-    private static bool ReadPreferGrpc(JsonElement server, bool defaultValue = true) =>
-        server.TryGetProperty("preferGrpc", out var preference)
-            && preference.ValueKind is JsonValueKind.True or JsonValueKind.False
-            ? preference.GetBoolean() : defaultValue;
 
     private static IReadOnlyList<string> ReadPins(JsonElement server)
     {
@@ -153,7 +144,6 @@ public sealed record AppSettings
                 settings = settings with
                 {
                     ServerBaseUrl = endpoint.AbsoluteUri,
-                    PreferGrpc = ReadPreferGrpc(server, grpcDevelopmentAddress is not null || settings.PreferGrpc),
                     GrpcDevelopmentBaseAddress = grpcDevelopmentAddress,
                     FormId = server.TryGetProperty("formId", out var id) ? id.GetString() ?? settings.FormId : settings.FormId,
                 };

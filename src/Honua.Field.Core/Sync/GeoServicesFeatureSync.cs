@@ -6,7 +6,6 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Grpc.Core;
-using Grpc.Net.Client;
 using Honua.Sdk.Abstractions.Features;
 using Honua.Sdk.Field.Records;
 using Honua.Sdk.GeoServices.FeatureServer;
@@ -147,7 +146,7 @@ public sealed record FeatureSyncRetryPolicy(int MaxAttempts = 4, TimeSpan BaseDe
 /// handler), so this is portable and unit-testable. Transient failures are
 /// retried per the <see cref="FeatureSyncRetryPolicy"/>.
 /// </summary>
-public sealed class GeoServicesFeatureSync
+public sealed partial class GeoServicesFeatureSync
 {
     /// <summary>
     /// This product's default object-id field name. Service field references are
@@ -179,6 +178,8 @@ public sealed class GeoServicesFeatureSync
     private readonly HttpClient _uploadHttp;
     private readonly FeatureSyncRetryPolicy _retry;
     private readonly HttpClient? _grpcHttp;
+    private readonly bool _nativeOnly;
+    private readonly HttpClient? _signedDownloadHttp;
     private readonly Uri? _grpcDevelopmentBaseAddress;
 
     /// <summary>Creates the sync client over a configured HTTP client.</summary>
@@ -195,19 +196,25 @@ public sealed class GeoServicesFeatureSync
     /// </param>
     /// <param name="grpcHttp">Optional HTTP/2 client for native feature adds. Defaults to the authenticated HTTP client.</param>
     /// <param name="grpcDevelopmentBaseAddress">Optional alternate cleartext HTTP/2 port on the same development host.</param>
-    /// <param name="preferGrpc">Whether to use native gRPC first for ordinary feature adds.</param>
+    /// <param name="preferGrpc">Whether compatibility consumers should try native gRPC first for adds.</param>
+    /// <param name="nativeOnly">Require the native Honua service for all feature operations.</param>
+    /// <param name="signedDownloadHttp">An anonymous client with redirects disabled for signed Honua attachment downloads.</param>
     public GeoServicesFeatureSync(
         HttpClient http,
         FeatureSyncRetryPolicy? retryPolicy = null,
         HttpClient? uploadHttp = null,
         HttpClient? grpcHttp = null,
         Uri? grpcDevelopmentBaseAddress = null,
-        bool preferGrpc = true)
+        bool preferGrpc = true,
+        bool nativeOnly = false,
+        HttpClient? signedDownloadHttp = null)
     {
         _http = http ?? throw new ArgumentNullException(nameof(http));
         _uploadHttp = uploadHttp ?? _http;
         _retry = retryPolicy ?? FeatureSyncRetryPolicy.Default;
-        _grpcHttp = preferGrpc ? grpcHttp ?? _http : null;
+        _nativeOnly = nativeOnly;
+        _signedDownloadHttp = signedDownloadHttp;
+        _grpcHttp = (nativeOnly || preferGrpc) ? grpcHttp ?? _http : null;
         _grpcDevelopmentBaseAddress = grpcDevelopmentBaseAddress;
     }
 
@@ -238,6 +245,11 @@ public sealed class GeoServicesFeatureSync
                 if (results is not null)
                 {
                     return results[0];
+                }
+
+                if (_nativeOnly)
+                {
+                    return NativeAddUnavailable();
                 }
 
                 string addsJson;
@@ -324,6 +336,11 @@ public sealed class GeoServicesFeatureSync
                 return results;
             }
 
+            if (_nativeOnly)
+            {
+                return Enumerable.Repeat(NativeAddUnavailable(), records.Count).ToArray();
+            }
+
             string addsJson;
             try
             {
@@ -353,34 +370,18 @@ public sealed class GeoServicesFeatureSync
         bool rollbackOnFailure,
         CancellationToken cancellationToken)
     {
-        if (_grpcHttp is null)
+        var address = GetNativeAddress(target);
+        if (address is null)
         {
             return null;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var address = new Uri(target.BaseUrl, UriKind.Absolute);
-        if (address.AbsolutePath != "/")
-        {
-            // GrpcChannel addresses the generated RPC at the origin, so a target
-            // mounted below a path must use its configured FeatureServer route.
-            return null;
-        }
-
-        if (_grpcDevelopmentBaseAddress is { IsAbsoluteUri: true } development
-            && address.Scheme == Uri.UriSchemeHttp && development.Scheme == Uri.UriSchemeHttp
-            && address.Host.Equals(development.Host, StringComparison.OrdinalIgnoreCase)
-            && EndpointSecurity.IsDevelopmentLoopback(development)
-            && development.PathAndQuery == "/" && development.Fragment.Length == 0 && development.UserInfo.Length == 0)
-        {
-            address = development;
-        }
-
         GrpcEdits.Feature[] adds;
         string key;
         try
         {
-            adds = records.Select(BuildGrpcAdd).ToArray();
+            adds = records.Select(record => BuildGrpcFeature(record, includeGlobalId: true)).ToArray();
             key = BuildGrpcAddKey(target, records, adds, rollbackOnFailure);
         }
         catch (ArgumentException)
@@ -397,11 +398,8 @@ public sealed class GeoServicesFeatureSync
             return null;
         }
 
-        using var channel = GrpcChannel.ForAddress(address, new GrpcChannelOptions { HttpClient = _grpcHttp });
-        using var grpc = new HonuaGrpcClient(channel, new HonuaGrpcClientOptions
-        {
-            Timeout = _grpcHttp.Timeout == Timeout.InfiniteTimeSpan ? TimeSpan.FromSeconds(100) : _grpcHttp.Timeout
-        });
+        using var channel = OpenNativeChannel(address);
+        using var grpc = CreateNativeClient(channel);
         var request = new GrpcEdits.ApplyEditsRequest
         {
             ServiceId = target.ServiceId,
@@ -466,6 +464,12 @@ public sealed class GeoServicesFeatureSync
     {
         try
         {
+            if (_nativeOnly)
+            {
+                var nativeLayer = await DescribeNativeLayerAsync(target, cancellationToken).ConfigureAwait(false);
+                return IsNativeWgs84(nativeLayer.SpatialReference);
+            }
+
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(_http.Timeout);
             var client = CreateFeatureServerClient(_http, target);
@@ -481,7 +485,7 @@ public sealed class GeoServicesFeatureSync
         {
             return false;
         }
-        catch (Exception ex) when (ex is Honua.Sdk.Abstractions.HonuaException or HttpRequestException or JsonException)
+        catch (Exception ex) when (ex is Honua.Sdk.Abstractions.HonuaException or HttpRequestException or JsonException or InvalidOperationException)
         {
             cancellationToken.ThrowIfCancellationRequested();
             return false;
@@ -491,10 +495,10 @@ public sealed class GeoServicesFeatureSync
     private static bool IsWgs84(FeatureServerSpatialReference? reference) =>
         reference is { Wkid: 4326, LatestWkid: 0 or 4326 } or { Wkid: 0, LatestWkid: 4326 };
 
-    private static GrpcEdits.Feature BuildGrpcAdd(FieldRecord record)
+    private static GrpcEdits.Feature BuildGrpcFeature(FieldRecord record, bool includeGlobalId)
     {
         var attributes = new SortedDictionary<string, object?>(StringComparer.Ordinal);
-        foreach (var (key, value) in GetWritableAttributes(record, DefaultObjectIdField, includeGlobalId: true))
+        foreach (var (key, value) in GetWritableAttributes(record, DefaultObjectIdField, includeGlobalId))
         {
             attributes.Add(key, value switch
             {
@@ -523,7 +527,7 @@ public sealed class GeoServicesFeatureSync
 
         return new GrpcEdits.Feature
         {
-            GlobalId = string.IsNullOrWhiteSpace(record.RecordId) ? string.Empty : Guid.Parse(GlobalIdFor(record)).ToString("D"),
+            GlobalId = !includeGlobalId || string.IsNullOrWhiteSpace(record.RecordId) ? string.Empty : Guid.Parse(GlobalIdFor(record)).ToString("D"),
             Attributes = attributes,
             NtsGeometry = point,
         };
@@ -741,6 +745,11 @@ public sealed class GeoServicesFeatureSync
         ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(target);
         ArgumentException.ThrowIfNullOrWhiteSpace(objectIdField);
+        if (_nativeOnly)
+        {
+            return EditNativeAsync(target, objectId, record, cancellationToken);
+        }
+
         using var document = JsonDocument.Parse(BuildFeaturesJson(record, objectId, objectIdField));
         var feature = document.RootElement[0];
         var attributes = feature.GetProperty("attributes").EnumerateObject()
@@ -777,10 +786,11 @@ public sealed class GeoServicesFeatureSync
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(target);
-        var client = CreateFeatureServerClient(_http, target);
-        var result = await PostEditsAsync(
+        var result = _nativeOnly
+            ? await EditNativeAsync(target, objectId, null, cancellationToken).ConfigureAwait(false)
+            : await PostEditsAsync(
             ct => AttemptTypedEditAsync(async () =>
-                (await client.DeleteFeaturesAsync(target.ServiceId, target.LayerId, [objectId], cancellationToken: ct)
+                (await CreateFeatureServerClient(_http, target).DeleteFeaturesAsync(target.ServiceId, target.LayerId, [objectId], cancellationToken: ct)
                     .ConfigureAwait(false)).DeleteResults, "deleteResults"),
             idempotent: true, cancellationToken)
             .ConfigureAwait(false);
@@ -818,6 +828,11 @@ public sealed class GeoServicesFeatureSync
     {
         try
         {
+            if (_nativeOnly)
+            {
+                return await FindNativeAttachmentAsync(objectId, photo, cancellationToken).ConfigureAwait(false);
+            }
+
             var client = CreateFeatureServerClient(_http, photo.Target);
             var source = new FeatureSource { ServiceId = photo.Target.ServiceId, LayerId = photo.Target.LayerId };
             var attachments = await client.ListAttachmentsAsync(
@@ -865,15 +880,35 @@ public sealed class GeoServicesFeatureSync
     /// <param name="target">Target service/layer.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The result with the server-assigned attachment object id on success.</returns>
-    public async Task<FeatureSyncResult> AddAttachmentAsync(
+    public Task<FeatureSyncResult> AddAttachmentAsync(
         long objectId,
         string filePath,
         string? contentType,
         GeoServicesTarget target,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        AddAttachmentWithCheckpointAsync(objectId, filePath, contentType, target, null, cancellationToken);
+
+    internal async Task<FeatureSyncResult> AddAttachmentWithCheckpointAsync(
+        long objectId,
+        string filePath,
+        string? contentType,
+        GeoServicesTarget target,
+        Func<Task>? beforeCommit,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+
+        if (_nativeOnly)
+        {
+            return await UploadNativeAttachmentAsync(target, objectId, filePath, contentType, beforeCommit, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (beforeCommit is not null)
+        {
+            await beforeCommit().ConfigureAwait(false);
+        }
 
         using var fileStream = new FileStream(
             filePath, FileMode.Open, FileAccess.Read, FileShare.Read,
@@ -964,6 +999,11 @@ public sealed class GeoServicesFeatureSync
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(target);
+        if (_nativeOnly)
+        {
+            return await QueryAllNativeAsync(target, where, cancellationToken).ConfigureAwait(false);
+        }
+
         var effectiveWhere = string.IsNullOrWhiteSpace(where) ? "1=1" : where;
 
         var records = new List<PulledRecord>();
@@ -1094,6 +1134,11 @@ public sealed class GeoServicesFeatureSync
         ArgumentNullException.ThrowIfNull(target);
         ArgumentOutOfRangeException.ThrowIfNegative(offset);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageSize);
+
+        if (_nativeOnly)
+        {
+            return await QueryNativePageAsync(target, offset, pageSize, where, cancellationToken).ConfigureAwait(false);
+        }
 
         var effectiveWhere = string.IsNullOrWhiteSpace(where) ? "1=1" : where;
         var query = new Dictionary<string, string?>

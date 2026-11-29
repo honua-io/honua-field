@@ -38,6 +38,7 @@ public static class MauiProgram
 	/// requests use.
 	/// </summary>
 	public const string UploadHttpClient = "honua-upload";
+	private const string FeatureAttachmentDownloadHttpClient = "honua-feature-attachment-download";
 
 	/// <summary>Named HTTP client for OpenStreetMap tile requests (no server auth).</summary>
 	public const string TileHttpClient = "osm";
@@ -286,17 +287,30 @@ public static class MauiProgram
 			.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 		builder.Services.AddHttpClient(AnthropicHttpClient, client => client.Timeout = AiRequestTimeout);
 
-		// The feature-sync transport over the auth-aware server client, with a
-		// dedicated unbounded-timeout client for large attachment uploads.
+		// The signed attachment URL authorizes the download without Field credentials.
+		builder.Services.AddHttpClient(FeatureAttachmentDownloadHttpClient, client => client.Timeout = ServerRequestTimeout)
+			.ConfigurePrimaryHttpMessageHandler(() =>
+			{
+				var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
+				if (pinningCallback is not null)
+				{
+					handler.ServerCertificateCustomValidationCallback =
+						(request, certificate, chain, errors) => pinningCallback(request, certificate, chain, errors);
+				}
+
+				return handler;
+			});
+
+		// Ordinary phone feature operations use the native Honua service.
 		builder.Services.AddTransient(sp =>
 		{
 			var factory = sp.GetRequiredService<IHttpClientFactory>();
 			return new GeoServicesFeatureSync(
 				factory.CreateClient(ServerHttpClient),
-				uploadHttp: factory.CreateClient(UploadHttpClient),
 				grpcHttp: factory.CreateClient(GrpcHttpClient),
 				grpcDevelopmentBaseAddress: settings.GrpcDevelopmentBaseAddress,
-				preferGrpc: settings.PreferGrpc);
+				nativeOnly: true,
+				signedDownloadHttp: factory.CreateClient(FeatureAttachmentDownloadHttpClient));
 		});
 		builder.Services.AddSingleton<Func<GeoServicesFeatureSync>>(sp =>
 			() => sp.GetRequiredService<GeoServicesFeatureSync>());

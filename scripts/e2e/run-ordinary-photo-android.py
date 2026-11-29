@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Capture an offline photo on a disposable, freshly cleared Android emulator."""
 import argparse
+from collections import Counter
 import hashlib
 import json
 import os
@@ -9,7 +10,7 @@ import re
 import runpy
 import subprocess
 import time
-from urllib.parse import urlencode
+from urllib.parse import unquote, urlencode
 from urllib.request import Request, urlopen
 import uuid
 
@@ -31,9 +32,9 @@ def set_airplane_mode(device, enabled):
     raise RuntimeError(f"Timed out waiting for the default network (airplane mode {enabled})")
 
 
-def readback(layer_url, key, marker, photo=None):
+def readback(layer_url, key, marker, oracle_agent, photo=None):
     def get(path):
-        request = Request(layer_url + path, headers={"X-API-Key": key})
+        request = Request(layer_url + path, headers={"X-API-Key": key, "User-Agent": oracle_agent})
         with urlopen(request, timeout=20) as response:
             return response.read()
 
@@ -64,24 +65,78 @@ def readback(layer_url, key, marker, photo=None):
             "sha256": hashlib.sha256(downloaded).hexdigest()}
 
 
-def edit_transport(server_log, offset):
+LAYER_PATH = "/rest/services/mobile_offline_demo/FeatureServer/68910"
+NATIVE_OPERATIONS = ("ApplyEdits", "BeginAttachmentUpload", "UploadAttachmentChunk", "CommitAttachmentUpload")
+NATIVE_PATHS = {f"/geospatial.v1.FeatureService/{operation}": operation for operation in NATIVE_OPERATIONS}
+REQUEST_LOG_PREFIX = re.compile(r"^\[\d{2}:\d{2}:\d{2} [A-Z]{3}\] HTTP ")
+REQUEST_LOG = re.compile(
+    r"^\[\d{2}:\d{2}:\d{2} [A-Z]{3}\] HTTP (\S+) (\S+) responded (\d{3}) in [\d.]+ ms (\{.*\})$"
+)
+GEO_SERVICES_PATH = re.compile(r"(?:^|/)(?:rest/services|sharing/rest)(?:/|$)|/(?:FeatureServer|MapServer)(?:/|$)", re.I)
+
+
+def edit_transport(server_log, offset, oracle_agent, oracle_host, feature_id, attachment_id):
     with server_log.open("rb") as source:
         check(os.fstat(source.fileno()).st_size >= offset, "The fixture server log was truncated")
         source.seek(offset)
         lines = source.read().decode("utf-8").splitlines()
 
-    grpc = []
-    rest = 0
+    attachment_list = f"{LAYER_PATH}/{feature_id}/attachments"
+    expected_oracle = Counter({
+        f"{LAYER_PATH}/query": 3,
+        attachment_list: 2,
+        f"{attachment_list}/{attachment_id}": 2,
+    })
+    oracle = Counter()
+    unexpected = Counter()
+    grpc = {operation: [] for operation in NATIVE_OPERATIONS}
     for line in lines:
-        request = re.match(r"^\[\d{2}:\d{2}:\d{2} [A-Z]{3}\] HTTP POST (\S+) responded (\d{3}) in .*? (\{.*\})$", line)
-        if not request:
+        if not REQUEST_LOG_PREFIX.match(line):
             continue
-        path, status, properties = request.groups()
-        if path == "/geospatial.v1.FeatureService/ApplyEdits":
-            grpc.append({"httpStatus": int(status), "protocol": json.loads(properties).get("Protocol")})
-        elif "/featureserver/" in path.casefold() and path.rstrip("/").casefold().endswith("/applyedits"):
-            rest += 1
-    return {"geoGrpcApplyEdits": grpc, "geoServicesApplyEditsPosts": rest}
+        request = REQUEST_LOG.fullmatch(line)
+        check(request is not None, "Malformed fixture HTTP request log")
+        method, path, status, raw_properties = request.groups()
+        properties = json.loads(raw_properties)
+        check(isinstance(properties, dict) and all(
+            isinstance(properties.get(key), str) for key in ("UserAgent", "RequestHost", "Protocol")
+        ), "Fixture HTTP request log is missing transport properties")
+        if properties["UserAgent"] == oracle_agent:
+            if (method == "GET" and properties["RequestHost"] == oracle_host
+                    and path in expected_oracle and status == "200"):
+                oracle[path] += 1
+                continue
+            unexpected[(method, path)] += 1
+            continue
+        if GEO_SERVICES_PATH.search(unquote(path)):
+            unexpected[(method, path)] += 1
+        if operation := NATIVE_PATHS.get(path):
+            grpc[operation].append({
+                "method": method,
+                "httpStatus": int(status),
+                "protocol": properties["Protocol"],
+            })
+
+    return {
+        "geoGrpcRequests": grpc,
+        "geoGrpcRequestCounts": {operation: len(requests) for operation, requests in grpc.items()},
+        "geoServicesUnexpectedRequests": [
+            {"method": method, "path": path, "count": count} for (method, path), count in sorted(unexpected.items())
+        ],
+        "geoServicesOracleCounts": dict(oracle),
+        "geoServicesOracleCountsMatch": oracle == expected_oracle,
+    }
+
+
+def verify_transport(transport):
+    check(transport["geoServicesOracleCountsMatch"], "Expected exactly seven successful REST oracle GETs")
+    check(not transport["geoServicesUnexpectedRequests"], "Unexpected GeoServices traffic in fixture server log")
+    expected = {"method": "POST", "httpStatus": 200, "protocol": "HTTP/2"}
+    request_log = transport["geoGrpcRequests"]
+    check(request_log["ApplyEdits"] == [expected], "Expected exactly one successful native ApplyEdits over HTTP/2")
+    for operation in NATIVE_OPERATIONS[1:]:
+        requests = request_log[operation]
+        check(requests and all(request == expected for request in requests),
+              f"Expected successful native {operation} requests over HTTP/2")
 
 
 def main():
@@ -102,9 +157,10 @@ def main():
     check(port != grpc_port, "The fixture needs separate HTTP/1 and HTTP/2 ports")
     endpoint = f"http://127.0.0.1:{port}"
     grpc_endpoint = f"http://127.0.0.1:{grpc_port}"
-    layer_url = f"{endpoint}/rest/services/mobile_offline_demo/FeatureServer/68910"
+    layer_url = endpoint + LAYER_PATH
+    oracle_agent = "HonuaFieldPhotoOracle/" + uuid.uuid4().hex
     marker = "fieldphoto" + uuid.uuid4().hex[:16]
-    settings = {"server": {"baseUrl": endpoint, "grpcDevelopmentBaseUrl": grpc_endpoint, "preferGrpc": True},
+    settings = {"server": {"baseUrl": endpoint, "grpcDevelopmentBaseUrl": grpc_endpoint},
                 "demo": {"apiKey": key}}
     log_offset = args.server_log.stat().st_size
     check(device.shell("settings", "get", "global", "airplane_mode_on") == "0",
@@ -126,24 +182,23 @@ def main():
         check(len(media) == 1, "Expected one private photo after process death")
         photo = device.adb("exec-out", "run-as", PACKAGE, "cat", media[0])
         check(photo.startswith(b"\xff\xd8"), "Private capture is not a JPEG")
-        readback(layer_url, key, marker)
+        readback(layer_url, key, marker, oracle_agent)
         args.phase = "online sync"
         for forwarded_port in (port, grpc_port):
             device.adb("reverse", f"tcp:{forwarded_port}", f"tcp:{forwarded_port}")
         set_airplane_mode(device, False)
         run_flow(args, 3, "sync")
-        first = readback(layer_url, key, marker, photo)
+        first = readback(layer_url, key, marker, oracle_agent, photo)
         stop(device)
         args.phase = "sent after restart"
         run_flow(args, 4, "verify-ordinary-photo-sent")
-        after_restart = readback(layer_url, key, marker, photo)
+        after_restart = readback(layer_url, key, marker, oracle_agent, photo)
         check(after_restart == first, "Feature or attachment identity changed after restart")
         stop(device)
-        transport = edit_transport(args.server_log, log_offset)
+        transport = edit_transport(args.server_log, log_offset, oracle_agent, f"127.0.0.1:{port}",
+                                   after_restart["featureId"], after_restart["attachmentId"])
         (args.report / "edit-transport.json").write_text(json.dumps(transport, indent=2) + "\n")
-        check(transport["geoGrpcApplyEdits"] == [{"httpStatus": 200, "protocol": "HTTP/2"}],
-              "Expected exactly one Geo gRPC ApplyEdits over HTTP/2")
-        check(transport["geoServicesApplyEditsPosts"] == 0, "Unexpected GeoServices ApplyEdits POST")
+        verify_transport(transport)
         after_restart["apkSha256"] = helpers["installed_digest"](device)
         if "HONUA_E2E_SERVER_REVISION" in os.environ:
             pin = Path(__file__).parent / "fixtures" / "server-revision.txt"

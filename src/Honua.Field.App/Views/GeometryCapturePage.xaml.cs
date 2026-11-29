@@ -22,6 +22,7 @@ namespace Honua.Field.App.Views;
 public partial class GeometryCapturePage : ContentPage
 {
     private const double TapThreshold = 12.0; // DIPs of movement under which a gesture is a tap
+    private const double VertexHitRadius = 18.0; // DIPs
     private const int MinZoom = 2;
     private const int MaxZoom = 19;
 
@@ -33,6 +34,8 @@ public partial class GeometryCapturePage : ContentPage
     private PointF _gestureStart;
     private PointF _lastDrag;
     private double _moved;
+    private int? _dragVertex;
+    private bool _gestureActive;
     private CancellationTokenSource? _gpsCapture;
 
     public GeometryCapturePage(IHttpClientFactory httpClientFactory)
@@ -79,6 +82,7 @@ public partial class GeometryCapturePage : ContentPage
             _ => CapturedGeometryType.Point,
         };
 
+        ResetGesture();
         _vm = new MapCaptureViewModel(type);
         _map.Vertices = _vm.Vertices;
         _map.IsPolygon = type == CapturedGeometryType.Polygon;
@@ -88,20 +92,26 @@ public partial class GeometryCapturePage : ContentPage
 
     private void OnStart(object? sender, TouchEventArgs e)
     {
-        if (e.Touches.Length == 0)
+        ResetGesture();
+        if (e.Touches.Length != 1)
         {
             return;
         }
 
+        _gestureActive = true;
         _gestureStart = e.Touches[0];
+        _dragVertex = _gpsCapture is null && _vm.GeometryType != CapturedGeometryType.Point
+            ? FindVertex(_gestureStart)
+            : null;
         _lastDrag = _gestureStart;
         _moved = 0;
     }
 
     private void OnDrag(object? sender, TouchEventArgs e)
     {
-        if (e.Touches.Length == 0)
+        if (!_gestureActive || e.Touches.Length != 1)
         {
+            ResetGesture();
             return;
         }
 
@@ -111,6 +121,17 @@ public partial class GeometryCapturePage : ContentPage
         _moved += Math.Abs(dx) + Math.Abs(dy);
         _lastDrag = p;
 
+        if (_dragVertex is { } index)
+        {
+            if (_moved > TapThreshold)
+            {
+                _map.VertexPreview = (index, p);
+                Canvas.Invalidate();
+            }
+
+            return;
+        }
+
         // Pan: shift the centre opposite the drag so the map follows the finger.
         var (cx, cy) = WebMercator.ToWorldPixel(_map.Center, _map.Zoom);
         _map.Center = WebMercator.FromWorldPixel(cx - dx, cy - dy, _map.Zoom);
@@ -119,17 +140,63 @@ public partial class GeometryCapturePage : ContentPage
 
     private void OnEnd(object? sender, TouchEventArgs e)
     {
-        // A gesture that barely moved is a tap → drop a vertex under the finger.
-        if (_moved > TapThreshold || _gpsCapture is not null)
+        if (!_gestureActive || e.Touches.Length > 1)
         {
+            ResetGesture();
             return;
         }
 
-        var point = e.Touches.Length > 0 ? e.Touches[0] : _gestureStart;
-        var geo = WebMercator.FromScreen(point.X, point.Y, _map.Center, _map.Zoom, Canvas.Width, Canvas.Height);
-        _vm.AddVertex(geo);
-        Canvas.Invalidate();
+        var point = e.Touches.Length == 1 ? e.Touches[0] : _lastDrag;
+        var dragged = _moved > TapThreshold ||
+            Math.Abs(point.X - _gestureStart.X) + Math.Abs(point.Y - _gestureStart.Y) > TapThreshold;
+        if (_gpsCapture is null)
+        {
+            if (dragged && _dragVertex is { } index && !point.Equals(_gestureStart) &&
+                point.X >= 0 && point.X < Canvas.Width && point.Y >= 0 && point.Y < Canvas.Height)
+            {
+                _vm.MoveVertex(index, ScreenToGeo(point));
+            }
+            else if (!dragged)
+            {
+                _vm.AddVertex(ScreenToGeo(point));
+            }
+        }
+
+        ResetGesture();
         UpdateStatus();
+    }
+
+    private int? FindVertex(PointF point)
+    {
+        int? nearest = null;
+        var bestDistanceSquared = VertexHitRadius * VertexHitRadius;
+        for (var i = 0; i < _vm.Vertices.Count; i++)
+        {
+            var (x, y) = WebMercator.ToScreen(_vm.Vertices[i], _map.Center, _map.Zoom, Canvas.Width, Canvas.Height);
+            var dx = x - point.X;
+            var dy = y - point.Y;
+            var distanceSquared = dx * dx + dy * dy;
+            if (distanceSquared < bestDistanceSquared)
+            {
+                nearest = i;
+                bestDistanceSquared = distanceSquared;
+            }
+        }
+
+        return nearest;
+    }
+
+    private FieldGeoPoint ScreenToGeo(PointF point) =>
+        WebMercator.FromScreen(point.X, point.Y, _map.Center, _map.Zoom, Canvas.Width, Canvas.Height);
+
+    private void OnCancelInteraction(object? sender, EventArgs e) => ResetGesture();
+
+    private void ResetGesture()
+    {
+        _gestureActive = false;
+        _dragVertex = null;
+        _map.VertexPreview = null;
+        Canvas.Invalidate();
     }
 
     private void OnZoomIn(object? sender, EventArgs e) => SetZoom(_map.Zoom + 1);
@@ -138,6 +205,7 @@ public partial class GeometryCapturePage : ContentPage
 
     private void SetZoom(int zoom)
     {
+        ResetGesture();
         _map.Zoom = Math.Clamp(zoom, MinZoom, MaxZoom);
         Canvas.Invalidate();
     }
@@ -212,6 +280,7 @@ public partial class GeometryCapturePage : ContentPage
     private void OnUndo(object? sender, EventArgs e)
     {
         StopGpsCapture();
+        ResetGesture();
         if (_vm.UndoCommand.CanExecute(null))
         {
             _vm.UndoCommand.Execute(null);
@@ -223,6 +292,7 @@ public partial class GeometryCapturePage : ContentPage
     private void OnClear(object? sender, EventArgs e)
     {
         StopGpsCapture();
+        ResetGesture();
         _vm.ClearCommand.Execute(null);
         Canvas.Invalidate();
         UpdateStatus();
@@ -258,6 +328,7 @@ public partial class GeometryCapturePage : ContentPage
             window.Stopped -= OnWindowStopped;
         }
 
+        ResetGesture();
         _areaDownload?.Cancel();
         StopGpsCapture();
         base.OnDisappearing();
@@ -271,6 +342,7 @@ public partial class GeometryCapturePage : ContentPage
             return;
         }
 
+        ResetGesture();
         using var capture = new CancellationTokenSource();
         _gpsCapture = capture;
         var vm = _vm;
@@ -407,5 +479,8 @@ public partial class GeometryCapturePage : ContentPage
     }
 
     private void UpdateStatus()
-        => StatusLabel.Text = $"{_vm.GeometryType}: {_vm.Vertices.Count} vertex(es){(_vm.IsComplete ? " ✓" : string.Empty)}";
+    {
+        MoveHint.IsVisible = _vm.GeometryType != CapturedGeometryType.Point;
+        StatusLabel.Text = $"{_vm.GeometryType}: {_vm.Vertices.Count} vertex(es){(_vm.IsComplete ? " ✓" : string.Empty)}";
+    }
 }

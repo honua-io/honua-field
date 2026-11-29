@@ -1,16 +1,12 @@
 # Self-hosting Honua Field
 
 Honua Field is open source under the [Apache License 2.0](../LICENSE). You
-choose the server that stores the data. For ordinary feature capture, Field
-sends single and batch adds to Honua Server over Geo gRPC. Configure the
-server or reverse proxy to accept HTTP/2 over TLS and route
-`/geospatial.v1.FeatureService/ApplyEdits` to the gRPC service. The same
-deployment also serves the Forms API and GeoServices routes described below.
-For adds containing captured locations, Field uses the FeatureServer layer
-metadata to confirm EPSG:4326 before sending over gRPC. Field sends the whole
-add request over GeoServices REST when the layer uses another CRS or its CRS
-cannot be verified. Field supports existing REST-only FeatureServers for
-ordinary feature capture.
+choose the server that stores the data. Configure Honua Server or your reverse
+proxy to accept HTTP/2 over TLS and route `/geospatial.v1.FeatureService/*` for
+native queries, edits and attachments. The phone app also uses the versioned
+Forms API. Field verifies EPSG:4326 through native layer metadata before
+sending ordinary edits that include captured coordinates. Records for other
+or unknown coordinate systems stay in the outbox for resolution.
 
 It is grounded in the app's real configuration surface — every key named here is
 read by [`AppSettings.Load()`](../src/Honua.Field.App/Services/AppSettings.cs)
@@ -21,19 +17,15 @@ where records live and how the connection is secured, see
 ## What "self-hosted" means here
 
 Field is the **client**. It captures and stores records on-device, then syncs
-them to a FeatureServer **you operate**. There is no separate vendor data silo
+them to a Honua Server **you operate**. There is no separate vendor data silo
 and no phone-home — the server you configure is the system of record. The
 companion Honua server (a separate component/repo) is what you stand up to be
 that target; its deployment runbook is out of scope for this client repo (tracked
 in [#37](https://github.com/honua-io/honua-field/issues/37)).
 
-Any endpoint that answers the GeoServices FeatureServer contract works as the
-target:
+Connect Field to Honua Server in your datacenter, a VPC, or a local
+PostGIS-backed development stack. [Local stack](../scripts/e2e/up.sh)
 
-- a **self-hosted Honua server** in your own datacenter or VPC, or
-- an existing **on-prem self-hosted enterprise GIS server** FeatureServer, or
-- a local **PostGIS-backed** stack for development (see
-  [`scripts/e2e/up.sh`](../scripts/e2e/up.sh)).
 
 ## Configuration surface
 
@@ -48,7 +40,6 @@ bundled asset is
     "formId": "safety_inspection",                // published form ID
     "serviceId": "field_inspections",            // feature service id
     "layerId": 0,                                 // layer id within the service
-    "preferGrpc": true,                           // false for a REST-only FeatureServer
     "pinnedCertificates": []                      // optional Base64 SPKI pins
   },
   "demo": {
@@ -59,8 +50,7 @@ bundled asset is
 
 | Key | Type | Required | Maps to | Purpose |
 | --- | --- | :---: | --- | --- |
-| `server.baseUrl` | string | ✅ | `AppSettings.ServerBaseUrl` | Server address for ordinary feature edits, GeoServices requests and the Forms API. |
-| `server.preferGrpc` | bool | — | `AppSettings.PreferGrpc` | Defaults to `true` for ordinary feature adds. Set to `false` when configuring a REST-only FeatureServer. |
+| `server.baseUrl` | string | ✅ | `AppSettings.ServerBaseUrl` | Server address for native ordinary feature sync and the Forms API. |
 | `server.formId` | string | — | `AppSettings.FormId` | Published form to download on the Capture screen. Defaults to `field_site`. |
 | `server.serviceId` | string | ✅ | `AppSettings.ServiceId` | The feature service id of the editable layer. |
 | `server.layerId` | int | ✅ | `AppSettings.LayerId` | The layer id within that service. |
@@ -71,14 +61,10 @@ Published inspections use `GET /api/v1/forms/{formId}` to download the current
 version and `POST /api/v1/forms/{formId}/submissions` to send a record with
 its pinned version. The worker needs read and write access to the target layer.
 
-Native adds carry the configured service ID and layer ID in the protobuf
-request. For GeoServices requests, the service and layer select the URL.
-
-```
-{baseUrl}/rest/services/{serviceId}/FeatureServer/{layerId}/query
-{baseUrl}/rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits
-{baseUrl}/rest/services/{serviceId}/FeatureServer/{layerId}/{objectId}/addAttachment
-```
+Native feature calls carry the configured service ID and layer ID in the
+protobuf request. If the server uses the local file storage provider, route
+`/api/v1/attachments/downloads/{token}` on the same origin for verification of
+older attachments that lack a stored digest.
 
 ### Local-dev override (no rebuild)
 
@@ -141,7 +127,7 @@ Paid value lives on Honua Server, which is licensed server-side.
 
 ## Quickstart
 
-1. **Stand up a FeatureServer target.** For local development, bring up the
+1. **Stand up a Honua Server target.** For local development, bring up the
    reference stack (Honua server + PostGIS with an editable layer):
 
    ```bash
@@ -162,7 +148,7 @@ Paid value lives on Honua Server, which is licensed server-side.
    [README](../README.md#run-the-app-on-an-android-emulator).
 
 4. **Sign in** on the Account tab against your server's token endpoint. Capture a
-   record and sync it — it round-trips to your FeatureServer via
+   record and sync it — it round-trips to your Honua Server via
    [`GeoServicesFeatureSync`](../src/Honua.Field.Core/Sync/GeoServicesFeatureSync.cs),
    with no third-party licence and no data leaving your perimeter.
 

@@ -13,7 +13,7 @@ namespace Honua.Field.App;
 /// In production these come from the server's form-package service; this keeps
 /// the app self-contained for a first run / demo. Field ids map 1:1 to the
 /// server's "Offline Field Sites" feature layer so a submission applies cleanly
-/// via GeoServices applyEdits.
+/// via native Geo gRPC.
 /// </summary>
 public static class SampleForms
 {

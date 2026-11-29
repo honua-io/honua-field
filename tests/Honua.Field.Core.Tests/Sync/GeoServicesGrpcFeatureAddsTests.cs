@@ -150,6 +150,38 @@ public class GeoServicesGrpcFeatureAddsTests
         Assert.Equal(4326, adds.RootElement[1].GetProperty("geometry").GetProperty("spatialReference").GetProperty("wkid").GetInt32());
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(3857, false)]
+    [InlineData(4326, true)]
+    public async Task Phone_mixed_batch_checks_native_metadata_before_dispatch(int wkid, bool dispatches)
+    {
+        using var wire = new EditWire((edit, _) => Reply(new ApplyEditsResponse
+        {
+            AddResults =
+            {
+                new EditResult { Success = true, ObjectId = 206, GlobalId = edit.Adds[0].GlobalId },
+                new EditResult { Success = true, ObjectId = 207, GlobalId = edit.Adds[1].GlobalId },
+            },
+        }), nativeWkid: wkid);
+        using var http = new HttpClient(wire);
+        var withoutLocation = new FieldRecord { RecordId = "no-location", FormId = "f" };
+
+        var results = await new GeoServicesFeatureSync(http, nativeOnly: true)
+            .SubmitBatchAsync([withoutLocation, Site("site")], Target);
+
+        Assert.Equal(2, results.Count);
+        Assert.Equal(dispatches ? 1 : 0, wire.Requests.Count);
+        Assert.Equal(1, wire.NativeMetadataRequests);
+        Assert.Equal(0, wire.MetadataRequests);
+        Assert.Equal(0, wire.RestRequests);
+        Assert.All(results, result =>
+        {
+            Assert.Equal(dispatches, result.Success);
+            Assert.Equal(!dispatches, result.AddNotDispatched);
+        });
+    }
+
     [Fact]
     public async Task Adds_without_locations_use_native_without_a_crs_lookup()
     {
@@ -263,7 +295,7 @@ public class GeoServicesGrpcFeatureAddsTests
     private static HttpResponseMessage Reply(EditResult result, ErrorDetail? error = null) =>
         Reply(new ApplyEditsResponse { AddResults = { result }, Error = error });
 
-    private static HttpResponseMessage Reply(ApplyEditsResponse receipt)
+    private static HttpResponseMessage Reply(IMessage receipt)
     {
         var message = receipt.ToByteArray();
         var frame = new byte[5 + message.Length];
@@ -289,12 +321,13 @@ public class GeoServicesGrpcFeatureAddsTests
     };
 
     private sealed class EditWire(Func<ApplyEditsRequest, int, HttpResponseMessage> respond,
-        string metadata = """{"id":3,"spatialReference":{"wkid":4326}}""") : HttpMessageHandler
+        string metadata = """{"id":3,"spatialReference":{"wkid":4326}}""", int? nativeWkid = null) : HttpMessageHandler
     {
         public List<ApplyEditsRequest> Requests { get; } = [];
         public List<string> RestBodies { get; } = [];
         public int RestRequests { get; private set; }
         public int MetadataRequests { get; private set; }
+        public int NativeMetadataRequests { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -305,7 +338,21 @@ public class GeoServicesGrpcFeatureAddsTests
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(metadata) };
             }
 
-            if (request.RequestUri!.AbsolutePath != "/geospatial.v1.FeatureService/ApplyEdits")
+            if (request.RequestUri!.AbsolutePath == "/geospatial.v1.FeatureService/DescribeLayer"
+                && nativeWkid is int wkid)
+            {
+                NativeMetadataRequests++;
+                return Reply(new DescribeLayerResponse
+                {
+                    Layer = new LayerDescriptor
+                    {
+                        LayerId = 3,
+                        SpatialReference = new SpatialReference { Wkid = wkid },
+                    },
+                });
+            }
+
+            if (request.RequestUri.AbsolutePath != "/geospatial.v1.FeatureService/ApplyEdits")
             {
                 RestRequests++;
                 RestBodies.Add(await request.Content!.ReadAsStringAsync(cancellationToken));

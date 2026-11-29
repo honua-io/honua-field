@@ -41,15 +41,12 @@ journey. It is a test script, not evidence that the migration has shipped.
    same file. Field still reads related records and history from their own tables.
    Verify upgrades and interrupted replay with a populated database.
    [Field #173](https://github.com/honua-io/honua-field/issues/173)
-2. **Migrate the remaining ordinary feature requests.**
-   [GeoServicesFeatureSync](../src/Honua.Field.Core/Sync/GeoServicesFeatureSync.cs)
-   sends ordinary single and batch adds through the published `Honua.Sdk.Grpc`
-   client. Updates, deletes and photo transfers use the GeoServices SDK. Paged
-   reads still construct GeoServices queries in Field. Move remaining feature
-   reads and edits to native Geo gRPC where the server exposes equivalent
-   operations, keeping the REST compatibility path. Field owns Outbox state,
+2. **Use native ordinary feature requests on the phone.**
+   [GeoServicesFeatureSync](../src/Honua.Field.Core/Sync/GeoServicesFeatureSync.Native.cs)
+   uses the published `Honua.Sdk.Grpc` client for phone feature metadata,
+   paged reads, edits, photo uploads and reconciliation. Field owns the outbox,
    including per-record receipts and verification after an unknown outcome.
-   [SDK GlobalID support](https://github.com/honua-io/honua-sdk-dotnet/pull/601),
+   The core compatibility adapter remains available to external callers.
    [Field #209](https://github.com/honua-io/honua-field/issues/209) and
    [Field #214](https://github.com/honua-io/honua-field/issues/214)
 3. **Share published XLSForm semantics.** XLSForm authoring uses the

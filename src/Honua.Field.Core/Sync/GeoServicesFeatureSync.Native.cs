@@ -7,6 +7,7 @@ using System.Text.Json;
 using Grpc.Core;
 using Grpc.Net.Client;
 using Honua.Field.Core.Records;
+using Honua.Field.Core.Storage;
 using Honua.Sdk.Field.Records;
 using Honua.Sdk.Grpc;
 using NetTopologySuite.Geometries;
@@ -378,7 +379,7 @@ public sealed partial class GeoServicesFeatureSync
             {
                 target.ServiceId, target.LayerId.ToString(CultureInfo.InvariantCulture),
                 objectId.ToString(CultureInfo.InvariantCulture), name, mediaType, Convert.ToHexString(hash),
-            })));
+            }, MobileRecordJsonContext.Default.StringArray)));
 
             using var channel = OpenNativeChannel(address);
             using var client = CreateNativeClient(channel);

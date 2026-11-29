@@ -4,6 +4,8 @@
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Geospatial.V1;
 using Google.Protobuf;
@@ -19,6 +21,39 @@ namespace Honua.Field.Core.Tests.Sync;
 public class GeoServicesGrpcFeatureAddsTests
 {
     private static readonly GeoServicesTarget Target = new("https://example.test", "svc", 3);
+
+    [Fact]
+    public async Task Native_attachment_upload_keeps_its_existing_durable_key()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(directory.FullName, "capture.jpg");
+            await File.WriteAllBytesAsync(path, [1, 2, 3]);
+            using var wire = new EditWire((_, _) => throw new InvalidOperationException("Unexpected edit"),
+                beginUpload: request =>
+                {
+                    var upload = request.Upload;
+                    var fileHash = Convert.ToHexString(SHA256.HashData(new byte[] { 1, 2, 3 }));
+                    var originalJson = $$"""["svc","3","7","capture.jpg","image/jpeg; name=\u0022capture\u0022","{{fileHash}}"]""";
+                    var expectedKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(originalJson)));
+                    Assert.Equal(expectedKey, upload.IdempotencyKey);
+                    return new BeginAttachmentUploadResponse();
+                });
+            using var http = new HttpClient(wire);
+            var sync = new GeoServicesFeatureSync(http, nativeOnly: true);
+
+            var result = await sync.AddAttachmentAsync(7, path, "image/jpeg; name=\"capture\"", Target);
+
+            Assert.Equal("The server returned an invalid attachment upload session.", result.Error);
+            Assert.Equal(1, wire.NativeAttachmentRequests);
+            Assert.Equal(0, wire.RestRequests);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
 
     [Fact]
     public async Task Default_single_add_sends_a_stable_key_and_decodes_the_native_receipt()
@@ -369,13 +404,15 @@ public class GeoServicesGrpcFeatureAddsTests
 
     private sealed class EditWire(Func<ApplyEditsRequest, int, HttpResponseMessage> respond,
         string metadata = """{"id":3,"spatialReference":{"wkid":4326}}""", int? nativeWkid = null,
-        Func<QueryFeaturesRequest, QueryFeaturesResponse>? query = null) : HttpMessageHandler
+        Func<QueryFeaturesRequest, QueryFeaturesResponse>? query = null,
+        Func<BeginAttachmentUploadRequest, BeginAttachmentUploadResponse>? beginUpload = null) : HttpMessageHandler
     {
         public List<ApplyEditsRequest> Requests { get; } = [];
         public List<string> RestBodies { get; } = [];
         public int RestRequests { get; private set; }
         public int MetadataRequests { get; private set; }
         public int NativeMetadataRequests { get; private set; }
+        public int NativeAttachmentRequests { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -405,6 +442,15 @@ public class GeoServicesGrpcFeatureAddsTests
                 Assert.Equal(HttpVersion.Version20, request.Version);
                 var data = await request.Content!.ReadAsByteArrayAsync(cancellationToken);
                 return Reply(query(QueryFeaturesRequest.Parser.ParseFrom(data, 5, data.Length - 5)));
+            }
+
+            if (request.RequestUri.AbsolutePath == "/geospatial.v1.FeatureService/BeginAttachmentUpload"
+                && beginUpload is not null)
+            {
+                NativeAttachmentRequests++;
+                Assert.Equal(HttpVersion.Version20, request.Version);
+                var data = await request.Content!.ReadAsByteArrayAsync(cancellationToken);
+                return Reply(beginUpload(BeginAttachmentUploadRequest.Parser.ParseFrom(data, 5, data.Length - 5)));
             }
 
             if (request.RequestUri.AbsolutePath != "/geospatial.v1.FeatureService/ApplyEdits")

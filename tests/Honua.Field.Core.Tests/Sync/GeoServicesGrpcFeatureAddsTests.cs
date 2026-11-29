@@ -217,6 +217,65 @@ public class GeoServicesGrpcFeatureAddsTests
         }
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task Staged_native_photo_only_reconciles_missing_or_expired_sessions(bool expired, bool matching)
+    {
+        var entry = new FieldRecordEntry(Site("native-photo-expired"));
+        entry.MarkSynced("42");
+        var hash = System.Security.Cryptography.SHA256.HashData([1, 2, 3]);
+        entry.RestoreOrdinaryPhotos([new OrdinaryFeaturePhoto(Guid.NewGuid(), "capture.jpg", "image/jpeg",
+            "capture.jpg", Convert.ToHexString(hash), Target, OrdinaryPhotoState.NeedsVerification)
+        {
+            NativeCommit = new NativePhotoCommit("session", new Uri(Target.BaseUrl), 42, 3)
+        }]);
+        var calls = new List<string>();
+        using var wire = new AttachmentWire((route, data) =>
+        {
+            calls.Add(route);
+            if (route == "CommitAttachmentUpload")
+            {
+                Assert.Equal("session", CommitAttachmentUploadRequest.Parser.ParseFrom(data).SessionId);
+                return GrpcFailure(StatusCode.NotFound, expired
+                    ? "The attachment operation could not be completed."
+                    : "The layer was not found.");
+            }
+
+            Assert.Equal("ListAttachments", route);
+            Assert.Equal(42, ListAttachmentsRequest.Parser.ParseFrom(data).Parent.ObjectId);
+            return Reply(new ListAttachmentsResponse
+            {
+                Attachments =
+                {
+                    new AttachmentDescriptor
+                    {
+                        AttachmentId = 99, Name = "capture.jpg", SizeBytes = 3,
+                        Sha256 = ByteString.CopyFrom(matching ? hash : new byte[32])
+                    }
+                }
+            });
+        });
+        using var http = new HttpClient(wire);
+        var sync = new GeoServicesFeatureSync(http, nativeOnly: true);
+
+        Assert.Equal(matching, await OrdinaryPhotoReplay.ReplayAsync(entry, sync, Target, "", _ => Task.CompletedTask));
+
+        var photo = Assert.Single(entry.OrdinaryPhotos);
+        Assert.Equal(matching ? OrdinaryPhotoState.Synced : OrdinaryPhotoState.NeedsVerification, photo.State);
+        if (matching)
+        {
+            Assert.Equal(99L, photo.ServerAttachmentId);
+            Assert.Null(photo.NativeCommit);
+        }
+        else
+        {
+            Assert.Equal("session", photo.NativeCommit?.SessionId);
+        }
+        Assert.Equal(expired ? ["CommitAttachmentUpload", "ListAttachments"] : ["CommitAttachmentUpload"], calls);
+    }
+
     [Fact]
     public async Task Legacy_native_photo_marker_reconciles_through_listing_only()
     {

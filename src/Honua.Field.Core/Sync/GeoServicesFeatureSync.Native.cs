@@ -299,7 +299,8 @@ public sealed partial class GeoServicesFeatureSync
         }
         while (pageToken.Length > 0);
 
-        if (match is not { AttachmentId: > 0 })
+        if (match is not { AttachmentId: > 0 }
+            || (photo.NativeCommit is { } commit && match.SizeBytes != commit.SizeBytes))
         {
             return null;
         }
@@ -474,6 +475,13 @@ public sealed partial class GeoServicesFeatureSync
             var result = await CommitNativeAttachmentAsync(client, commit.SessionId, photo.FileName,
                 commit.SizeBytes, photo.Sha256, deadline.Token).ConfigureAwait(false);
             return result.ObjectId;
+        }
+        catch (HonuaGrpcException ex) when (ex.InnerException is RpcException
+            { StatusCode: StatusCode.NotFound, Status.Detail: "The attachment operation could not be completed." })
+        {
+            // The upload store can expire its session even after publishing the attachment.
+            cancellationToken.ThrowIfCancellationRequested();
+            return await FindMatchingAttachmentAsync(objectId, photo, cancellationToken).ConfigureAwait(false);
         }
         catch (HonuaGrpcException)
         {

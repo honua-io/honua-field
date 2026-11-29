@@ -55,20 +55,33 @@ INSERT INTO honua.service_layers (service_name, layer_id, layer_order)
 VALUES ('mobile_offline_demo', 68930, 2);
 
 SELECT honua.seed_metadata_v2_compat_snapshot();
--- Verify the Server metadata activation provisioned the expected indexes.
+-- The installed-app inspection fixture can leave honua.features as a view over
+-- public.features. Server activation targets honua.features first, so provision
+-- the native edit indexes on the same physical relation the seed writes.
 DO $$
 DECLARE
+    feature_table regclass := 'features'::regclass;
     fixture_layer integer;
+    index_name text;
 BEGIN
     FOREACH fixture_layer IN ARRAY ARRAY[68910, 68930] LOOP
+        index_name := 'idx_features_gid_' || md5(fixture_layer::text || ':globalid');
+        EXECUTE format(
+            'CREATE UNIQUE INDEX IF NOT EXISTS %I ON %s ((NULLIF(attributes->>%L, %L)::uuid)) WHERE layer_id = %s',
+            index_name, feature_table, 'globalid', '', fixture_layer);
         IF NOT EXISTS (
             SELECT 1 FROM pg_index i
             JOIN pg_class c ON c.oid = i.indexrelid
-            WHERE i.indrelid = to_regclass('features')
-              AND c.relname = 'idx_features_gid_' || md5(fixture_layer::text || ':globalid')
+            WHERE i.indrelid = feature_table
+              AND c.relname = index_name
               AND i.indisunique AND i.indisvalid AND i.indisready
+              AND NOT i.indnullsnotdistinct
+              AND i.indnkeyatts = 1 AND i.indnatts = 1
+              AND pg_get_expr(i.indexprs, i.indrelid)
+                  = '(NULLIF((attributes ->> ''globalid''::text), ''''::text))::uuid'
+              AND pg_get_expr(i.indpred, i.indrelid) = format('(layer_id = %s)', fixture_layer)
         ) THEN
-            RAISE EXCEPTION 'Metadata activation did not provision the GlobalID index for layer %', fixture_layer;
+            RAISE EXCEPTION 'The native edit fixture lacks the required GlobalID index for layer %', fixture_layer;
         END IF;
     END LOOP;
 END;

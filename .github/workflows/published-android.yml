@@ -7,7 +7,7 @@ on:
       - .github/workflows/published-android.yml
       - .github/workflows/run-published-android-gate.sh
       - scripts/e2e/**
-      - tests/Honua.Field.Core.Tests/Sync/FeatureSyncE2ETests.cs
+      - tests/Honua.Field.Core.Tests/Sync/FeatureSyncE2ETests*.cs
       - tests/Honua.Field.Core.Tests/Honua.Field.Core.Tests.csproj
       - src/**
       - Directory.Build.*
@@ -20,7 +20,7 @@ on:
       - .github/workflows/published-android.yml
       - .github/workflows/run-published-android-gate.sh
       - scripts/e2e/**
-      - tests/Honua.Field.Core.Tests/Sync/FeatureSyncE2ETests.cs
+      - tests/Honua.Field.Core.Tests/Sync/FeatureSyncE2ETests*.cs
       - tests/Honua.Field.Core.Tests/Honua.Field.Core.Tests.csproj
       - src/**
       - Directory.Build.*
@@ -169,6 +169,7 @@ jobs:
           path: |
             ${{ runner.temp }}/published-android-report/*/failure.png
             ${{ runner.temp }}/published-android-report/*/server-readback.json
+            ${{ runner.temp }}/published-android-report/ordinary-photo/edit-transport.json
             ${{ runner.temp }}/published-android-report/*/correction-ledger.json
             ${{ runner.temp }}/published-android-report/*/[0-9]-*.xml
             ${{ runner.temp }}/published-android-report/upgrade/*.xml

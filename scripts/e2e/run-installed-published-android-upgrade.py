@@ -67,12 +67,12 @@ def installed(device, apk):
     }
 
 
-def run_flow(args, phase, flow, **variables):
+def run_flow(args, phase, flow, *, flow_dir=None, **variables):
     command = [
         os.environ.get("MAESTRO", "maestro"), "--device", args.serial, "test",
         "--format", "junit", "--output", str(args.report / f"{phase}-{flow}.xml"),
         *[item for key, value in variables.items() for item in ("-e", f"{key}={value}")],
-        str(HERE / "maestro" / f"{flow}.yaml"),
+        str((flow_dir or HERE / "maestro") / f"{flow}.yaml"),
     ]
     subprocess.run(command, check=True, timeout=360)
 

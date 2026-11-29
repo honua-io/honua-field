@@ -19,7 +19,7 @@ locally for resolution. Published XLSForm submissions use the versioned Forms
 API. [Self-hosting guide](docs/self-hosting.md)
 
 On the geometry screen, drag an existing line or polygon vertex to move it.
-Choose **Add GPS vertex** to average three fresh
+Use **Undo** to restore the vertex to its previous position. Choose **Add GPS vertex** to average three fresh
 location fixes with reported accuracy of 25 m or better. Use it for a point
 or for each vertex of a line or polygon.
 
@@ -36,12 +36,17 @@ picture, kept current in [ROADMAP.md](ROADMAP.md) and [BACKLOG.md](BACKLOG.md):
   an inspection offline with validation and repeats. A separate feature-layer
   inspection survived a restart in airplane mode with its photo. After sync
   and another restart, Honua Server returned one feature and one byte-matched
-  JPEG. [Android verification](docs/verification/e2e/README.md#published-xlsform-android-gate) · [Photo readback](docs/verification/e2e/ordinary-photo-android.json)
+  JPEG. The installed recovery scenario also resumes a 1.47 MB JPEG after a
+  lost chunk reply and retries the same commit after restart. Server readback
+  confirms one attachment, and Field retains the original local JPEG.
+  [Android verification](docs/verification/e2e/README.md#published-xlsform-android-gate) · [Photo recovery](docs/verification/e2e/README.md#ordinary-feature-photos-on-android)
 - Field places editing controls below the map in narrow windows and beside it
   in wide windows, including a phone turned sideways.
   Rotating or resizing the window preserves the captured vertices. Sign-in and
   inspection forms use a centered, width-limited column on larger displays.
   The Records screen keeps Drafts, Outbox and Sent in a single scrolling list.
+  On Android, Undo restored the exact polygon coordinates after drags in
+  both phone and tablet windows. [Android phone and tablet evidence](https://github.com/honua-io/honua-field/actions/runs/46236691364/artifacts/15300987020)
 - On iPhone and iPad simulators, Field can draw a polygon, show its GeoJSON
   and undo the last vertex. The Apple workflow also builds Mac Catalyst.
   [Phone and tablet verification](docs/verification/e2e/README.md#iphone-and-ipad-geometry)

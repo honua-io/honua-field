@@ -261,9 +261,9 @@ PYTEST
     if ! "$workspace/scripts/e2e/create-fixture-worker.sh" "http://127.0.0.1:$HONUA_E2E_HTTP_PORT" "$working_dir/admin-key" \
             "mobile_offline_demo/Offline Field Sites" "$working_dir/ordinary-worker-key" ||
         ! prepare_candidate_check 822x1782 320 ||
-        ! python3 "$workspace/scripts/e2e/run-ordinary-photo-android.py" "$serial" "$report_root/ordinary-photo" \
-            "$working_dir/ordinary-worker-key" --server-log "$HONUA_E2E_SERVER_STATE/server.log"; then
-        fail_gate "Installed Android offline feature photo replay failed"
+        ! "${HONUA_E2E_UPLOAD_PYTHON:-python3}" "$workspace/scripts/e2e/run-ordinary-photo-android.py" "$serial" "$report_root/ordinary-photo" \
+            "$working_dir/ordinary-worker-key" --server-log "$HONUA_E2E_SERVER_STATE/server.log" --resumable; then
+        fail_gate "Installed Android native resumable feature photo replay failed"
     fi
 else
     fail_gate "Live feature sync integration fixture failed"

@@ -130,7 +130,7 @@ def edit_transport(server_log, offset, oracle_agent, oracle_host, feature_id, at
     }
 
 
-def verify_transport(transport):
+def verify_transport(transport, resume_events=None):
     check(transport["geoServicesOracleCountsMatch"], "Expected exactly seven successful REST oracle GETs")
     check(not transport["geoServicesUnexpectedRequests"], "Unexpected GeoServices traffic in fixture server log")
     expected = {"method": "POST", "httpStatus": 200, "protocol": "HTTP/2"}
@@ -140,6 +140,11 @@ def verify_transport(transport):
         requests = request_log[operation]
         check(requests and all(request == expected for request in requests),
               f"Expected successful native {operation} requests over HTTP/2")
+    if resume_events is not None:
+        accepted = Counter(event["operation"] for event in resume_events)
+        check(all(len(request_log[operation]) == accepted[operation] for operation in NATIVE_OPERATIONS),
+              "Server request counts differ from the accepted upload trace")
+
 
 
 def wait_for_withheld_replies(proxy, expected):
@@ -244,7 +249,7 @@ def main():
         transport = edit_transport(args.server_log, log_offset, oracle_agent, f"127.0.0.1:{port}",
                                    after_restart["featureId"], after_restart["attachmentId"])
         (args.report / "edit-transport.json").write_text(json.dumps(transport, indent=2) + "\n")
-        verify_transport(transport)
+        verify_transport(transport, proxy.events() if proxy else None)
         after_restart["apkSha256"] = helpers["installed_digest"](device)
         if "HONUA_E2E_SERVER_REVISION" in os.environ:
             pin = Path(__file__).parent / "fixtures" / "server-revision.txt"

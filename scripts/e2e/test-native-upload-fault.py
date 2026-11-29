@@ -36,7 +36,8 @@ class NativeUploadFaultTests(unittest.TestCase):
                 upstream_bytes.extend(request.content)
                 return {"session": session()}
             if operation == "CommitAttachmentUpload":
-                committed.append(bytes(upstream_bytes))
+                if not committed:
+                    committed.append(bytes(upstream_bytes))
                 return {"attachment": attachment}
             return {"attachments": [attachment] if committed else []}
 
@@ -95,7 +96,7 @@ class NativeUploadFaultTests(unittest.TestCase):
             self.assertEqual(grpc.StatusCode.UNAVAILABLE, lost_commit.exception.code())
 
         with grpc.insecure_channel(f"127.0.0.1:{proxy.port}") as reopened:
-            call(reopened, "ListAttachments", parent={"object_id": 7})
+            call(reopened, "CommitAttachmentUpload", session_id="fixture-session")
         self.assertEqual([photo], committed)
         server_readback = {"featureId": 7, "attachmentId": 8}
         events = proxy.events()

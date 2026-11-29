@@ -116,15 +116,15 @@ class NativeUploadFault:
 
 
 def verify_resume(events, photo, server, check):
-    apply, begin, chunk, commit, listing = (
+    apply, begin, chunk, commit = (
         "ApplyEdits", "BeginAttachmentUpload", "UploadAttachmentChunk",
-        "CommitAttachmentUpload", "ListAttachments",
+        "CommitAttachmentUpload",
     )
     operations = [event["operation"] for event in events]
     check(operations[:6] == [apply, begin, chunk, chunk, begin, chunk],
           "Expected a process retry to resume immediately after the accepted middle chunk")
-    check(operations.count(apply) == 1 and operations.count(begin) == 2 and operations.count(commit) == 1,
-          "Expected a single feature edit, two upload starts and one commit")
+    check(operations.count(apply) == 1 and operations.count(begin) == 2 and operations.count(commit) == 2,
+          "Expected a single feature edit, two upload starts and two commit requests")
     first, lost, resumed = events[1], events[3], events[4]
     check(first["nextOffset"] == 0 and lost["withheld"] and 0 < lost["offset"] < lost["nextOffset"] < len(photo),
           "The fixture did not withhold the reply for an accepted middle chunk")
@@ -148,8 +148,5 @@ def verify_resume(events, photo, server, check):
           and published["attachmentId"] == server["attachmentId"]
           and published["size"] == len(photo) and published["sha256"] == digest(photo),
           "The fixture did not withhold the accepted commit for the published photo")
-    check(any(event["operation"] == listing and event["objectId"] == server["featureId"]
-              and event["attachmentIds"] == [server["attachmentId"]] for event in events[commit_index + 1:]),
-          "The restarted app did not reconcile the single committed attachment")
-    check(all(operation in (listing, "GetAttachmentUrl") for operation in operations[commit_index + 1:]),
-          "The app mutated the server after the accepted commit")
+    check(events[commit_index + 1:] == [{**published, "withheld": False}],
+          "Restart must retry the same commit exactly once and return the original attachment")

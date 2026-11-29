@@ -35,6 +35,7 @@ def main():
     capture = parser.add_mutually_exclusive_group(required=True)
     capture.add_argument("--attachment", type=Path, help="Original captured file")
     capture.add_argument("--attachment-sha256", help="SHA-256 independently read from the capture device")
+    parser.add_argument("--expected-idempotency-key", help="Original device record ID used to submit the captured record")
     parser.add_argument("--snap-report", type=Path, help="Compare the accepted point with the offline snapped export")
     parser.add_argument("--report", type=Path, help="Write verified server readback evidence as JSON")
     parser.add_argument("--api-key-file", type=Path)
@@ -112,13 +113,17 @@ def main():
         "-v", "ON_ERROR_STOP=1", "-v", f"service={args.service}", "-v", f"layer={args.layer}",
         "-v", f"object_id={object_id}", "-U", args.db_user, "-d", args.db_name,
     ], input="""
-        SELECT json_build_array(form_id, form_version)
+        SELECT json_build_array(form_id, form_version, idempotency_key)
         FROM honua.form_submissions
         WHERE service_id = :'service' AND layer_id = :'layer'
           AND target_feature_id = :'object_id' AND status = 'accepted';
     """, check=True, text=True, stdout=subprocess.PIPE).stdout.splitlines()
-    require([json.loads(row) for row in receipts] == [[args.form, version]],
+    rows = [json.loads(row) for row in receipts]
+    require(len(rows) == 1 and rows[0][:2] == [args.form, version],
             "Expected one accepted receipt for the captured form and version")
+    if args.expected_idempotency_key is not None:
+        require(rows[0][2] == args.expected_idempotency_key,
+                "Server receipt idempotency key differs from the original device record ID")
     if args.snap_report:
         snap = json.loads(args.snap_report.read_text(encoding="utf-8"))
         snap["serverReadback"] = [geometry["x"], geometry["y"]]
@@ -134,6 +139,8 @@ def main():
             "matchedFeatures": len(features), "acceptedReceipts": len(receipts),
             "repeatRows": len(args.repeat_note),
         }
+        if args.expected_idempotency_key is not None:
+            evidence["idempotencyKey"] = rows[0][2]
         if "HONUA_E2E_SERVER_REVISION" in os.environ:
             evidence["fieldRevision"] = os.environ["GITHUB_SHA"]
             evidence["serverRevision"] = os.environ["HONUA_E2E_SERVER_REVISION"]

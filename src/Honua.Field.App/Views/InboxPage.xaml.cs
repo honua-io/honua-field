@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using Honua.Field.App.Services;
+using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Field.Forms;
 using Honua.Field.Core.Field.Related;
 using Honua.Field.Presentation.Assignments;
@@ -28,18 +29,21 @@ public partial class InboxPage : ContentPage
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IRelatedRecordStore _relatedStore;
     private readonly AppSettings _settings;
+    private readonly IAuthSessionStore _sessions;
     private InboxViewModel? _viewModel;
 
     public InboxPage(
         Core.Storage.RecordBook book,
         IHttpClientFactory httpClientFactory,
         IRelatedRecordStore relatedStore,
-        AppSettings settings)
+        AppSettings settings,
+        IAuthSessionStore sessions)
     {
         _book = book ?? throw new ArgumentNullException(nameof(book));
         _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
         _relatedStore = relatedStore ?? throw new ArgumentNullException(nameof(relatedStore));
         _settings = settings;
+        _sessions = sessions;
         InitializeComponent();
     }
 
@@ -87,7 +91,8 @@ public partial class InboxPage : ContentPage
 
         var viewModel = new FormPageViewModel(session);
         var page = new FormPage(viewModel, _httpClientFactory, _relatedStore, _book);
-        page.OnOrdinarySubmission(_settings.Target, assignment.Location);
+        page.OnOrdinarySubmission(_settings.Target, _sessions, assignment.Location, relatedTarget: _settings.GetRelatedTarget,
+            nativeBaseUrl: _settings.GrpcDevelopmentBaseAddress?.AbsoluteUri);
         await Navigation.PushAsync(page);
     }
 }

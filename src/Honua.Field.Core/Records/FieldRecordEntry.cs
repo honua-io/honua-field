@@ -36,6 +36,9 @@ public sealed class FieldRecordEntry
     /// <summary>Saved editor state for a published form draft.</summary>
     public PublishedFormDraft? PublishedDraft { get; init; }
 
+    /// <summary>The original ordinary replay destination and identifier for the caller.</summary>
+    public OrdinaryReplayScope? OrdinaryReplayScope { get; init; }
+
     /// <summary>Current transport state.</summary>
     public RecordSyncState SyncState { get; private set; }
 
@@ -106,22 +109,77 @@ public sealed class FieldRecordEntry
         LastError = OrdinaryAddVerificationMessage;
     }
 
-    public async Task PrepareOrdinaryAddAsync(Func<FieldRecordEntry, Task> persist)
+    internal Guid? OrdinaryAddCheckpointId { get; private set; }
+    internal bool IsRestoringOrdinaryAddCheckpoint { get; private set; }
+
+    internal void AcceptPersistedOrdinaryAddState()
+    {
+        if (SyncState != RecordSyncState.AddNeedsVerification)
+        {
+            OrdinaryAddCheckpointId = null;
+        }
+    }
+
+    public async Task PrepareOrdinaryAddAsync(Func<FieldRecordEntry, Task> persist) =>
+        await CheckpointOrdinaryAddAsync(persist);
+
+    /// <summary>Persists the add checkpoint and supplies a rollback for an edit stopped before dispatch.</summary>
+    public async Task<Func<Task>> CheckpointOrdinaryAddAsync(Func<FieldRecordEntry, Task> persist)
     {
         var previousState = SyncState;
         var previousError = LastError;
         var previousAttempt = LastAttemptUtc;
+        var previousCheckpointId = OrdinaryAddCheckpointId;
+        var checkpointId = Guid.NewGuid();
+        var recordId = Record.RecordId;
+
         MarkAddNeedsVerification();
+        OrdinaryAddCheckpointId = checkpointId;
+        var checkpointAttempt = LastAttemptUtc;
         try
         {
             await persist(this);
         }
         catch
         {
+            RestorePreviousState();
+            OrdinaryAddCheckpointId = previousCheckpointId;
+            throw;
+        }
+
+        return async () =>
+        {
+            if (OrdinaryAddCheckpointId != checkpointId || SyncState != RecordSyncState.AddNeedsVerification
+                || !IsOrdinaryAdd || Record.RecordId != recordId)
+            {
+                return;
+            }
+
+            RestorePreviousState();
+            IsRestoringOrdinaryAddCheckpoint = true;
+            try
+            {
+                await persist(this);
+                OrdinaryAddCheckpointId = null;
+            }
+            catch
+            {
+                SyncState = RecordSyncState.AddNeedsVerification;
+                LastError = OrdinaryAddVerificationMessage;
+                LastAttemptUtc = checkpointAttempt;
+                throw;
+            }
+            finally
+            {
+                IsRestoringOrdinaryAddCheckpoint = false;
+            }
+        };
+
+        void RestorePreviousState()
+        {
             SyncState = previousState;
             LastError = previousError;
             LastAttemptUtc = previousAttempt;
-            throw;
         }
     }
 
@@ -310,6 +368,11 @@ public sealed class FieldRecordEntry
             throw new ArgumentException("A photo must have a unique capture identifier.", nameof(photo));
         }
 
+        if (OrdinaryReplayScope is { } scope && !scope.MatchesTarget(photo.Target))
+        {
+            throw new ArgumentException("The photo target must match the record's replay target.", nameof(photo));
+        }
+
         if (photo.State != OrdinaryPhotoState.Pending || photo.ServerAttachmentId is not null || photo.NativeCommit is not null)
         {
             throw new ArgumentException("Newly captured photos must be pending upload.", nameof(photo));
@@ -319,7 +382,9 @@ public sealed class FieldRecordEntry
     }
 
     /// <summary>Changes an attachment checkpoint while preserving its captured evidence and target.</summary>
-    public void UpdateOrdinaryPhoto(OrdinaryFeaturePhoto photo)
+    public void UpdateOrdinaryPhoto(OrdinaryFeaturePhoto photo) => UpdateOrdinaryPhoto(photo, restorePending: false);
+
+    private void UpdateOrdinaryPhoto(OrdinaryFeaturePhoto photo, bool restorePending)
     {
         ArgumentNullException.ThrowIfNull(photo);
         var existing = OrdinaryPhotos.SingleOrDefault(item => item.Id == photo.Id);
@@ -338,7 +403,9 @@ public sealed class FieldRecordEntry
             && (photo.State != OrdinaryPhotoState.NeedsVerification || string.IsNullOrWhiteSpace(commit.SessionId)
                 || commit.Address is not { IsAbsoluteUri: true } || commit.ObjectId <= 0 || commit.SizeBytes < 0))
             || (existing.NativeCommit is not null && existing.NativeCommit != photo.NativeCommit
-                && photo.State != OrdinaryPhotoState.Synced)
+                && photo.State != OrdinaryPhotoState.Synced
+                && !(restorePending && existing.State == OrdinaryPhotoState.NeedsVerification
+                    && photo.State == OrdinaryPhotoState.Pending && photo.NativeCommit is null))
             || (existing.State == OrdinaryPhotoState.Synced && existing != photo))
         {
             throw new ArgumentException("The photo checkpoint or attachment receipt is invalid.", nameof(photo));
@@ -347,11 +414,12 @@ public sealed class FieldRecordEntry
         OrdinaryPhotos = Array.AsReadOnly(OrdinaryPhotos.Select(item => item.Id == photo.Id ? photo : item).ToArray());
     }
 
-    internal async Task UpdateOrdinaryPhotoAsync(OrdinaryFeaturePhoto photo, Func<FieldRecordEntry, Task> persist)
+    internal async Task UpdateOrdinaryPhotoAsync(OrdinaryFeaturePhoto photo, Func<FieldRecordEntry, Task> persist,
+        bool restorePending = false)
     {
         var previousPhotos = OrdinaryPhotos;
         var previousPersistedPhotos = PersistedOrdinaryPhotos;
-        UpdateOrdinaryPhoto(photo);
+        UpdateOrdinaryPhoto(photo, restorePending);
         try
         {
             await persist(this).ConfigureAwait(false);
@@ -402,6 +470,7 @@ public sealed class FieldRecordEntry
 
         var snapshot = new FieldRecordEntry(record, SyncState)
         {
+            OrdinaryReplayScope = OrdinaryReplayScope,
             PublishedDraft = PublishedDraft,
             PublishedSubmission = PublishedSubmission,
             Version = Version,

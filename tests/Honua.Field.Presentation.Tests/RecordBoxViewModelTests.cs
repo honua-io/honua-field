@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using Honua.Field.Core.Records;
+using Honua.Field.Core.Sync;
+using Honua.Field.Presentation.Export;
 using Honua.Field.Presentation.Records;
+using Honua.Sdk.Field.Forms;
 using Honua.Sdk.Field.Records;
 
 namespace Honua.Field.Presentation.Tests;
@@ -67,6 +70,36 @@ public class RecordBoxViewModelTests
         Assert.Equal("Outbox is empty.", Assert.Single(vm.VisibleGroups[1]).EmptyText);
         Assert.Equal("pending", Assert.Single(vm.VisibleGroups[2]).Record?.RecordId);
         Assert.Equal("Drafts 175 · Outbox 0 · Conflicts 0 · Sent 1", vm.Header);
+    }
+
+    [Fact]
+    public void Outbox_shows_how_to_recover_each_held_record_and_export_keeps_both()
+    {
+        var legacy = Entry("legacy", RecordStatus.Submitted);
+        var scoped = new FieldRecordEntry(new FieldRecord { RecordId = "scoped", FormId = "f", Status = RecordStatus.Submitted })
+        {
+            OrdinaryReplayScope = new(new GeoServicesTarget("https://field.example", "survey", 3), "worker"),
+        };
+        scoped.MarkPending();
+        var originalContext = false;
+        var records = new RecordBoxViewModel([legacy, scoped], entry => originalContext && entry == scoped);
+
+        Assert.Contains("Use Export", records.Outbox[0].StatusText);
+        Assert.Contains("original server, layer and account", records.Outbox[1].StatusText);
+        var export = new ExportViewModel(new FormDefinition { FormId = "f", Name = "Survey", Sections = [] },
+            records.Outbox.Select(row => row.Entry.Record));
+        foreach (var content in new[] { export.ExportCsv(), export.ExportGeoJson() })
+        {
+            Assert.Contains("legacy", content);
+            Assert.Contains("scoped", content);
+        }
+
+        originalContext = true;
+        records.Refresh();
+        Assert.Contains("Use Export", records.Outbox[0].StatusText);
+        Assert.Equal("Ready to send", records.Outbox[1].StatusText);
+        Assert.Equal(RecordSyncState.Pending, scoped.SyncState);
+        Assert.Equal(RecordSyncState.Pending, legacy.SyncState);
     }
 
     [Fact]

@@ -54,6 +54,7 @@ bundled asset is
 | `server.formId` | string | — | `AppSettings.FormId` | Published form to download on the Capture screen. Defaults to `field_site`. |
 | `server.serviceId` | string | ✅ | `AppSettings.ServiceId` | The feature service id of the editable layer. |
 | `server.layerId` | int | ✅ | `AppSettings.LayerId` | The layer id within that service. |
+| `server.relatedFormLayers` | object | — | `AppSettings.RelatedFormLayers` | Maps ordinary child form IDs to their editable layer IDs in the same service, for example `{"site_visit": 1}`. A child draft without a configured layer stays local. |
 | `server.pinnedCertificates` | string[] | — | `AppSettings.PinnedCertificateSpki` | Optional Base64 SPKI public-key pins (see [Certificate pinning](#optional-certificate-pinning)). Empty/absent = standard platform TLS. |
 | `demo.apiKey` | string\|null | — | `AppSettings.DemoApiKey` | Development-only fallback credential used **only when no user has signed in**. `null` in production — no credential ships in the binary. |
 

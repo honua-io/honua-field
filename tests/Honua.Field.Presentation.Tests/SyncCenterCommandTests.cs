@@ -26,6 +26,47 @@ public class SyncCenterCommandTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task Ordinary_dispatch_rejection_preserves_pending_records(bool batch)
+    {
+        var entry = PendingEntry("inspection");
+        var originalState = entry.SyncState;
+        var originalAttempt = entry.LastAttemptUtc;
+        var originalError = entry.LastError;
+        var dispatches = 0;
+        var persisted = 0;
+        var blocked = FeatureSyncResult.Fail("Replay scope changed.") with { ReplayBlocked = true };
+        BatchRecordUploader? batchUploader = batch ? (rows, _) =>
+        {
+            Assert.Same(entry, Assert.Single(rows));
+            dispatches++;
+            return Task.FromResult<IReadOnlyList<FeatureSyncResult>>([blocked]);
+        } : null;
+        var vm = new SyncCenterViewModel([entry], (row, _) =>
+        {
+            Assert.False(batch);
+            Assert.Same(entry, row);
+            dispatches++;
+            return Task.FromResult(blocked);
+        }, puller: null, form: null, persist: _ =>
+        {
+            persisted++;
+            return Task.CompletedTask;
+        }, batchUploader: batchUploader,
+            canDispatchOrdinaryRecord: _ => true,
+            checkpointOrdinaryAddsAtDispatch: true);
+
+        Assert.Equal(0, await vm.SyncAsync());
+        Assert.Equal(1, dispatches);
+        Assert.Equal(0, persisted);
+        Assert.Equal(originalState, entry.SyncState);
+        Assert.Equal(originalAttempt, entry.LastAttemptUtc);
+        Assert.Equal(originalError, entry.LastError);
+        Assert.True(entry.IsPendingUpload);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Ordinary_photo_outbox_waits_for_original_target_and_retries_without_resending_feature(bool batch)
     {
         var entry = PendingEntry("inspection");

@@ -87,7 +87,13 @@ public sealed class AuthHeaderHandler : DelegatingHandler
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        request.Options.TryGetValue(OrdinaryReplayRequest.Option, out var replay);
         string? requiredPrincipal = null;
+        if (replay is not null && !replay.MatchesContext())
+        {
+            replay.Reject();
+        }
+
         if (request.Headers.TryGetValues(ReplayPrincipalHeader, out var principals))
         {
             requiredPrincipal = principals.Single();
@@ -96,6 +102,11 @@ public sealed class AuthHeaderHandler : DelegatingHandler
             {
                 throw new PublishedReplayIdentityException();
             }
+        }
+
+        if (replay is not null && (request.Headers.Authorization is not null || request.Headers.Contains(ApiKeyHeader)))
+        {
+            replay.Reject();
         }
 
         string? authenticatedPrincipal = _sessions.Current is null && string.IsNullOrEmpty(_sessions.FallbackApiKey)
@@ -136,13 +147,32 @@ public sealed class AuthHeaderHandler : DelegatingHandler
             authenticatedPrincipal = Fingerprint("key", key);
         }
 
+        if (replay is not null)
+        {
+            if (!StringComparer.Ordinal.Equals(replay.Principal, authenticatedPrincipal) || !MatchesOrdinaryContext(replay))
+            {
+                replay.Reject();
+            }
+
+            await replay.CheckpointAsync(request).ConfigureAwait(false);
+            if (!MatchesOrdinaryContext(replay))
+            {
+                replay.Reject();
+            }
+        }
+
         if (requiredPrincipal is not null && !StringComparer.Ordinal.Equals(requiredPrincipal, authenticatedPrincipal))
         {
             throw new PublishedReplayIdentityException();
         }
 
+        replay?.RecordDispatch(request);
         return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
     }
+
+    private bool MatchesOrdinaryContext(OrdinaryReplayRequest replay) =>
+        StringComparer.Ordinal.Equals(replay.Principal, CaptureIdentifiedReplayPrincipal(_sessions))
+        && replay.MatchesContext();
 }
 
 internal sealed class PublishedReplayIdentityException() : HttpRequestException(

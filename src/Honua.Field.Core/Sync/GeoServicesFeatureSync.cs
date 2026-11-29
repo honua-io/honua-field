@@ -6,6 +6,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Grpc.Core;
+using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Records;
 using Honua.Sdk.Abstractions.Features;
 using Honua.Sdk.Field.Records;
@@ -63,6 +64,9 @@ public sealed record FeatureSyncResult(bool Success, long? ObjectId, string? Err
 
     /// <summary>Feature encoding failed before an add request could be sent.</summary>
     public bool AddNotDispatched { get; init; }
+
+    /// <summary>The local destination or authenticated identity blocked this replay.</summary>
+    public bool ReplayBlocked { get; init; }
 
     /// <summary>
     /// A single one-line description of this result's failure (message plus code when
@@ -180,6 +184,7 @@ public sealed partial class GeoServicesFeatureSync
     private readonly FeatureSyncRetryPolicy _retry;
     private readonly HttpClient? _grpcHttp;
     private readonly bool _nativeOnly;
+    private readonly OrdinaryReplayRequest? _nativeReplay;
     private readonly HttpClient? _signedDownloadHttp;
     private readonly Uri? _grpcDevelopmentBaseAddress;
 
@@ -200,6 +205,7 @@ public sealed partial class GeoServicesFeatureSync
     /// <param name="preferGrpc">Whether compatibility consumers should try native gRPC first for adds.</param>
     /// <param name="nativeOnly">Require the native Honua service for all feature operations.</param>
     /// <param name="signedDownloadHttp">An anonymous client with redirects disabled for signed Honua attachment downloads.</param>
+    /// <param name="nativeReplay">Optional per-operation replay authorization and checkpoint.</param>
     public GeoServicesFeatureSync(
         HttpClient http,
         FeatureSyncRetryPolicy? retryPolicy = null,
@@ -208,12 +214,14 @@ public sealed partial class GeoServicesFeatureSync
         Uri? grpcDevelopmentBaseAddress = null,
         bool preferGrpc = true,
         bool nativeOnly = false,
-        HttpClient? signedDownloadHttp = null)
+        HttpClient? signedDownloadHttp = null,
+        OrdinaryReplayRequest? nativeReplay = null)
     {
         _http = http ?? throw new ArgumentNullException(nameof(http));
         _uploadHttp = uploadHttp ?? _http;
         _retry = retryPolicy ?? FeatureSyncRetryPolicy.Default;
         _nativeOnly = nativeOnly;
+        _nativeReplay = nativeReplay;
         _signedDownloadHttp = signedDownloadHttp;
         _grpcHttp = (nativeOnly || preferGrpc) ? grpcHttp ?? _http : null;
         _grpcDevelopmentBaseAddress = grpcDevelopmentBaseAddress;

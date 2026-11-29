@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using Honua.Field.App.Capture;
 using Honua.Field.App.Services;
 using Honua.Field.Core.Ai;
+using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Field.Annotation;
 using Honua.Field.Core.Field.Capture;
 using Honua.Field.Core.Field.Related;
@@ -29,6 +30,7 @@ public partial class FormPage : ContentPage
     private readonly HttpClient _aiHttp;
     private readonly IRelatedRecordStore? _relatedStore;
     private readonly RecordBook? _book;
+    private Func<string, OrdinaryReplayScope?>? _captureChildScope;
 
     /// <summary>Creates the page for a form view-model.</summary>
     /// <param name="viewModel">The form to capture.</param>
@@ -55,11 +57,15 @@ public partial class FormPage : ContentPage
     }
 
     /// <summary>Queues the finished field-site inspection and its captured photo files together.</summary>
-    internal void OnOrdinarySubmission(GeoServicesTarget target, FieldGeoPoint? assignmentLocation = null,
-        Func<FieldRecordEntry, Task>? onQueued = null)
+    internal void OnOrdinarySubmission(GeoServicesTarget target, IAuthSessionStore sessions,
+        FieldGeoPoint? assignmentLocation = null, Func<FieldRecordEntry, Task>? onQueued = null,
+        Func<string, GeoServicesTarget?>? relatedTarget = null, string? nativeBaseUrl = null)
     {
         var model = (FormPageViewModel)BindingContext;
         var book = _book ?? throw new InvalidOperationException("Ordinary inspections require an Outbox.");
+        _captureChildScope = formId => relatedTarget?.Invoke(formId) is { } childTarget
+            ? OrdinaryReplayScope.Capture(childTarget, sessions, nativeBaseUrl)
+            : null;
         model.SubmitSucceeded += async (_, record) =>
         {
             if (!IsEnabled)
@@ -73,6 +79,7 @@ public partial class FormPage : ContentPage
             {
                 record.Location ??= model.Session.VisibleFields.Select(field => field.Value)
                     .OfType<FieldGeoPoint>().FirstOrDefault() ?? assignmentLocation;
+                var replayScope = OrdinaryReplayScope.Capture(target, sessions, nativeBaseUrl);
                 var photos = new List<OrdinaryFeaturePhoto>();
                 foreach (var media in model.Session.VisibleFields.SelectMany(field => field.Media))
                 {
@@ -91,7 +98,7 @@ public partial class FormPage : ContentPage
                         fileName, digest, target));
                 }
 
-                var entry = await book.AddSubmittedAsync(record, ordinaryPhotos: photos);
+                var entry = await book.AddSubmittedAsync(record, ordinaryPhotos: photos, ordinaryReplayScope: replayScope);
                 saved = true;
                 if (Navigation.NavigationStack.LastOrDefault() == this)
                 {
@@ -256,15 +263,13 @@ public partial class FormPage : ContentPage
         }
 
         var related = vm.Session.GetRelated(field.FieldId);
-        var relatedVm = new RelatedRecordsViewModel(related, _relatedStore);
-        relatedVm.Changed += (_, _) => vm.RefreshFields();
-        relatedVm.ChildCreated += async (_, child) =>
+        var book = _book;
+        var relatedVm = new RelatedRecordsViewModel(related, _relatedStore, prepareChildSave: book is null ? null : child =>
         {
-            if (_book is not null)
-            {
-                await _book.AddSubmittedAsync(child);
-            }
-        };
+            var scope = _captureChildScope?.Invoke(child.FormId);
+            return _ => book.AddSubmittedAsync(child, ordinaryReplayScope: scope);
+        });
+        relatedVm.Changed += (_, _) => vm.RefreshFields();
         await Navigation.PushAsync(new RelatedRecordsPage(relatedVm));
     }
 

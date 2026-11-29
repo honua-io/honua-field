@@ -1,23 +1,27 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Security.Cryptography;
+using System.Text;
+using Honua.Field.Core.Records;
 using Honua.Field.Core.Sync;
 
 namespace Honua.Field.App.Services;
 
 /// <summary>
 /// Persists the O(1) <see cref="InboxPullCursor"/> in platform preferences, scoped
-/// to the configured service and layer so changing targets never resumes at another
-/// layer's offset.
+/// to the configured deployment, layer, and account.
 /// </summary>
 internal sealed class PreferencesInboxPullProgressStore : IInboxPullProgressStore
 {
     private readonly string _keyPrefix;
 
-    public PreferencesInboxPullProgressStore(AppSettings settings)
+    public PreferencesInboxPullProgressStore(OrdinaryReplayScope scope)
     {
-        ArgumentNullException.ThrowIfNull(settings);
-        _keyPrefix = $"honua_collect_inbox_pull:{settings.Target.ServiceId}:{settings.Target.LayerId}:";
+        var identity = FormattableString.Invariant(
+            $"{scope.Principal}\n{new Uri(scope.Target.BaseUrl).AbsoluteUri}\n{new Uri(scope.NativeOrigin).AbsoluteUri}\n{scope.Target.LayerId}\n{scope.Target.ServiceId}");
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+        _keyPrefix = $"honua_collect_inbox_pull:{hash}:";
     }
 
     public Task SaveProgressAsync(

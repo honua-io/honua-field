@@ -344,6 +344,11 @@ public sealed partial class GeoServicesFeatureSync
             return null;
         }
 
+        if (_nativeReplay?.MatchesContext() == false)
+        {
+            return null;
+        }
+
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(_signedDownloadHttp.Timeout);
         using var download = await _signedDownloadHttp.GetAsync(
@@ -430,9 +435,17 @@ public sealed partial class GeoServicesFeatureSync
             token.ThrowIfCancellationRequested();
             if (beforeCommit is not null)
             {
-                checkpointing = true;
-                await beforeCommit(new NativePhotoCommit(session.SessionId, address, objectId, file.Length)).ConfigureAwait(false);
-                checkpointing = false;
+                var checkpoint = new NativePhotoCommit(session.SessionId, address, objectId, file.Length);
+                if (_nativeReplay is { } replay)
+                {
+                    replay.BeforeAttachmentCommit = () => beforeCommit(checkpoint);
+                }
+                else
+                {
+                    checkpointing = true;
+                    await beforeCommit(checkpoint).ConfigureAwait(false);
+                    checkpointing = false;
+                }
             }
 
             token.ThrowIfCancellationRequested();
@@ -443,6 +456,11 @@ public sealed partial class GeoServicesFeatureSync
         catch (HonuaGrpcException ex) when (!checkpointing)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (_nativeReplay?.WasBlocked == true)
+            {
+                return FeatureSyncResult.Fail(ex.Message) with { ReplayBlocked = true, DefinitiveEditRejection = true };
+            }
+
             return !committing && ex.InnerException is RpcException rpc && IsUnsupportedGrpcMethod(rpc)
                 ? NativeUnavailable("This server does not support native attachment upload.")
                 : FeatureSyncResult.Fail(ex.Message);
@@ -454,6 +472,13 @@ public sealed partial class GeoServicesFeatureSync
         catch (IOException) when (!checkpointing)
         {
             return FeatureSyncResult.Fail("The captured attachment could not be read.");
+        }
+        finally
+        {
+            if (_nativeReplay is { } replay)
+            {
+                replay.BeforeAttachmentCommit = null;
+            }
         }
     }
 

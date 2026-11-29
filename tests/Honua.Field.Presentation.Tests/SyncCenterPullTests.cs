@@ -30,11 +30,11 @@ public class SyncCenterPullTests
         ],
     };
 
-    private static FieldRecordEntry SyncedEntry(string recordId, string remoteId, string name)
+    private static FieldRecordEntry SyncedEntry(string recordId, string remoteId, string name, OrdinaryReplayScope? scope = null)
     {
         var record = new FieldRecord { RecordId = recordId, FormId = "f", Status = RecordStatus.Submitted };
         record.Values["name"] = name;
-        var entry = new FieldRecordEntry(record);
+        var entry = new FieldRecordEntry(record) { OrdinaryReplayScope = scope };
         entry.MarkPending();
         entry.MarkSynced(remoteId: remoteId);
         return entry;
@@ -49,6 +49,29 @@ public class SyncCenterPullTests
 
     private static FeaturePuller Puller(params PulledRecord[] records)
         => _ => Task.FromResult(new FeatureQueryResult(true, records, null));
+
+    [Fact]
+    public async Task Pull_conflicts_only_with_the_same_scope_and_remote_object_id()
+    {
+        var scope = new OrdinaryReplayScope(new("http://localhost:8000", "svc", 3), "original", "http://localhost:8001");
+        var original = SyncedEntry("original", "11", "Mine", scope);
+        var others = new[]
+        {
+            SyncedEntry("other-account", "11", "Other", scope with { Principal = "other" }),
+            SyncedEntry("other-layer", "11", "Other", scope with { Target = scope.Target with { LayerId = 4 } }),
+            SyncedEntry("other-native", "11", "Other", scope with { NativeBaseUrl = "http://localhost:8002" }),
+            SyncedEntry("other-deployment", "11", "Other", scope with { Target = scope.Target with { BaseUrl = "http://localhost:8003" } }),
+            SyncedEntry("legacy", "11", "Other"),
+        };
+        var vm = new SyncCenterViewModel([original, .. others], (_, _) => Task.FromResult(FeatureSyncResult.Fail("unused")),
+            Puller(Server(11, "Theirs")), Form(), pulledScope: () => scope);
+
+        await vm.PullAsync();
+
+        Assert.Single(vm.Conflicts);
+        Assert.Equal(RecordBox.Conflicts, original.Box);
+        Assert.All(others, entry => Assert.Equal(RecordBox.Sent, entry.Box));
+    }
 
     [Fact]
     public async Task Pull_does_not_conflict_with_a_published_submission_with_the_same_feature_id()

@@ -25,11 +25,12 @@ public sealed class MobileRecordStoreTests
             ? await directory.ReopenAsync()
             : await SqliteRecordStore.OpenEncryptedAsync(directory.Database, key);
         var target = new GeoServicesTarget("https://example.test", "inspections", 7);
+        var scope = new OrdinaryReplayScope(target, "verified-original");
         var first = new OrdinaryFeaturePhoto(Guid.NewGuid(), "first.jpg", "image/jpeg", "stable-first.jpg", new string('A', 64), target);
         var second = new OrdinaryFeaturePhoto(Guid.NewGuid(), "second.jpg", "image/jpeg", "stable-second.jpg", new string('B', 64), target);
         var record = CreateRecord("ordinary");
         record.Status = RecordStatus.Submitted;
-        await new RecordBook(store).AddSubmittedAsync(record, ordinaryPhotos: [first, second]);
+        await new RecordBook(store).AddSubmittedAsync(record, ordinaryPhotos: [first, second], ordinaryReplayScope: scope);
 
         var attempt = Assert.Single(await store.LoadAllAsync());
         attempt.MarkAddNeedsVerification();
@@ -45,6 +46,7 @@ public sealed class MobileRecordStoreTests
         store = await ReopenAsync();
         var reopened = Assert.Single(await store.LoadAllAsync());
         Assert.Equal("21", reopened.RemoteId);
+        Assert.Equal(scope, reopened.OrdinaryReplayScope);
         Assert.Equal(new[] { held, second }, reopened.OrdinaryPhotos);
         var synced = held with { State = OrdinaryPhotoState.Synced, ServerAttachmentId = 31 };
         reopened.UpdateOrdinaryPhoto(synced);
@@ -56,6 +58,49 @@ public sealed class MobileRecordStoreTests
         async Task<IRecordStore> ReopenAsync() => storage == "legacy"
             ? await SqliteRecordStore.OpenEncryptedAsync(directory.Database, key)
             : await directory.ReopenAsync();
+    }
+
+    [Theory]
+    [InlineData("legacy")]
+    [InlineData("mobile")]
+    [InlineData("migrated")]
+    public async Task Feature_only_scope_is_preserved_and_existing_rows_cannot_be_rebound(string storage)
+    {
+        using var directory = new TemporaryRecordDirectory();
+        const string key = "device-test-key";
+        IRecordStore store = storage == "mobile"
+            ? await directory.ReopenAsync()
+            : await SqliteRecordStore.OpenEncryptedAsync(directory.Database, key);
+        var target = new GeoServicesTarget("https://example.test", "children", 3);
+        var scope = new OrdinaryReplayScope(target, "verified-original");
+        var record = CreateRecord("scoped");
+        record.Status = RecordStatus.Submitted;
+        var legacy = CreateRecord("unbound");
+        legacy.Status = RecordStatus.Submitted;
+        var book = new RecordBook(store);
+        await book.AddSubmittedAsync(record, ordinaryReplayScope: scope);
+        await book.AddSubmittedAsync(legacy);
+
+        store = storage == "legacy"
+            ? await SqliteRecordStore.OpenEncryptedAsync(directory.Database, key)
+            : await directory.ReopenAsync();
+        var entries = (await store.LoadAllAsync()).ToDictionary(entry => entry.Record.RecordId);
+        Assert.Equal(scope, entries[record.RecordId].OrdinaryReplayScope);
+        Assert.Empty(entries[record.RecordId].OrdinaryPhotos);
+        Assert.Null(entries[legacy.RecordId].OrdinaryReplayScope);
+
+        var reopenedBook = new RecordBook(store);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reopenedBook.AddSubmittedAsync(record));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reopenedBook.AddSubmittedAsync(record,
+            ordinaryReplayScope: scope with { Target = target with { LayerId = 9 } }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reopenedBook.AddSubmittedAsync(record,
+            ordinaryReplayScope: scope with { Principal = "verified-other" }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reopenedBook.AddSubmittedAsync(legacy, ordinaryReplayScope: scope));
+
+        entries = (await store.LoadAllAsync()).ToDictionary(entry => entry.Record.RecordId);
+        Assert.Equal(scope, entries[record.RecordId].OrdinaryReplayScope);
+        Assert.Null(entries[legacy.RecordId].OrdinaryReplayScope);
+        Assert.All(entries.Values, entry => Assert.Equal(RecordSyncState.Pending, entry.SyncState));
     }
 
     [Fact]
@@ -359,6 +404,73 @@ public sealed class MobileRecordStoreTests
         Assert.True(rejected.IsPendingUpload);
         await rejected.PrepareOrdinaryAddAsync(entry => reopened.SaveAsync(entry));
         Assert.True(Assert.Single(await second.LoadAllAsync()).RequiresServerVerification);
+
+        async Task<IRecordStore> OpenAsync() => useMobileStore
+            ? await directory.ReopenAsync()
+            : await SqliteRecordStore.OpenEncryptedAsync(directory.Database, "device-test-key");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Ordinary_add_checkpoint_rollback_restores_only_its_own_durable_hold(bool useMobileStore)
+    {
+        using var directory = new TemporaryRecordDirectory();
+        var first = await OpenAsync();
+        var second = await OpenAsync();
+        var scope = new OrdinaryReplayScope(new GeoServicesTarget("https://example.test", "inspection", 2), "original");
+        var record = CreateRecord("ordinary-rollback");
+        record.Status = RecordStatus.Submitted;
+        var entry = new FieldRecordEntry(record, RecordSyncState.Pending) { OrdinaryReplayScope = scope };
+        await first.SaveAsync(entry);
+
+        var rollBack = await entry.CheckpointOrdinaryAddAsync(current => first.SaveAsync(current));
+        var held = Assert.Single(await second.LoadAllAsync());
+        Assert.True(held.RequiresServerVerification);
+        Assert.Equal(scope, held.OrdinaryReplayScope);
+
+        // A stale writer must not be able to clear the checkpoint.
+        var stale = new FieldRecordEntry(record, RecordSyncState.Pending) { OrdinaryReplayScope = scope };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => second.SaveAsync(stale));
+        held.ApplyOrdinaryAddResult(FeatureSyncResult.Fail("No receipt"));
+        Assert.True(held.RequiresServerVerification);
+
+        await rollBack();
+        var reopened = await OpenAsync();
+        var restored = Assert.Single(await reopened.LoadAllAsync());
+        Assert.Equal(RecordSyncState.Pending, restored.SyncState);
+        Assert.Equal(scope, restored.OrdinaryReplayScope);
+        Assert.Null(restored.RemoteId);
+        Assert.Null(restored.LastError);
+        Assert.Equal(0, restored.FailedAttempts);
+
+        await restored.PrepareOrdinaryAddAsync(current => reopened.SaveAsync(current));
+        restored.ApplyOrdinaryAddResult(FeatureSyncResult.Fail("Value rejected") with { DefinitiveEditRejection = true });
+        await reopened.SaveAsync(restored);
+        var rejected = Assert.Single(await second.LoadAllAsync());
+        var rollBackRejected = await rejected.CheckpointOrdinaryAddAsync(current => second.SaveAsync(current));
+        await rollBackRejected();
+        var restoredRejected = Assert.Single(await reopened.LoadAllAsync());
+        Assert.Equal(RecordSyncState.AddRejected, restoredRejected.SyncState);
+        Assert.Equal("Value rejected", restoredRejected.LastError);
+        Assert.Equal(1, restoredRejected.FailedAttempts);
+
+        var raceRollback = await restoredRejected.CheckpointOrdinaryAddAsync(current => reopened.SaveAsync(current));
+        await second.DeleteAsync(record.RecordId);
+        await second.SaveAsync(stale);
+        await stale.PrepareOrdinaryAddAsync(current => second.SaveAsync(current));
+        await Assert.ThrowsAsync<InvalidOperationException>(raceRollback);
+        Assert.True(restoredRejected.RequiresServerVerification);
+        Assert.True(Assert.Single(await (await OpenAsync()).LoadAllAsync()).RequiresServerVerification);
+
+        stale.ApplyOrdinaryAddResult(FeatureSyncResult.Ok(42));
+        await second.SaveAsync(stale);
+        restoredRejected.ApplyOrdinaryAddResult(FeatureSyncResult.Ok(99));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reopened.SaveAsync(restoredRejected));
+        var acknowledged = Assert.Single(await (await OpenAsync()).LoadAllAsync());
+        Assert.Equal(RecordSyncState.Synced, acknowledged.SyncState);
+        Assert.Equal("42", acknowledged.RemoteId);
+        Assert.Equal(scope, acknowledged.OrdinaryReplayScope);
 
         async Task<IRecordStore> OpenAsync() => useMobileStore
             ? await directory.ReopenAsync()

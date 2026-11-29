@@ -3,9 +3,9 @@
 
 using System.Security.Cryptography;
 using System.Text;
-using Honua.Field.App.Capture;
 using Honua.Field.App.Services;
 using Honua.Field.App.Views;
+using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Field.Forms;
 using Honua.Field.Core.Field.Related;
 using Honua.Field.Core.Forms;
@@ -27,7 +27,8 @@ public partial class MainPage : ContentPage
     private readonly AppSettings _settings;
     private readonly RecordBook _book;
     private readonly IHttpClientFactory _httpClientFactory;
-    private readonly Func<GeoServicesFeatureSync> _syncFactory;
+    private readonly OrdinaryRecordReplay _ordinaryReplay;
+    private readonly IAuthSessionStore _sessions;
     private readonly IRelatedRecordStore _relatedStore;
 
     private readonly PublishedInspectionPages _inspections;
@@ -40,14 +41,16 @@ public partial class MainPage : ContentPage
         AppSettings settings,
         RecordBook book,
         IHttpClientFactory httpClientFactory,
-        Func<GeoServicesFeatureSync> syncFactory,
+        OrdinaryRecordReplay ordinaryReplay,
+        IAuthSessionStore sessions,
         IRelatedRecordStore relatedStore,
         PublishedInspectionPages inspections)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _book = book ?? throw new ArgumentNullException(nameof(book));
         _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
-        _syncFactory = syncFactory ?? throw new ArgumentNullException(nameof(syncFactory));
+        _ordinaryReplay = ordinaryReplay;
+        _sessions = sessions;
         _relatedStore = relatedStore ?? throw new ArgumentNullException(nameof(relatedStore));
         _inspections = inspections;
         InitializeComponent();
@@ -82,7 +85,8 @@ public partial class MainPage : ContentPage
         var viewModel = new FormPageViewModel(session);
         var page = new FormPage(viewModel, _httpClientFactory, _relatedStore, _book);
         var target = _settings.Target;
-        page.OnOrdinarySubmission(target, onQueued: entry => OnQueuedAsync(entry, target));
+        page.OnOrdinarySubmission(target, _sessions, onQueued: OnQueuedAsync, relatedTarget: _settings.GetRelatedTarget,
+            nativeBaseUrl: _settings.GrpcDevelopmentBaseAddress?.AbsoluteUri);
         await Navigation.PushAsync(page);
     }
 
@@ -123,7 +127,7 @@ public partial class MainPage : ContentPage
         }
     }
 
-    private async Task OnQueuedAsync(FieldRecordEntry entry, GeoServicesTarget target)
+    private async Task OnQueuedAsync(FieldRecordEntry entry)
     {
         if (!await ForegroundSyncGate.Instance.WaitAsync(0))
         {
@@ -138,22 +142,20 @@ public partial class MainPage : ContentPage
                 return;
             }
 
-            if (_settings.Target != target)
-            {
-                StatusLabel.Text = "Saved to the Outbox. Reconnect to the original inspection service to sync.";
-                return;
-            }
             if (Microsoft.Maui.Networking.Connectivity.Current.NetworkAccess == Microsoft.Maui.Networking.NetworkAccess.None)
             {
                 StatusLabel.Text = "Saved to the Outbox. Sync when a network connection is available.";
                 return;
             }
 
-            await entry.PrepareOrdinaryAddAsync(_book.SaveAsync);
             StatusLabel.Text = "Submitting to server…";
+            var result = await _ordinaryReplay.UploadAsync(entry, CancellationToken.None);
+            if (result.ReplayBlocked)
+            {
+                StatusLabel.Text = $"Saved to the Outbox. {result.Error}";
+                return;
+            }
 
-            var sync = _syncFactory();
-            var result = await sync.SubmitAsync(entry.Record, target);
             var synced = entry.ApplyOrdinaryAddResult(result);
             if (!entry.RequiresServerVerification)
             {
@@ -164,7 +166,7 @@ public partial class MainPage : ContentPage
             {
                 if (entry.OrdinaryPhotos.Count > 0)
                 {
-                    await OrdinaryPhotoReplay.ReplayAsync(entry, sync, target, CaptureFiles.MediaDirectory, _book.SaveAsync);
+                    await _ordinaryReplay.ReplayPhotosAsync(entry);
                     if (entry.OrdinaryPhotos.Any(photo => photo.State != OrdinaryPhotoState.Synced))
                     {
                         StatusLabel.Text = entry.LastError ?? "Feature saved. Open Sync to verify pending photos.";

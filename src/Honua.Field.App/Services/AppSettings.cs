@@ -27,6 +27,13 @@ public sealed record AppSettings
     /// <summary>Layer id within the feature service.</summary>
     public required int LayerId { get; init; }
 
+    /// <summary>Layer ids for related forms in this feature service, keyed by form id.</summary>
+    public IReadOnlyDictionary<string, int> RelatedFormLayers { get; init; } = new Dictionary<string, int>();
+
+    /// <summary>Returns the configured layer target for a related form.</summary>
+    public GeoServicesTarget? GetRelatedTarget(string formId) =>
+        RelatedFormLayers.TryGetValue(formId, out var layerId) ? Target with { LayerId = layerId } : null;
+
     /// <summary>Development fallback credential used until the user signs in; null in production.</summary>
     public string? DemoApiKey { get; init; }
 
@@ -70,6 +77,7 @@ public sealed record AppSettings
             ServiceId = server.GetProperty("serviceId").GetString()!,
             LayerId = server.GetProperty("layerId").GetInt32(),
             FormId = server.TryGetProperty("formId", out var form) ? form.GetString() ?? "field_site" : "field_site",
+            RelatedFormLayers = ReadRelatedFormLayers(server),
             DemoApiKey = ReadApiKey(root), // null in source — no credential ships in the binary
             PinnedCertificateSpki = ReadPins(server),
 #if DEBUG
@@ -80,6 +88,22 @@ public sealed record AppSettings
         // Fail fast on a cleartext endpoint to a non-loopback host (no credential leak).
         EndpointSecurity.EnsureSecureTransport(settings.BaseUri);
         return ApplyLocalOverride(settings);
+    }
+
+    private static IReadOnlyDictionary<string, int> ReadRelatedFormLayers(JsonElement server)
+    {
+        var layers = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (server.TryGetProperty("relatedFormLayers", out var mapping))
+        {
+            foreach (var form in mapping.EnumerateObject())
+            {
+                var layer = form.Value.GetInt32();
+                ArgumentOutOfRangeException.ThrowIfNegative(layer);
+                layers.Add(form.Name, layer);
+            }
+        }
+
+        return layers;
     }
 
     private static IReadOnlyList<string> ReadPins(JsonElement server)
@@ -145,6 +169,7 @@ public sealed record AppSettings
                 {
                     ServerBaseUrl = endpoint.AbsoluteUri,
                     GrpcDevelopmentBaseAddress = grpcDevelopmentAddress,
+                    RelatedFormLayers = ReadRelatedFormLayers(server),
                     FormId = server.TryGetProperty("formId", out var id) ? id.GetString() ?? settings.FormId : settings.FormId,
                 };
             }

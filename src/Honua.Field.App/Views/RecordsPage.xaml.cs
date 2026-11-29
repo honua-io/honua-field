@@ -19,6 +19,7 @@ public partial class RecordsPage : ContentPage
     private readonly PublishedInspectionPages _inspections;
     private readonly AppSettings _settings;
     private readonly PublishedOutboxReplay _publishedReplay;
+    private readonly OrdinaryRecordReplay _ordinaryReplay;
     private readonly IRecordHistoryStore _historyStore;
     private readonly RecordRevertService _revertService;
     private readonly IAuthSessionStore _sessionStore;
@@ -32,7 +33,8 @@ public partial class RecordsPage : ContentPage
         IDeviceAuthorization authorization,
         PublishedInspectionPages inspections,
         AppSettings settings,
-        PublishedOutboxReplay publishedReplay)
+        PublishedOutboxReplay publishedReplay,
+        OrdinaryRecordReplay ordinaryReplay)
     {
         _book = book ?? throw new ArgumentNullException(nameof(book));
         _historyStore = historyStore ?? throw new ArgumentNullException(nameof(historyStore));
@@ -42,6 +44,7 @@ public partial class RecordsPage : ContentPage
         _inspections = inspections;
         _settings = settings;
         _publishedReplay = publishedReplay;
+        _ordinaryReplay = ordinaryReplay;
         InitializeComponent();
     }
 
@@ -49,7 +52,7 @@ public partial class RecordsPage : ContentPage
     {
         base.OnAppearing();
         await _book.InitializeAsync();
-        BindingContext = new RecordBoxViewModel(_book.All);
+        BindingContext = new RecordBoxViewModel(_book.All, _ordinaryReplay.CanReplay);
     }
 
     private Task<bool> ConfirmLegacyOwnerAsync(string title, string action)
@@ -92,7 +95,7 @@ public partial class RecordsPage : ContentPage
                 }
 
                 var replayed = await _publishedReplay.ReplayAsync(row.Entry, CancellationToken.None, principal);
-                BindingContext = new RecordBoxViewModel(_book.All);
+                BindingContext = new RecordBoxViewModel(_book.All, _ordinaryReplay.CanReplay);
                 await DisplayAlert("Recover saved inspection",
                     replayed ? "The server confirmed this inspection." : row.Entry.LastError ?? "This inspection remains saved on this device.", "OK");
             }

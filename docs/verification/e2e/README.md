@@ -90,6 +90,12 @@ Field owns the encrypted outbox, local photo retention and restart recovery. It 
 
 The `published-android-results` artifact contains the eight Maestro phase reports, sanitized request counts in `ordinary-photo/edit-transport.json`, the replay trace in `ordinary-photo/upload-resume.json` and the independent readback and revisions in `ordinary-photo/server-readback.json`. The full Android gate passed with Field `14ec131` and Honua Server `ea127fc`. The earlier candidate also passed all eight photo phases. [Passing Android run](https://github.com/honua-io/honua-field/actions/runs/46236691364) · [Passing artifact](https://github.com/honua-io/honua-field/actions/runs/46236691364/artifacts/15300987020) · [Earlier candidate artifact](https://github.com/honua-io/honua-field/actions/runs/46235420650/artifacts/15301020742)
 
+### Switching servers with ordinary inspections queued
+
+The [Android replay scope gate](../../../scripts/e2e/run-ordinary-scope-android.py) captures a feature offline, restarts Field against a second reachable server address and attempts sync. It repeats the check with a photo inspection added to the queue. Both addresses serve the same fixture data and accept the same worker credential, so a misdirected write would succeed. The gate checks the server log for feature and attachment writes and independently queries the fixture for both captures.
+
+After restoring the original address, the gate syncs, restarts Field and verifies two distinct features, one attachment and the downloaded JPEG bytes. The Android artifact records the two blocked attempts in `ordinary-scope/blocked-1.json` and `ordinary-scope/blocked-2.json`, and the resulting server objects in `ordinary-scope/server-readback.json`.
+
 To run just the photo scenario against an equivalently seeded fixture, put Python 3.11+, Java, `adb`, `curl`, `jq` and Maestro 2.12.1 on PATH. Install the Debug APK on a disposable emulator, clear its Field sandbox and start with airplane mode off. Use the same display size and density as the gate (822×1782 at 320 dpi). Start a dedicated seeded server in Development with the following environment settings and append its console output to the log passed to the harness. Run the photo scenario without other edit traffic on the fixture. The harness toggles airplane mode and uses `adb reverse` for both ports. Only the worker key goes to the emulator.
 
 ```bash

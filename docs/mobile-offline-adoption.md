@@ -46,9 +46,14 @@ journey. It is a test script, not evidence that the migration has shipped.
    uses the published `Honua.Sdk.Grpc` client for phone feature metadata,
    paged reads, edits, photo uploads and reconciliation. Field owns the outbox,
    including per-record receipts and verification after an unknown outcome.
+   Each newly queued ordinary inspection stores its server, service, layer and
+   account identifier together with its photo manifest. Sync checks them again
+   when authenticating each native request. Downloaded records are matched by
+   this scope and the server object ID.
    The core compatibility adapter remains available to external callers.
    [Field #209](https://github.com/honua-io/honua-field/issues/209) and
-   [Field #214](https://github.com/honua-io/honua-field/issues/214)
+   [Field #214](https://github.com/honua-io/honua-field/issues/214) ·
+   [Field #235](https://github.com/honua-io/honua-field/issues/235)
 3. **Share published XLSForm semantics.** XLSForm authoring uses the
    [SDK workbook converter](https://github.com/honua-io/honua-sdk-dotnet/blob/trunk/src/Honua.Sdk.Field/Forms/Authoring/XlsFormConverter.cs).
    Field already evaluates rules through the SDK. Its
@@ -171,6 +176,11 @@ the upload attempt and sending the request leaves the photo awaiting
 verification. If the server has no matching attachment, repeated syncs can
 leave the inspection in Outbox indefinitely. Keep the on-device record and
 private photo while checking the original feature on the server.
+
+If the account or destination changes, the worker can still see the queued
+inspection in Records. Restoring the original context makes it eligible for sync
+again. An upgrade preserves ordinary rows that predate scope capture. Those rows
+stay on the device and their record data can be exported as CSV or GeoJSON.
 
 ## Founder phone installation
 

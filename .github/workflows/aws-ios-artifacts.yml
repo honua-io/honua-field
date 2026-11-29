@@ -88,6 +88,13 @@ jobs:
                 '.server |= (.baseUrl = $url | .serviceId = "field_inspections" | .layerId = 68950 | .formId = "field_runtime_inspection")' \
                 "$settings" > "$settings.fixture"
               mv "$settings.fixture" "$settings"
+              (cd "$checkout" && git apply --unidiff-zero -) <<'PATCH'
+          --- a/src/Honua.Field.App/Services/AppSettings.cs
+          +++ b/src/Honua.Field.App/Services/AppSettings.cs
+          @@ -1 +1 @@
+          -            var path = Path.Combine(FileSystem.AppDataDirectory, "appsettings.local.json");
+          +            var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "appsettings.local.json");
+          PATCH
               (cd "$checkout" && git apply -) <<'PATCH'
           --- a/src/Honua.Field.App/Views/FormPage.xaml.cs
           +++ b/src/Honua.Field.App/Views/FormPage.xaml.cs

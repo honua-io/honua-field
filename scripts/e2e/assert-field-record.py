@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import subprocess
 from pathlib import Path
 from urllib.parse import quote, urlencode
@@ -31,7 +32,9 @@ def main():
     parser.add_argument("--repeat-note", action="append", required=True)
     parser.add_argument("--longitude", type=float, required=True)
     parser.add_argument("--latitude", type=float, required=True)
-    parser.add_argument("--attachment", type=Path, required=True)
+    capture = parser.add_mutually_exclusive_group(required=True)
+    capture.add_argument("--attachment", type=Path, help="Original captured file")
+    capture.add_argument("--attachment-sha256", help="SHA-256 independently read from the capture device")
     parser.add_argument("--snap-report", type=Path, help="Compare the accepted point with the offline snapped export")
     parser.add_argument("--report", type=Path, help="Write verified server readback evidence as JSON")
     parser.add_argument("--api-key-file", type=Path)
@@ -39,6 +42,8 @@ def main():
     parser.add_argument("--db-name", default="honua")
     parser.add_argument("--db-user", default="postgres")
     args = parser.parse_args()
+    if args.attachment_sha256 is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", args.attachment_sha256):
+        parser.error("--attachment-sha256 requires a 64-character hexadecimal digest")
     key = (args.api_key_file.read_text().strip() if args.api_key_file
            else os.environ.get("HONUA_E2E_APIKEY", ""))
     headers = {"X-API-Key": key} if key else {}
@@ -91,7 +96,8 @@ def main():
     require(len(attachments) == 1, f"Expected exactly one attachment; got {len(attachments)}")
     attachment_id = int(attachments[0]["id"])
     attachment = get(f"{attachment_path}/{attachment_id}")
-    expected_hash = hashlib.sha256(args.attachment.read_bytes()).digest()
+    expected_hash = (bytes.fromhex(args.attachment_sha256) if args.attachment_sha256
+                     else hashlib.sha256(args.attachment.read_bytes()).digest())
     require(attachment and hashlib.sha256(attachment).digest() == expected_hash,
             "Stored attachment bytes differ from the captured file")
 

@@ -301,19 +301,22 @@ public static class MauiProgram
 				return handler;
 			});
 
-		// Ordinary phone feature operations use the native Honua service.
-		builder.Services.AddTransient(sp =>
+		// Ordinary phone feature operations use the authenticated native Honua pipeline.
+		builder.Services.AddSingleton<Func<OrdinaryReplayRequest, GeoServicesFeatureSync>>(sp => binding =>
 		{
-			var factory = sp.GetRequiredService<IHttpClientFactory>();
+			var clients = sp.GetRequiredService<IHttpClientFactory>();
+			var handler = sp.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(GrpcHttpClient);
+			var grpc = new HttpClient(binding.Bind(handler))
+			{
+				BaseAddress = settings.GrpcDevelopmentBaseAddress ?? settings.BaseUri,
+				Timeout = ServerRequestTimeout,
+			};
 			return new GeoServicesFeatureSync(
-				factory.CreateClient(ServerHttpClient),
-				grpcHttp: factory.CreateClient(GrpcHttpClient),
-				grpcDevelopmentBaseAddress: settings.GrpcDevelopmentBaseAddress,
-				nativeOnly: true,
-				signedDownloadHttp: factory.CreateClient(FeatureAttachmentDownloadHttpClient));
+				grpc, grpcHttp: grpc, grpcDevelopmentBaseAddress: settings.GrpcDevelopmentBaseAddress,
+				nativeOnly: true, signedDownloadHttp: clients.CreateClient(FeatureAttachmentDownloadHttpClient),
+				nativeReplay: binding);
 		});
-		builder.Services.AddSingleton<Func<GeoServicesFeatureSync>>(sp =>
-			() => sp.GetRequiredService<GeoServicesFeatureSync>());
+		builder.Services.AddSingleton<OrdinaryRecordReplay>();
 
 		// The shared, thread-safe record book over a SQLCipher-encrypted store. The
 		// book builds the store lazily so the encryption key is fetched from secure
@@ -329,7 +332,6 @@ public static class MauiProgram
 		builder.Services.AddSingleton(sp => new RecordRevertService(
 			sp.GetRequiredService<IRecordStore>(),
 			sp.GetRequiredService<IRecordHistoryStore>()));
-		builder.Services.AddSingleton<IInboxPullProgressStore, PreferencesInboxPullProgressStore>();
 
 		// Shell tab pages resolved via constructor injection (no static service locator).
 		builder.Services.AddTransient<PublishedInspectionPages>();

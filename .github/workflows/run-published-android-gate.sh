@@ -67,6 +67,9 @@ export ASPNETCORE_ENVIRONMENT=Development
 export Logging__LogLevel__Default=Information HONUA_BENCHMARK_QUIET_LOGS=false
 export Kestrel__Endpoints__Http__Url="$base_url" Kestrel__Endpoints__Http__Protocols=Http1
 export Kestrel__Endpoints__Grpc__Url="http://127.0.0.1:${HONUA_E2E_GRPC_PORT:?}" Kestrel__Endpoints__Grpc__Protocols=Http2
+# Separate reachable URL authorities backed by the same writable fixture.
+export Kestrel__Endpoints__AlternateHttp__Url="http://127.0.0.1:${HONUA_E2E_ALTERNATE_HTTP_PORT:-5191}" Kestrel__Endpoints__AlternateHttp__Protocols=Http1
+export Kestrel__Endpoints__AlternateGrpc__Url="http://127.0.0.1:${HONUA_E2E_ALTERNATE_GRPC_PORT:-5192}" Kestrel__Endpoints__AlternateGrpc__Protocols=Http2
 export ConnectionStrings__DefaultConnection="Host=127.0.0.1;Port=55488;Database=honua;Username=postgres;Password=${POSTGRES_PASSWORD:?}"
 export HONUA_ADMIN_PASSWORD="$(cat "$HONUA_E2E_SERVER_STATE/admin-key")"
 export Security__ConnectionEncryption__MasterKey="$(cat "$HONUA_E2E_SERVER_STATE/master-key")"
@@ -259,11 +262,19 @@ PYTEST
         fail_gate "Live feature sync integration evidence is incomplete"
     fi
     if ! "$workspace/scripts/e2e/create-fixture-worker.sh" "http://127.0.0.1:$HONUA_E2E_HTTP_PORT" "$working_dir/admin-key" \
-            "mobile_offline_demo/Offline Field Sites" "$working_dir/ordinary-worker-key" ||
-        ! prepare_candidate_check 822x1782 320 ||
-        ! "${HONUA_E2E_UPLOAD_PYTHON:-python3}" "$workspace/scripts/e2e/run-ordinary-photo-android.py" "$serial" "$report_root/ordinary-photo" \
-            "$working_dir/ordinary-worker-key" --server-log "$HONUA_E2E_SERVER_STATE/server.log" --resumable; then
-        fail_gate "Installed Android native resumable feature photo replay failed"
+            "mobile_offline_demo/Offline Field Sites" "$working_dir/ordinary-worker-key"; then
+        fail_gate "Installed Android ordinary replay worker setup failed"
+    else
+        if ! prepare_candidate_check 822x1782 320 ||
+            ! "${HONUA_E2E_UPLOAD_PYTHON:-python3}" "$workspace/scripts/e2e/run-ordinary-photo-android.py" "$serial" "$report_root/ordinary-photo" \
+                "$working_dir/ordinary-worker-key" --server-log "$HONUA_E2E_SERVER_STATE/server.log" --resumable; then
+            fail_gate "Installed Android native resumable feature photo replay failed"
+        fi
+        if ! prepare_candidate_check 822x1782 320 ||
+            ! "${HONUA_E2E_UPLOAD_PYTHON:-python3}" "$workspace/scripts/e2e/run-ordinary-scope-android.py" "$serial" "$report_root/ordinary-scope" \
+                "$working_dir/ordinary-worker-key" --server-log "$HONUA_E2E_SERVER_STATE/server.log"; then
+            fail_gate "Installed Android ordinary replay scope isolation failed"
+        fi
     fi
 else
     fail_gate "Live feature sync integration fixture failed"

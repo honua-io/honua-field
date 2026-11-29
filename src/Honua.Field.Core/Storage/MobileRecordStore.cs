@@ -50,6 +50,7 @@ public sealed class MobileRecordStore : IRecordStore
         var document = ToDocument(entry, photos);
         var previous = await _store.LoadDocumentAsync(Collection, document.Id, ct).ConfigureAwait(false);
         var previousEntry = previous is null ? null : ReadDocument(previous);
+        SqliteRecordStore.ValidateReplayScope(entry, previousEntry is not null, previousEntry?.OrdinaryReplayScope);
         FieldRecordEntry.ValidateOrdinaryPhotos(expectedPhotos, previousEntry?.OrdinaryPhotos ?? []);
         SqliteRecordStore.ValidateOrdinaryWrite(entry, previousEntry?.SyncState, previousEntry?.RemoteId is not null,
             previousEntry?.PublishedSubmission is not null);
@@ -268,7 +269,7 @@ public sealed class MobileRecordStore : IRecordStore
             entry.Conflict is { } conflict ? new MobileRecordConflictData(
                 JsonSerializer.SerializeToElement(conflict.ServerValues, SqliteRecordStore.ValuesJsonOptions),
                 conflict.FieldConflicts.Select(field => new MobileRecordConflictField(field.FieldId, field.Label)).ToArray()) : null,
-            photos.Count == 0 ? null : photos.ToArray());
+            photos.Count == 0 ? null : photos.ToArray(), entry.OrdinaryReplayScope);
         return new OfflineDocument(record.RecordId, JsonSerializer.Serialize(data, MobileRecordJsonContext.Default.MobileRecordData));
     }
 
@@ -289,7 +290,12 @@ public sealed class MobileRecordStore : IRecordStore
         };
         ReadValues(record, data.Values);
 
-        var entry = new FieldRecordEntry(record) { PublishedSubmission = data.Submission, PublishedDraft = data.Draft };
+        var entry = new FieldRecordEntry(record)
+        {
+            PublishedSubmission = data.Submission,
+            PublishedDraft = data.Draft,
+            OrdinaryReplayScope = data.OrdinaryReplayScope
+        };
         entry.RestoreSyncState(data.SyncState, data.RemoteId, data.LastError, data.FailedAttempts, data.LastAttemptUtc, data.LastSyncedUtc);
         entry.SetVersion(data.Version);
         entry.RestoreOrdinaryPhotos(data.OrdinaryPhotos);
@@ -324,7 +330,8 @@ internal sealed record MobileRecordData(
     JsonElement Values, RecordSyncState SyncState, string? RemoteId, string? LastError,
     int FailedAttempts, DateTimeOffset? LastSyncedUtc, int Version,
     PublishedFormSubmission? Submission, PublishedFormDraft? Draft, DateTimeOffset? LastAttemptUtc = null,
-    MobileRecordConflictData? Conflict = null, OrdinaryFeaturePhoto[]? OrdinaryPhotos = null);
+    MobileRecordConflictData? Conflict = null, OrdinaryFeaturePhoto[]? OrdinaryPhotos = null,
+    OrdinaryReplayScope? OrdinaryReplayScope = null);
 
 [JsonSerializable(typeof(MobileRecordData))]
 [JsonSerializable(typeof(PublishedFormSubmission))]

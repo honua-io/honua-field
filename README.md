@@ -176,7 +176,8 @@ record. Enable offline use when publishing the form so workers can open it after
 disconnecting or restarting Field. **Save draft** keeps the inspection in
 **Records** with its original form version. **Submit** queues it for upload.
 
-**Sample Inspection Demo** opens the bundled feature-layer form. To try offline
+**Sample Inspection Demo** opens the bundled feature-layer form. Sign in before
+going offline so Field can associate the inspection with your account. To try
 photo collection, enter a site name, choose a status, tap **Add photo**, then
 **Submit**. You can close Field while the inspection is in the outbox. Once
 connected, open **Sync** and tap **Sync now**. If Honua Server accepts the
@@ -186,6 +187,11 @@ If the server refuses the upload because the worker lacks access, restore
 access and tap **Sync now** again. If the upload outcome is unknown, Field
 checks the attachment name and SHA-256 on the original feature. The inspection
 stays in **Outbox** until every photo is confirmed.
+
+If you switch servers, layers or accounts, queued inspections stay in **Outbox**.
+Restore the original destination and account to sync. For older inspections
+whose original destination or account cannot be verified, use **Export** to
+recover the record data as CSV or GeoJSON.
 [Sample form](src/Honua.Field.App/SampleForms.cs) · [Photo sync verification](docs/verification/e2e/README.md#ordinary-feature-photos-on-android)
 
 ### Basemap

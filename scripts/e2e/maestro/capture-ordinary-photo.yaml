@@ -33,5 +33,5 @@ appId: io.honua.collect
       - back
 - tapOn: Sync
 - extendedWaitUntil:
-    visible: 'Outbox 1 · Conflicts 0 · Sent 0 · Failed 0'
+    visible: 'Outbox ${OUTBOX_COUNT} · Conflicts 0 · Sent 0 · Failed 0'
     timeout: 15000

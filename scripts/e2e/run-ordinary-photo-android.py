@@ -35,7 +35,7 @@ def set_airplane_mode(device, enabled):
     raise RuntimeError(f"Timed out waiting for the default network (airplane mode {enabled})")
 
 
-def readback(layer_url, key, marker, oracle_agent, photo=None):
+def readback(layer_url, key, marker, oracle_agent, photo=None, *, feature_only=False):
     def get(path):
         request = Request(layer_url + path, headers={"X-API-Key": key, "User-Agent": oracle_agent})
         with urlopen(request, timeout=20) as response:
@@ -43,7 +43,7 @@ def readback(layer_url, key, marker, oracle_agent, photo=None):
 
     query = urlencode({"where": f"site_name='{marker}'", "outFields": "*", "f": "json"})
     features = json.loads(get("/query?" + query))["features"]
-    if photo is None:
+    if photo is None and not feature_only:
         check(not features, "The offline inspection already exists on the server")
         return
     check(len(features) == 1, f"Expected one feature, found {len(features)}")
@@ -56,6 +56,9 @@ def readback(layer_url, key, marker, oracle_agent, photo=None):
     object_id = int(attributes["objectid"])
     path = f"/{object_id}/attachments"
     attachments = json.loads(get(path + "?f=json"))["attachmentInfos"]
+    if feature_only:
+        check(not attachments, "The feature-only capture has an attachment")
+        return {"featureId": object_id, "featureCount": len(features), "attachmentCount": 0}
     check(len(attachments) == 1, f"Expected one attachment, found {len(attachments)}")
     attachment = attachments[0]
     check(attachment["contentType"] == "image/jpeg", "Uploaded photo is not a JPEG")
@@ -78,21 +81,12 @@ REQUEST_LOG = re.compile(
 GEO_SERVICES_PATH = re.compile(r"(?:^|/)(?:rest/services|sharing/rest)(?:/|$)|/(?:FeatureServer|MapServer)(?:/|$)", re.I)
 
 
-def edit_transport(server_log, offset, oracle_agent, oracle_host, feature_id, attachment_id):
+def fixture_requests(server_log, offset):
     with server_log.open("rb") as source:
         check(os.fstat(source.fileno()).st_size >= offset, "The fixture server log was truncated")
         source.seek(offset)
         lines = source.read().decode("utf-8").splitlines()
 
-    attachment_list = f"{LAYER_PATH}/{feature_id}/attachments"
-    expected_oracle = Counter({
-        f"{LAYER_PATH}/query": 3,
-        attachment_list: 2,
-        f"{attachment_list}/{attachment_id}": 2,
-    })
-    oracle = Counter()
-    unexpected = Counter()
-    grpc = {operation: [] for operation in NATIVE_OPERATIONS}
     for line in lines:
         if not REQUEST_LOG_PREFIX.match(line):
             continue
@@ -103,6 +97,20 @@ def edit_transport(server_log, offset, oracle_agent, oracle_host, feature_id, at
         check(isinstance(properties, dict) and all(
             isinstance(properties.get(key), str) for key in ("UserAgent", "RequestHost", "Protocol")
         ), "Fixture HTTP request log is missing transport properties")
+        yield method, path, status, properties
+
+
+def edit_transport(server_log, offset, oracle_agent, oracle_host, feature_id, attachment_id):
+    attachment_list = f"{LAYER_PATH}/{feature_id}/attachments"
+    expected_oracle = Counter({
+        f"{LAYER_PATH}/query": 3,
+        attachment_list: 2,
+        f"{attachment_list}/{attachment_id}": 2,
+    })
+    oracle = Counter()
+    unexpected = Counter()
+    grpc = {operation: [] for operation in NATIVE_OPERATIONS}
+    for method, path, status, properties in fixture_requests(server_log, offset):
         if properties["UserAgent"] == oracle_agent:
             if (method == "GET" and properties["RequestHost"] == oracle_host
                     and path in expected_oracle and status == "200"):
@@ -198,9 +206,10 @@ def main():
         if args.resumable:
             with tempfile.TemporaryDirectory() as capture:
                 prepare_capture(capture)
-                run_flow(args, 1, "capture-ordinary-photo", flow_dir=Path(capture), INSPECTION_NAME=marker)
+                run_flow(args, 1, "capture-ordinary-photo", flow_dir=Path(capture),
+                         INSPECTION_NAME=marker, OUTBOX_COUNT="1")
         else:
-            run_flow(args, 1, "capture-ordinary-photo", INSPECTION_NAME=marker)
+            run_flow(args, 1, "capture-ordinary-photo", INSPECTION_NAME=marker, OUTBOX_COUNT="1")
         stop(device)
         args.phase = "offline reopen"
         run_flow(args, 2, "verify-outbox")

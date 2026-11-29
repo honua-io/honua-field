@@ -1,9 +1,8 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Globalization;
-using Honua.Field.App.Capture;
 using Honua.Field.App.Services;
+using Honua.Field.Core.Records;
 using Honua.Field.Core.Storage;
 using Honua.Field.Core.Sync;
 using Honua.Field.Presentation.Sync;
@@ -20,26 +19,20 @@ namespace Honua.Field.App.Views;
 public partial class SyncPage : ContentPage
 {
     private readonly PublishedOutboxReplay _publishedReplay;
-    private readonly AppSettings _settings;
     private readonly RecordBook _book;
-    private readonly Func<GeoServicesFeatureSync> _syncFactory;
-    private readonly IInboxPullProgressStore _pullProgressStore;
+    private readonly OrdinaryRecordReplay _ordinaryReplay;
     private readonly ILogger<SyncCenterViewModel>? _logger;
     private bool _syncRequested;
 
     public SyncPage(
-        AppSettings settings,
         RecordBook book,
         PublishedOutboxReplay publishedReplay,
-        Func<GeoServicesFeatureSync> syncFactory,
-        IInboxPullProgressStore pullProgressStore,
+        OrdinaryRecordReplay ordinaryReplay,
         ILogger<SyncCenterViewModel>? logger = null)
     {
-        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _publishedReplay = publishedReplay;
         _book = book ?? throw new ArgumentNullException(nameof(book));
-        _syncFactory = syncFactory ?? throw new ArgumentNullException(nameof(syncFactory));
-        _pullProgressStore = pullProgressStore ?? throw new ArgumentNullException(nameof(pullProgressStore));
+        _ordinaryReplay = ordinaryReplay;
         _logger = logger;
         InitializeComponent();
     }
@@ -64,20 +57,26 @@ public partial class SyncPage : ContentPage
 
     private SyncCenterViewModel BindViewModel()
     {
-        // 4-arg form enables bidirectional sync: the puller queries the server and
-        // the active form lets the merge classify new-vs-conflicting records. The
-        // persister durably saves each entry's post-upload state so a restart does
-        // not re-upload (and duplicate) an already-synced record.
-        var target = _settings.Target;
+        OrdinaryReplayScope? pullScope = null;
         var vm = new SyncCenterViewModel(
-            _book.All, (entry, cancellationToken) => UploadAsync(entry, target, cancellationToken),
-            PullAsync, SampleForms.FieldSite(), _book.SaveAsync,
-            (entries, cancellationToken) => BatchUploadAsync(entries, target, cancellationToken),
+            _book.All, _ordinaryReplay.UploadAsync,
+            ct =>
+            {
+                pullScope = _ordinaryReplay.CapturePullScope();
+                return pullScope is { } scope
+                    ? _ordinaryReplay.PullAsync(scope, ct)
+                    : Task.FromResult(FeatureQueryResult.Fail("Sign in before pulling records."));
+            },
+            SampleForms.FieldSite(), _book.SaveAsync,
+            _ordinaryReplay.UploadBatchAsync,
             logger: _logger,
             replayPublished: (entry, ct) => _publishedReplay.ReplayAsync(entry, ct),
             canDispatchOrdinaryAdd: HasNetworkAccess,
-            replayOrdinaryPhotos: ReplayOrdinaryPhotosAsync,
-            canDispatchOrdinaryRecord: entry => entry.OrdinaryPhotos.All(photo => photo.Target == target));
+            replayOrdinaryPhotos: entry => HasNetworkAccess()
+                ? _ordinaryReplay.ReplayPhotosAsync(entry) : Task.FromResult(false),
+            canDispatchOrdinaryRecord: _ordinaryReplay.CanReplay,
+            checkpointOrdinaryAddsAtDispatch: true,
+            pulledScope: () => pullScope is { } scope && _ordinaryReplay.MatchesPullScope(scope) ? scope : null);
         BindingContext = vm;
         var command = new Command(
             async () => await RunSyncAsync(),
@@ -89,11 +88,6 @@ public partial class SyncPage : ContentPage
 
     private static bool HasNetworkAccess() => Microsoft.Maui.Networking.Connectivity.Current.NetworkAccess
         != Microsoft.Maui.Networking.NetworkAccess.None;
-
-    private Task<bool> ReplayOrdinaryPhotosAsync(Core.Records.FieldRecordEntry entry)
-        => HasNetworkAccess()
-            ? OrdinaryPhotoReplay.ReplayAsync(entry, _syncFactory(), _settings.Target, CaptureFiles.MediaDirectory, _book.SaveAsync)
-            : Task.FromResult(false);
 
     private async Task RunSyncAsync()
     {
@@ -121,65 +115,6 @@ public partial class SyncPage : ContentPage
             ForegroundSyncGate.Instance.Release();
         }
     }
-
-    private async Task<FeatureSyncResult> UploadAsync(
-        Core.Records.FieldRecordEntry entry, GeoServicesTarget target, CancellationToken cancellationToken)
-    {
-        var sync = _syncFactory();
-
-        // Route by the record's transport state and review status:
-        //  - a locally deleted record -> applyEdits DELETE against its server object
-        //    id (idempotent: a feature already gone is a successful no-op, never a
-        //    duplicate or error). A delete of a never-synced record is a pure local
-        //    drop — there is nothing on the server, so report success.
-        //  - a re-edited, already-synced record (PendingUpdate carrying its RemoteId)
-        //    -> applyEdits UPDATE against the existing object id (an add would
-        //    duplicate the server feature).
-        //  - a brand-new record -> applyEdits ADD under the durable verification hold.
-        // The result flows straight to the sync center, which surfaces the server's
-        // error message/code verbatim.
-        if (entry.Record.Status == Honua.Sdk.Field.Records.RecordStatus.Deleted)
-        {
-            if (entry.RemoteId is null)
-            {
-                return FeatureSyncResult.Ok(null);
-            }
-
-            if (!long.TryParse(entry.RemoteId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var deleteId)
-                || deleteId <= 0)
-            {
-                return FeatureSyncResult.Fail("This feature has an invalid server object ID. Check the server layer before retrying.");
-            }
-
-            return await sync.DeleteAsync(deleteId, target, cancellationToken);
-        }
-
-        if (entry.RemoteId is { } storedObjectId)
-        {
-            if (!long.TryParse(storedObjectId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var objectId)
-                || objectId <= 0)
-            {
-                return FeatureSyncResult.Fail("This feature has an invalid server object ID. Check the server layer before retrying.");
-            }
-
-            return await sync.UpdateAsync(objectId, entry.Record, target, cancellationToken: cancellationToken);
-        }
-
-        return await sync.SubmitAsync(entry.Record, target, cancellationToken);
-    }
-
-    private async Task<IReadOnlyList<FeatureSyncResult>> BatchUploadAsync(
-        IReadOnlyList<Core.Records.FieldRecordEntry> entries,
-        GeoServicesTarget target, CancellationToken cancellationToken)
-    {
-        var sync = _syncFactory();
-        var records = entries.Select(e => e.Record).ToList();
-        return await sync.SubmitBatchAsync(records, target, cancellationToken);
-    }
-
-    private async Task<FeatureQueryResult> PullAsync(CancellationToken cancellationToken)
-        => await _syncFactory()
-            .QueryAsync(_settings.Target, "1=1", cancellationToken);
 
     private async void OnPull(object? sender, EventArgs e)
     {
@@ -224,12 +159,18 @@ public partial class SyncPage : ContentPage
     private async void OnOpenPagedInboxPull(object? sender, EventArgs e)
     {
         const int pageSize = 100;
+        if (_ordinaryReplay.CapturePullScope() is not { } scope)
+        {
+            ResultLabel.Text = "Sign in before pulling records.";
+            return;
+        }
+
         var form = SampleForms.FieldSite();
         var pagedVm = new PagedInboxPullViewModel(
-            _pullProgressStore,
+            new PreferencesInboxPullProgressStore(scope),
             form,
-            () => SyncCenterViewModel.IndexFeatureLayerRecords(_book.All, form.FormId),
-            (offset, ct) => _syncFactory().QueryPageAsync(_settings.Target, offset, pageSize, "1=1", ct));
+            () => SyncCenterViewModel.IndexFeatureLayerRecords(_book.All, form.FormId, scope),
+            (offset, ct) => _ordinaryReplay.PullPageAsync(scope, offset, pageSize, ct));
 
         await Navigation.PushAsync(new PagedInboxPullPage(pagedVm));
     }

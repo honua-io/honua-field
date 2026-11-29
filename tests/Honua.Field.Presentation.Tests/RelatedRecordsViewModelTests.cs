@@ -1,8 +1,12 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Field.Forms;
 using Honua.Field.Core.Field.Related;
+using Honua.Field.Core.Records;
+using Honua.Field.Core.Storage;
+using Honua.Field.Core.Sync;
 using Honua.Field.Presentation.Forms;
 using Honua.Sdk.Field.Forms;
 using Honua.Sdk.Field.Records;
@@ -135,6 +139,43 @@ public sealed class RelatedRecordsViewModelTests : IDisposable
         // Unlinking null or already-removed row returns false cleanly.
         Assert.False(await vm.UnlinkAsync(null));
         Assert.False(await vm.UnlinkAsync(rowToRemove));
+    }
+
+    [Fact]
+    public async Task First_child_save_uses_the_child_target_and_identity_captured_before_the_durable_link()
+    {
+        var form = FormSession.CreateForNewRecord(CreateParentForm(), "parent-1");
+        var parentTarget = new GeoServicesTarget("https://example.test", "inspections", 7);
+        var childTarget = parentTarget with { LayerId = 8 };
+        var sessions = new AuthSessionStore();
+        var original = new AuthSession
+        {
+            UserId = "original-account",
+            AccessToken = "original-token",
+            ExpiresAtUtc = DateTimeOffset.UtcNow.AddHours(1),
+        };
+        sessions.Set(original);
+        var recordStore = new SqliteRecordStore($"Data Source={_dbPath}");
+        var book = new RecordBook(recordStore);
+        var vm = new RelatedRecordsViewModel(form.GetRelated("deficiencies"), _store,
+            prepareChildSave: child =>
+            {
+                Assert.Equal("deficiency_report", child.FormId);
+                var scope = OrdinaryReplayScope.Capture(childTarget, sessions);
+                return async ct =>
+                {
+                    Assert.Single(await _store.ListAsync("parent-1", "deficiencies", ct));
+                    sessions.Set(original with { UserId = "replacement-account", AccessToken = "replacement-token" });
+                    Assert.False(scope!.Matches(childTarget, AuthHeaderHandler.CaptureIdentifiedReplayPrincipal(sessions)));
+                    await book.AddSubmittedAsync(child, ordinaryReplayScope: scope);
+                };
+            });
+
+        var child = await vm.CreateChildAsync("Child capture");
+        var saved = Assert.Single(await recordStore.LoadAllAsync());
+        Assert.Equal(child?.RecordId, saved.Record.RecordId);
+        Assert.Equal(childTarget, saved.OrdinaryReplayScope?.Target);
+        Assert.False(saved.OrdinaryReplayScope!.MatchesTarget(parentTarget));
     }
 
     [Fact]

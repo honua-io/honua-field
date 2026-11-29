@@ -74,7 +74,7 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
         {
             previous.Transaction = transaction;
             previous.CommandText = $"""
-                SELECT sync_state, remote_id, published_submission_json, ordinary_photos_json
+                SELECT sync_state, remote_id, published_submission_json, ordinary_photos_json, ordinary_replay_scope_json
                 FROM {TableName} WHERE record_id = $id;
                 """;
             previous.Parameters.AddWithValue("$id", entry.Record.RecordId);
@@ -82,6 +82,7 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
             var exists = await reader.ReadAsync(ct).ConfigureAwait(false);
             ValidateOrdinaryWrite(entry, exists ? (RecordSyncState)reader.GetInt32(0) : null,
                 exists && !reader.IsDBNull(1), exists && !reader.IsDBNull(2));
+            ValidateReplayScope(entry, exists, exists ? ReadReplayScope(reader, 4) : null);
             FieldRecordEntry.ValidateOrdinaryPhotos(expectedPhotos, exists ? ReadOrdinaryPhotos(reader, 3) ?? [] : []);
         }
 
@@ -91,11 +92,11 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
             INSERT INTO {TableName}
                 (record_id, form_id, status, assigned_user_id, lat, lon, accuracy,
                  created_utc, submitted_utc, completed_utc, values_json,
-                 sync_state, remote_id, last_error, failed_attempts, last_synced_utc, version, published_submission_json, published_draft_json, ordinary_photos_json)
+                 sync_state, remote_id, last_error, failed_attempts, last_synced_utc, version, published_submission_json, published_draft_json, ordinary_photos_json, ordinary_replay_scope_json)
             VALUES
                 ($record_id, $form_id, $status, $assigned_user_id, $lat, $lon, $accuracy,
                  $created_utc, $submitted_utc, $completed_utc, $values_json,
-                 $sync_state, $remote_id, $last_error, $failed_attempts, $last_synced_utc, $version, $published_submission_json, $published_draft_json, $ordinary_photos_json)
+                 $sync_state, $remote_id, $last_error, $failed_attempts, $last_synced_utc, $version, $published_submission_json, $published_draft_json, $ordinary_photos_json, $ordinary_replay_scope_json)
             ON CONFLICT(record_id) DO UPDATE SET
                 form_id = excluded.form_id,
                 status = excluded.status,
@@ -115,7 +116,8 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
                 version = excluded.version,
                 published_submission_json = excluded.published_submission_json,
                 published_draft_json = excluded.published_draft_json,
-                ordinary_photos_json = excluded.ordinary_photos_json;
+                ordinary_photos_json = excluded.ordinary_photos_json,
+                ordinary_replay_scope_json = excluded.ordinary_replay_scope_json;
             """;
 
         var record = entry.Record;
@@ -148,6 +150,9 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
 
         command.Parameters.AddWithValue("$ordinary_photos_json", photos.Count == 0 ? DBNull.Value
             : JsonSerializer.Serialize(photos.ToArray(), RecordStoreJsonContext.Default.OrdinaryFeaturePhotoArray));
+        command.Parameters.AddWithValue("$ordinary_replay_scope_json", entry.OrdinaryReplayScope is { } replayScope
+            ? JsonSerializer.Serialize(replayScope, RecordStoreJsonContext.Default.OrdinaryReplayScope)
+            : DBNull.Value);
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
         entry.AcceptPersistedOrdinaryPhotos(photos);
@@ -156,6 +161,18 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
     private static OrdinaryFeaturePhoto[]? ReadOrdinaryPhotos(SqliteDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? null
             : JsonSerializer.Deserialize(reader.GetString(ordinal), RecordStoreJsonContext.Default.OrdinaryFeaturePhotoArray);
+
+    private static OrdinaryReplayScope? ReadReplayScope(SqliteDataReader reader, int ordinal) =>
+        reader.IsDBNull(ordinal) ? null
+            : JsonSerializer.Deserialize(reader.GetString(ordinal), RecordStoreJsonContext.Default.OrdinaryReplayScope);
+
+    internal static void ValidateReplayScope(FieldRecordEntry entry, bool exists, OrdinaryReplayScope? stored)
+    {
+        if (exists && stored != entry.OrdinaryReplayScope)
+        {
+            throw new InvalidOperationException("The saved record's original destination and account cannot be changed.");
+        }
+    }
 
     internal static void ValidateOrdinaryWrite(FieldRecordEntry entry, RecordSyncState? priorState,
         bool priorHasRemoteId, bool priorPublished)
@@ -184,7 +201,7 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
         command.CommandText = $"""
             SELECT record_id, form_id, status, assigned_user_id, lat, lon, accuracy,
                    created_utc, submitted_utc, completed_utc, values_json,
-                   sync_state, remote_id, last_error, failed_attempts, last_synced_utc, version, published_submission_json, published_draft_json, ordinary_photos_json
+                   sync_state, remote_id, last_error, failed_attempts, last_synced_utc, version, published_submission_json, published_draft_json, ordinary_photos_json, ordinary_replay_scope_json
             FROM {TableName};
             """;
 
@@ -256,7 +273,12 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
             ? null
             : JsonSerializer.Deserialize(reader.GetString(18), RecordStoreJsonContext.Default.PublishedFormDraft)
                 ?? throw new JsonException("Stored published form draft cannot be null.");
-        var entry = new FieldRecordEntry(record) { PublishedSubmission = submission, PublishedDraft = draft };
+        var entry = new FieldRecordEntry(record)
+        {
+            PublishedSubmission = submission,
+            PublishedDraft = draft,
+            OrdinaryReplayScope = ReadReplayScope(reader, 20)
+        };
         Rehydrate(entry, syncState, remoteId, lastError, failedAttempts, lastSyncedUtc);
         entry.SetVersion(version);
         entry.RestoreOrdinaryPhotos(ReadOrdinaryPhotos(reader, 19));
@@ -376,6 +398,7 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
                 """;
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         await EnsureColumnAsync(command, "version", "INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
+        await EnsureColumnAsync(command, "ordinary_replay_scope_json", "TEXT NULL", ct).ConfigureAwait(false);
         await EnsureColumnAsync(command, "ordinary_photos_json", "TEXT NULL", ct).ConfigureAwait(false);
         await EnsureColumnAsync(command, "published_submission_json", "TEXT NULL", ct).ConfigureAwait(false);
         await EnsureColumnAsync(command, "published_draft_json", "TEXT NULL", ct).ConfigureAwait(false);
@@ -396,6 +419,7 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
 [JsonSerializable(typeof(PublishedFormSubmission))]
 [JsonSerializable(typeof(PublishedFormDraft))]
 [JsonSerializable(typeof(OrdinaryFeaturePhoto[]))]
+[JsonSerializable(typeof(OrdinaryReplayScope))]
 internal sealed partial class RecordStoreJsonContext : JsonSerializerContext
 {
 }

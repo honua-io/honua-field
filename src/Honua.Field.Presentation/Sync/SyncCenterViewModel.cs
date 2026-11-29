@@ -85,6 +85,8 @@ public sealed class SyncCenterViewModel : ObservableObject
     private readonly Func<FieldRecordEntry, Task<bool>>? _replayOrdinaryPhotos;
     private readonly Func<FieldRecordEntry, bool>? _canDispatchOrdinaryRecord;
     private readonly Func<bool>? _canDispatchOrdinaryAdd;
+    private readonly bool _checkpointOrdinaryAddsAtDispatch;
+    private readonly Func<OrdinaryReplayScope?>? _pulledScope;
     private readonly FeaturePuller? _puller;
     private readonly FormDefinition? _form;
     private readonly FeaturePullService _pullService = new();
@@ -127,6 +129,8 @@ public sealed class SyncCenterViewModel : ObservableObject
     /// <param name="canDispatchOrdinaryAdd">Whether the device can attempt an ordinary add now.</param>
     /// <param name="replayOrdinaryPhotos">Optional replay handler for acknowledged ordinary features with pending photos.</param>
     /// <param name="canDispatchOrdinaryRecord">Optional check that the current target is valid for an ordinary record.</param>
+    /// <param name="checkpointOrdinaryAddsAtDispatch">Whether the uploader performs the durable add checkpoint at transport dispatch.</param>
+    /// <param name="pulledScope">Returns the scope of the successful pull for remote object lookup.</param>
     public SyncCenterViewModel(
         IEnumerable<FieldRecordEntry> entries,
         RecordUploader uploader,
@@ -139,7 +143,9 @@ public sealed class SyncCenterViewModel : ObservableObject
         Func<FieldRecordEntry, CancellationToken, Task<bool>>? replayPublished = null,
         Func<bool>? canDispatchOrdinaryAdd = null,
         Func<FieldRecordEntry, Task<bool>>? replayOrdinaryPhotos = null,
-        Func<FieldRecordEntry, bool>? canDispatchOrdinaryRecord = null)
+        Func<FieldRecordEntry, bool>? canDispatchOrdinaryRecord = null,
+        bool checkpointOrdinaryAddsAtDispatch = false,
+        Func<OrdinaryReplayScope?>? pulledScope = null)
     {
         ArgumentNullException.ThrowIfNull(entries);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
@@ -149,6 +155,8 @@ public sealed class SyncCenterViewModel : ObservableObject
         _persist = persist;
         _replayOrdinaryPhotos = replayOrdinaryPhotos;
         _canDispatchOrdinaryRecord = canDispatchOrdinaryRecord;
+        _checkpointOrdinaryAddsAtDispatch = checkpointOrdinaryAddsAtDispatch;
+        _pulledScope = pulledScope;
         _puller = puller;
         _form = form;
         _replayPublished = replayPublished;
@@ -267,7 +275,13 @@ public sealed class SyncCenterViewModel : ObservableObject
                 return null;
             }
 
-            var merge = _pullService.Merge(_form, queryResult.Records, IndexFeatureLayerRecords(_entries, _form.FormId));
+            var scope = _pulledScope?.Invoke();
+            if (_pulledScope is not null && scope is null)
+            {
+                return null;
+            }
+
+            var merge = _pullService.Merge(_form, queryResult.Records, IndexFeatureLayerRecords(_entries, _form.FormId, scope));
 
             foreach (var classification in merge.Classifications)
             {
@@ -281,7 +295,7 @@ public sealed class SyncCenterViewModel : ObservableObject
                 // box; bind the review to that entry so resolving it re-queues the
                 // merged record through the normal sync path.
                 var entry = FindEntry(classification.Local?.RecordId ?? classification.Conflict.RecordId);
-                if (entry is not null)
+                if (entry is not null && (scope is null || MatchesScope(entry, scope)))
                 {
                     entry.MarkConflicted(classification.Conflict);
                     if (_persist is not null)
@@ -336,12 +350,14 @@ public sealed class SyncCenterViewModel : ObservableObject
     }
 
     /// <summary>Finds records synced through this form's feature layer. Published submissions own a separate target.</summary>
-    public static IReadOnlyDictionary<long, FieldRecord> IndexFeatureLayerRecords(IEnumerable<FieldRecordEntry> entries, string formId)
+    public static IReadOnlyDictionary<long, FieldRecord> IndexFeatureLayerRecords(
+        IEnumerable<FieldRecordEntry> entries, string formId, OrdinaryReplayScope? scope = null)
     {
         var index = new Dictionary<long, FieldRecord>();
         foreach (var entry in entries)
         {
             if (entry.PublishedSubmission is null && entry.Record.FormId == formId
+                && (scope is null || MatchesScope(entry, scope))
                 && entry.RemoteId is { } remoteId
                 && long.TryParse(remoteId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var objectId))
             {
@@ -351,6 +367,9 @@ public sealed class SyncCenterViewModel : ObservableObject
 
         return index;
     }
+
+    private static bool MatchesScope(FieldRecordEntry entry, OrdinaryReplayScope scope) =>
+        entry.OrdinaryReplayScope?.Matches(scope.Target, scope.Principal, scope.NativeBaseUrl) == true;
 
     /// <summary>Runs a sync pass over all pending records.</summary>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -391,7 +410,7 @@ public sealed class SyncCenterViewModel : ObservableObject
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var complete = false;
-                if (_replayOrdinaryPhotos is not null)
+                if (_canDispatchOrdinaryRecord?.Invoke(entry) != false && _replayOrdinaryPhotos is not null)
                 {
                     try
                     {
@@ -470,7 +489,7 @@ public sealed class SyncCenterViewModel : ObservableObject
                     continue;
                 }
             }
-            else
+            else if (!_checkpointOrdinaryAddsAtDispatch)
             {
                 entry.MarkUploading();
             }
@@ -478,6 +497,10 @@ public sealed class SyncCenterViewModel : ObservableObject
             try
             {
                 var result = await _uploader(entry, cancellationToken);
+                if (result.ReplayBlocked)
+                {
+                    continue;
+                }
                 if (ordinaryAdd ? entry.ApplyOrdinaryAddResult(result) : ApplyResult(entry, result))
                 {
                     synced++;
@@ -547,6 +570,11 @@ public sealed class SyncCenterViewModel : ObservableObject
                 var result = i < results.Count
                     ? results[i]
                     : FeatureSyncResult.Fail("The server did not return a result for this record.");
+                if (result.ReplayBlocked)
+                {
+                    continue;
+                }
+
                 if (chunk[i].ApplyOrdinaryAddResult(result))
                 {
                     synced++;
@@ -592,7 +620,10 @@ public sealed class SyncCenterViewModel : ObservableObject
 
         try
         {
-            await entry.PrepareOrdinaryAddAsync(e => _persist?.Invoke(e) ?? Task.CompletedTask);
+            if (!_checkpointOrdinaryAddsAtDispatch)
+            {
+                await entry.PrepareOrdinaryAddAsync(e => _persist?.Invoke(e) ?? Task.CompletedTask);
+            }
             return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

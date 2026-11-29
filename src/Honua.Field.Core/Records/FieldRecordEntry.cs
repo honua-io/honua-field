@@ -36,6 +36,9 @@ public sealed class FieldRecordEntry
     /// <summary>Saved editor state for a published form draft.</summary>
     public PublishedFormDraft? PublishedDraft { get; init; }
 
+    /// <summary>The original ordinary replay destination and identifier for the caller.</summary>
+    public OrdinaryReplayScope? OrdinaryReplayScope { get; init; }
+
     /// <summary>Current transport state.</summary>
     public RecordSyncState SyncState { get; private set; }
 
@@ -106,7 +109,11 @@ public sealed class FieldRecordEntry
         LastError = OrdinaryAddVerificationMessage;
     }
 
-    public async Task PrepareOrdinaryAddAsync(Func<FieldRecordEntry, Task> persist)
+    public async Task PrepareOrdinaryAddAsync(Func<FieldRecordEntry, Task> persist) =>
+        await CheckpointOrdinaryAddAsync(persist);
+
+    /// <summary>Persists the add checkpoint and supplies a rollback for an edit stopped before dispatch.</summary>
+    public async Task<Func<Task>> CheckpointOrdinaryAddAsync(Func<FieldRecordEntry, Task> persist)
     {
         var previousState = SyncState;
         var previousError = LastError;
@@ -118,10 +125,21 @@ public sealed class FieldRecordEntry
         }
         catch
         {
+            Restore();
+            throw;
+        }
+
+        return () =>
+        {
+            Restore();
+            return persist(this);
+        };
+
+        void Restore()
+        {
             SyncState = previousState;
             LastError = previousError;
             LastAttemptUtc = previousAttempt;
-            throw;
         }
     }
 
@@ -310,6 +328,11 @@ public sealed class FieldRecordEntry
             throw new ArgumentException("A photo must have a unique capture identifier.", nameof(photo));
         }
 
+        if (OrdinaryReplayScope is { } scope && !scope.MatchesTarget(photo.Target))
+        {
+            throw new ArgumentException("The photo target must match the record's replay target.", nameof(photo));
+        }
+
         if (photo.State != OrdinaryPhotoState.Pending || photo.ServerAttachmentId is not null || photo.NativeCommit is not null)
         {
             throw new ArgumentException("Newly captured photos must be pending upload.", nameof(photo));
@@ -402,6 +425,7 @@ public sealed class FieldRecordEntry
 
         var snapshot = new FieldRecordEntry(record, SyncState)
         {
+            OrdinaryReplayScope = OrdinaryReplayScope,
             PublishedDraft = PublishedDraft,
             PublishedSubmission = PublishedSubmission,
             Version = Version,

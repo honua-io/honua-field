@@ -8,7 +8,7 @@ using Honua.Field.Presentation.Mvvm;
 namespace Honua.Field.Presentation.Records;
 
 /// <summary>A record row for the Drafts/Outbox/Sent lists.</summary>
-public sealed class RecordRowViewModel(FieldRecordEntry entry) : ObservableObject
+public sealed class RecordRowViewModel(FieldRecordEntry entry, bool replayContextMatches = true) : ObservableObject
 {
     /// <summary>The underlying record entry.</summary>
     public FieldRecordEntry Entry { get; } = entry;
@@ -28,6 +28,9 @@ public sealed class RecordRowViewModel(FieldRecordEntry entry) : ObservableObjec
         RecordBox.Drafts => "Draft",
         RecordBox.Sent => $"Sent — {Entry.RemoteId ?? "synced"}",
         RecordBox.Conflicts => "Conflict — needs review",
+        _ when Entry.PublishedSubmission is null && !replayContextMatches => Entry.OrdinaryReplayScope is null
+            ? "Original destination or account unverified. Use Export to recover record data."
+            : "Return to the original server, layer and account to sync.",
         _ when Entry.HasPendingOrdinaryPhotos => "Feature sent. Photos still need sync.",
         _ when Entry.RequiresServerVerification => FieldRecordEntry.OrdinaryAddVerificationMessage,
         _ when Entry.SyncState == RecordSyncState.SubmissionRejected => Entry.CanOpenPublishedEditor
@@ -64,14 +67,17 @@ public sealed class RecordBoxGroup(string title, IEnumerable<RecordBoxItem> item
 public sealed class RecordBoxViewModel : ObservableObject
 {
     private readonly List<FieldRecordEntry> _entries;
+    private readonly Func<FieldRecordEntry, bool>? _canReplayOrdinary;
     private SyncSummary _summary;
 
     /// <summary>Creates the records view-model over the tracked entries.</summary>
     /// <param name="entries">Captured records to display.</param>
-    public RecordBoxViewModel(IEnumerable<FieldRecordEntry> entries)
+    /// <param name="canReplayOrdinary">Checks whether the current destination and account match a queued ordinary record.</param>
+    public RecordBoxViewModel(IEnumerable<FieldRecordEntry> entries, Func<FieldRecordEntry, bool>? canReplayOrdinary = null)
     {
         ArgumentNullException.ThrowIfNull(entries);
         _entries = entries.ToList();
+        _canReplayOrdinary = canReplayOrdinary;
         Drafts = [];
         Outbox = [];
         Conflicts = [];
@@ -133,7 +139,9 @@ public sealed class RecordBoxViewModel : ObservableObject
         target.Clear();
         foreach (var entry in _entries.Where(e => e.Box == box))
         {
-            target.Add(new RecordRowViewModel(entry));
+            var matches = box != RecordBox.Outbox || entry.PublishedSubmission is not null
+                || _canReplayOrdinary is null || _canReplayOrdinary(entry);
+            target.Add(new RecordRowViewModel(entry, matches));
         }
     }
 }

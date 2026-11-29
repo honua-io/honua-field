@@ -46,6 +46,7 @@ public sealed class RelatedRecordsViewModel : ObservableObject
     private readonly RelatedRecords _related;
     private readonly IRelatedRecordStore? _store;
     private readonly Func<string> _idGenerator;
+    private readonly Func<FieldRecord, Func<CancellationToken, Task>>? _prepareChildSave;
     private string _newChildLabel = string.Empty;
     private string _existingRecordId = string.Empty;
     private string _existingRecordLabel = string.Empty;
@@ -56,13 +57,16 @@ public sealed class RelatedRecordsViewModel : ObservableObject
     /// <param name="related">The parent→children relationship model.</param>
     /// <param name="store">Optional durable link store for persistence and integrity checks.</param>
     /// <param name="idGenerator">Optional generator for newly created child record ids.</param>
+    /// <param name="prepareChildSave">Optional callback that captures the child save context before linking and returns its save operation.</param>
     public RelatedRecordsViewModel(
         RelatedRecords related,
         IRelatedRecordStore? store = null,
-        Func<string>? idGenerator = null)
+        Func<string>? idGenerator = null,
+        Func<FieldRecord, Func<CancellationToken, Task>>? prepareChildSave = null)
     {
         _related = related ?? throw new ArgumentNullException(nameof(related));
         _store = store;
+        _prepareChildSave = prepareChildSave;
         _idGenerator = idGenerator ?? (() => Guid.NewGuid().ToString("n"));
         Children = [];
         CreateChildCommand = new RelayCommand(() => _ = RunCommandAsync(() => CreateChildAsync()), () => !IsBusy);
@@ -221,18 +225,31 @@ public sealed class RelatedRecordsViewModel : ObservableObject
             var childId = _idGenerator();
             var child = _related.Create(childId, effectiveLabel);
 
-            if (_store is not null)
+            var linked = false;
+            try
             {
-                var link = _related.Children.Last(c => string.Equals(c.RecordId, child.RecordId, StringComparison.Ordinal));
-                try
+                var saveChild = _prepareChildSave?.Invoke(child);
+                if (_store is not null)
                 {
+                    var link = _related.Children.Last(c => string.Equals(c.RecordId, child.RecordId, StringComparison.Ordinal));
                     await _store.LinkAsync(ParentRecordId, FieldId, link, Behavior, ct);
+                    linked = true;
                 }
-                catch
+
+                if (saveChild is not null)
                 {
-                    _related.Unlink(child.RecordId);
-                    throw;
+                    await saveChild(ct);
                 }
+            }
+            catch
+            {
+                _related.Unlink(child.RecordId);
+                if (linked)
+                {
+                    await _store!.UnlinkAsync(ParentRecordId, FieldId, child.RecordId, CancellationToken.None);
+                }
+
+                throw;
             }
 
             NewChildLabel = string.Empty;

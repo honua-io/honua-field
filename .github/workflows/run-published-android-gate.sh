@@ -198,6 +198,7 @@ required = {
     "Batch_add_persists_each_feature_once_and_returns_matching_object_ids",
     "Geo_grpc_single_add_lost_receipt_is_held_after_reopen",
     "Geo_grpc_batch_add_lost_receipt_is_held_after_reopen",
+    "Geo_grpc_projected_layer_rejects_wgs84_adds_without_writing",
     "Ordinary_attachment_round_trips_metadata_and_photo_bytes",
     "Lost_add_acknowledgment_survives_reopen_without_creating_a_second_feature",
     "Lost_batch_add_acknowledgment_survives_reopen_without_duplicating_features",

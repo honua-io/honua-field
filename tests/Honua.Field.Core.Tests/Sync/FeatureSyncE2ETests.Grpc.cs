@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using System.Net;
+using System.Text.Json;
 using Geospatial.V1;
 using Google.Protobuf;
 using Honua.Field.Core.Records;
@@ -24,6 +25,42 @@ public partial class FeatureSyncE2ETests
     [SkippableFact]
     public Task Geo_grpc_batch_add_lost_receipt_is_held_after_reopen()
         => VerifyGeoGrpcLostReceiptAsync(rowCount: 2, useBatch: true);
+
+    [SkippableFact]
+    public async Task Geo_grpc_projected_layer_rejects_wgs84_adds_without_writing()
+    {
+        Skip.IfNot(Enabled && !string.IsNullOrWhiteSpace(GrpcServerUrl),
+            "HONUA_E2E_SERVER and HONUA_E2E_GRPC_SERVER are required for live Geo gRPC tests.");
+
+        var target = Target with { LayerId = 68930 };
+        using var wire = new DropCommittedGrpcAddResponse();
+        using var grpcHttp = Authed(wire);
+        using var rest = new ObserveRestEdits();
+        using var restHttp = Authed(rest);
+        using var readHttp = Authed();
+        var sync = new GeoServicesFeatureSync(restHttp, grpcHttp: grpcHttp,
+            grpcDevelopmentBaseAddress: new Uri(GrpcServerUrl!));
+        var records = Enumerable.Range(0, 3)
+            .Select(_ => Site(Marker(), record => record.Location = new FieldGeoPoint(47, -122)))
+            .ToArray();
+
+        var single = await sync.SubmitAsync(records[0], target);
+        var batch = await sync.SubmitBatchAsync(records[1..], target);
+
+        Assert.Equal(2, batch.Count);
+        foreach (var result in batch.Prepend(single))
+        {
+            Assert.False(result.Success);
+            Assert.Null(result.ObjectId);
+            Assert.Contains("spatial reference", result.Error, StringComparison.OrdinalIgnoreCase);
+        }
+
+        Assert.Empty(wire.Edits);
+        Assert.Equal(2, rest.EditRequests);
+        using var persisted = JsonDocument.Parse(await readHttp.GetStringAsync(
+            $"{target.QueryUrl}?f=json&where=1%3D1&returnCountOnly=true"));
+        Assert.Equal(0, persisted.RootElement.GetProperty("count").GetInt32());
+    }
 
     private static async Task VerifyGeoGrpcLostReceiptAsync(int rowCount, bool useBatch)
     {

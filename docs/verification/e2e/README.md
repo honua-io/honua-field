@@ -167,7 +167,7 @@ The [live GeoServices tests](../../../tests/Honua.Field.Core.Tests/Sync/FeatureS
 
 The server can return error code 1000 for both transient write contention and a missing feature. Field uses the error message to decide whether to retry. The tests also account for integer attributes returned as strings from server JSONB storage.
 
-The [live Geo gRPC tests](../../../tests/Honua.Field.Core.Tests/Sync/FeatureSyncE2ETests.Grpc.cs) use both fixture listeners and the seeded layer's GlobalID field. For a single add and a batch add, they inspect the HTTP/2 request, including the scoped idempotency key and client GlobalIDs, then drop a successful server receipt. They reopen the encrypted Outbox, verify the entries are held for server verification, and query the server independently to check the stored object IDs and GlobalIDs.
+The [live Geo gRPC tests](../../../tests/Honua.Field.Core.Tests/Sync/FeatureSyncE2ETests.Grpc.cs) use both fixture listeners and the seeded layer's GlobalID field. For a single add and a batch add, they inspect the HTTP/2 request, including the scoped idempotency key and client GlobalIDs, then drop a successful server receipt. They reopen the encrypted Outbox, verify the entries are held for server verification, and query the server independently to check the stored object IDs and GlobalIDs. The separate Web Mercator fixture (layer `68930`) verifies that a WGS84 capture takes the REST path for both single and batch writes, receives a spatial reference rejection, and leaves the layer empty.
 
 ```bash
 HONUA_E2E_SERVER="http://127.0.0.1:$HONUA_E2E_HTTP_PORT" \

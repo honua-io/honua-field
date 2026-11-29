@@ -142,7 +142,7 @@ proven; these are device-sensor integrations.
 | G4 | Embedded 2D map rendering surface (OSM tiles, no API key) | 🧱✅ | field |
 | G5 | External high-accuracy GNSS receivers (Bluetooth) | ❌ | mobile |
 | G6 | On-device AR scene anchoring (physical device) | 🧩 | field |
-| G7 | Snap-to-feature / topology assist | 🧱 | sdk |
+| G7 | Snap-to-feature / topology assist | 🧱✅ Offline snapping to saved inspection points in the Field Geometry editor ([installed Android verification](docs/verification/e2e/README.md#published-xlsform-android-gate)). Snapping to downloaded features and edges, and topology assistance, remain open in [#223](https://github.com/honua-io/honua-field/issues/223). | field (Geometry UI and cached records), sdk (spatial snapping) |
 
 ## 3. Forms & authoring
 

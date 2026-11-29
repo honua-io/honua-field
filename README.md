@@ -12,8 +12,10 @@ encrypted offline storage (SQLCipher), connectivity-aware bidirectional sync
 with field-level conflict review, GPS/geometry capture, photo/signature/barcode
 capture, bulk export (CSV, GeoJSON, KML, Excel, GeoPackage, Shapefile), and
 optional AI-assisted capture. Field sends ordinary feature adds to Honua Server
-using **Geo gRPC** over HTTP/2. Single records and batches use the same native
-edit RPC. Field uses GeoServices REST for paged reads, updates, deletes and
+using **Geo gRPC** over HTTP/2. Adds containing captured locations use gRPC
+when layer metadata confirms EPSG:4326. Other coordinate systems and unknown
+layer CRS use GeoServices REST with the capture CRS declared on each point.
+Field also uses GeoServices REST for paged reads, updates, deletes and
 attachments. Published XLSForm submissions use the versioned Forms API.
 Field can also sync to a REST-only FeatureServer. [Self-hosting guide](docs/self-hosting.md)
 

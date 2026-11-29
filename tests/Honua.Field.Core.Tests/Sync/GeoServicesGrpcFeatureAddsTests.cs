@@ -46,6 +46,8 @@ public class GeoServicesGrpcFeatureAddsTests
         var request = wire.Requests[0];
         Assert.Equal("svc", request.ServiceId);
         Assert.Equal(3, request.LayerId);
+        Assert.Equal(3, wire.MetadataRequests);
+        Assert.Equal(0, wire.RestRequests);
         Assert.True(request.UseGlobalIds);
         Assert.True(request.RollbackOnFailure);
         Assert.Equal(Guid.Parse(GeoServicesFeatureSync.GlobalIdFor(first)), Guid.Parse(request.Adds[0].GlobalId));
@@ -99,6 +101,84 @@ public class GeoServicesGrpcFeatureAddsTests
             Assert.Equal(400, row.ErrorCode);
         });
         Assert.Single(wire.Requests);
+        Assert.Equal(0, wire.RestRequests);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Unsolicited_edit_receipts_invalidate_claimed_add_success(bool update)
+    {
+        using var wire = new EditWire((edit, _) =>
+        {
+            var receipt = new ApplyEditsResponse
+            {
+                AddResults = { new EditResult { Success = true, ObjectId = 203, GlobalId = edit.Adds[0].GlobalId } },
+            };
+            (update ? receipt.UpdateResults : receipt.DeleteResults).Add(new EditResult { Success = true, ObjectId = 204 });
+            return Reply(receipt);
+        });
+        using var http = new HttpClient(wire);
+        var result = await new GeoServicesFeatureSync(http).SubmitAsync(Site("one"), Target);
+
+        Assert.False(result.Success);
+        Assert.False(result.DefinitiveEditRejection);
+        Assert.Single(wire.Requests);
+        Assert.Equal(0, wire.RestRequests);
+    }
+
+    [Theory]
+    [InlineData("""{"id":3,"spatialReference":{"wkid":3857}}""")]
+    [InlineData("""{"id":3}""")]
+    [InlineData("""{"id":3,"spatialReference":{"wkid":4326},"extent":{"spatialReference":{"wkid":3857}}}""")]
+    [InlineData("invalid JSON")]
+    public async Task Projected_and_unknown_crs_keep_a_mixed_batch_together_on_rest(string metadata)
+    {
+        using var wire = new EditWire((_, _) => throw new InvalidOperationException("Mixed batch was sent over gRPC."), metadata);
+        using var http = new HttpClient(wire);
+        var withoutLocation = new FieldRecord { RecordId = "no-location", FormId = "f" };
+
+        var results = await new GeoServicesFeatureSync(http).SubmitBatchAsync([withoutLocation, Site("site")], Target);
+
+        Assert.Equal(2, results.Count);
+        Assert.Equal(1, wire.MetadataRequests);
+        Assert.Empty(wire.Requests);
+        Assert.Equal(1, wire.RestRequests);
+        using var adds = JsonDocument.Parse(Uri.UnescapeDataString(wire.RestBodies.Single().Split('&')
+            .Single(field => field.StartsWith("adds=", StringComparison.Ordinal))["adds=".Length..]));
+        Assert.False(adds.RootElement[0].TryGetProperty("geometry", out _));
+        Assert.Equal(4326, adds.RootElement[1].GetProperty("geometry").GetProperty("spatialReference").GetProperty("wkid").GetInt32());
+    }
+
+    [Fact]
+    public async Task Adds_without_locations_use_native_without_a_crs_lookup()
+    {
+        using var wire = new EditWire((edit, _) =>
+            Reply(new EditResult { Success = true, ObjectId = 205, GlobalId = edit.Adds[0].GlobalId }), """{"id":3}""");
+        using var http = new HttpClient(wire);
+        var record = new FieldRecord { RecordId = "no-location", FormId = "f" };
+
+        Assert.True((await new GeoServicesFeatureSync(http).SubmitAsync(record, Target)).Success);
+        Assert.Equal(0, wire.MetadataRequests);
+        Assert.Single(wire.Requests);
+        Assert.Equal(0, wire.RestRequests);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Invalid_location_is_rejected_before_any_request_including_metadata(bool preferGrpc)
+    {
+        using var wire = new EditWire((_, _) => throw new InvalidOperationException("Invalid point was sent."));
+        using var http = new HttpClient(wire);
+        var record = Site("invalid");
+        record.Location = new FieldGeoPoint(21.30, double.PositiveInfinity);
+        var result = await new GeoServicesFeatureSync(http, preferGrpc: preferGrpc).SubmitAsync(record, Target);
+
+        Assert.True(result.AddNotDispatched);
+        Assert.Equal(0, result.Attempts);
+        Assert.Equal(0, wire.MetadataRequests);
+        Assert.Empty(wire.Requests);
         Assert.Equal(0, wire.RestRequests);
     }
 
@@ -180,9 +260,12 @@ public class GeoServicesGrpcFeatureAddsTests
     private static FieldRecord Site(string id) =>
         new() { RecordId = id, FormId = "f", Location = new FieldGeoPoint(21.30, -157.82) };
 
-    private static HttpResponseMessage Reply(EditResult result, ErrorDetail? error = null)
+    private static HttpResponseMessage Reply(EditResult result, ErrorDetail? error = null) =>
+        Reply(new ApplyEditsResponse { AddResults = { result }, Error = error });
+
+    private static HttpResponseMessage Reply(ApplyEditsResponse receipt)
     {
-        var message = new ApplyEditsResponse { AddResults = { result }, Error = error }.ToByteArray();
+        var message = receipt.ToByteArray();
         var frame = new byte[5 + message.Length];
         BinaryPrimitives.WriteInt32BigEndian(frame.AsSpan(1, 4), message.Length);
         message.CopyTo(frame, 5);
@@ -205,16 +288,27 @@ public class GeoServicesGrpcFeatureAddsTests
         Content = new ByteArrayContent(frame) { Headers = { ContentType = new MediaTypeHeaderValue("application/grpc") } },
     };
 
-    private sealed class EditWire(Func<ApplyEditsRequest, int, HttpResponseMessage> respond) : HttpMessageHandler
+    private sealed class EditWire(Func<ApplyEditsRequest, int, HttpResponseMessage> respond,
+        string metadata = """{"id":3,"spatialReference":{"wkid":4326}}""") : HttpMessageHandler
     {
         public List<ApplyEditsRequest> Requests { get; } = [];
+        public List<string> RestBodies { get; } = [];
         public int RestRequests { get; private set; }
+        public int MetadataRequests { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            if (request.Method == HttpMethod.Get)
+            {
+                Assert.EndsWith("/FeatureServer/3", request.RequestUri!.AbsolutePath, StringComparison.Ordinal);
+                MetadataRequests++;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(metadata) };
+            }
+
             if (request.RequestUri!.AbsolutePath != "/geospatial.v1.FeatureService/ApplyEdits")
             {
                 RestRequests++;
+                RestBodies.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent("""{"addResults":[{"objectId":401,"success":true}]}"""),

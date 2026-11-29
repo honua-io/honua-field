@@ -6,7 +6,11 @@ sends single and batch adds to Honua Server over Geo gRPC. Configure the
 server or reverse proxy to accept HTTP/2 over TLS and route
 `/geospatial.v1.FeatureService/ApplyEdits` to the gRPC service. The same
 deployment also serves the Forms API and GeoServices routes described below.
-Field supports existing REST-only FeatureServers for ordinary feature capture.
+For adds containing captured locations, Field uses the FeatureServer layer
+metadata to confirm EPSG:4326 before sending over gRPC. Field sends the whole
+add request over GeoServices REST when the layer uses another CRS or its CRS
+cannot be verified. Field supports existing REST-only FeatureServers for
+ordinary feature capture.
 
 It is grounded in the app's real configuration surface — every key named here is
 read by [`AppSettings.Load()`](../src/Honua.Field.App/Services/AppSettings.cs)

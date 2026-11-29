@@ -388,6 +388,15 @@ public sealed class GeoServicesFeatureSync
             return Enumerable.Repeat(AddEncodingFailure(), records.Count).ToArray();
         }
 
+        // The native point payload carries coordinates in layer units without a
+        // source CRS. Keep a mixed batch together on REST unless its target is
+        // confirmed to accept the captured WGS84 coordinates directly.
+        if (adds.Any(add => add.NtsGeometry is not null)
+            && !await HasWgs84LayerAsync(target, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
         using var channel = GrpcChannel.ForAddress(address, new GrpcChannelOptions { HttpClient = _grpcHttp });
         using var grpc = new HonuaGrpcClient(channel, new HonuaGrpcClientOptions
         {
@@ -452,6 +461,35 @@ public sealed class GeoServicesFeatureSync
     private static bool IsUnsupportedGrpcMethod(RpcException rpc) =>
         rpc.StatusCode == StatusCode.Unimplemented
         && (rpc.Status.Detail is "Method is unimplemented." or "Service is unimplemented.");
+
+    private async Task<bool> HasWgs84LayerAsync(GeoServicesTarget target, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(_http.Timeout);
+            var client = CreateFeatureServerClient(_http, target);
+            var layer = await client.GetLayerInfoAsync(target.ServiceId, target.LayerId, deadline.Token)
+                .ConfigureAwait(false);
+            var declared = layer.SpatialReference;
+            var extent = layer.Extent?.SpatialReference;
+            return layer.Id == target.LayerId
+                && IsWgs84(declared ?? extent)
+                && (extent is null || IsWgs84(extent));
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is Honua.Sdk.Abstractions.HonuaException or HttpRequestException or JsonException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return false;
+        }
+    }
+
+    private static bool IsWgs84(FeatureServerSpatialReference? reference) =>
+        reference is { Wkid: 4326, LatestWkid: null or 4326 } or { Wkid: null, LatestWkid: 4326 };
 
     private static GrpcEdits.Feature BuildGrpcAdd(FieldRecord record)
     {
@@ -539,7 +577,8 @@ public sealed class GeoServicesFeatureSync
             response.Error?.Code);
         var results = new FeatureSyncResult[adds.Count];
         Array.Fill(results, unresolved);
-        if (response.Error is not null || response.AddResults.Count > adds.Count)
+        if (response.Error is not null || response.AddResults.Count > adds.Count
+            || response.UpdateResults.Count != 0 || response.DeleteResults.Count != 0)
         {
             return results;
         }
@@ -1318,8 +1357,13 @@ public sealed class GeoServicesFeatureSync
             var isLast = attempt >= _retry.MaxAttempts;
             try
             {
-                result = (await send(cancellationToken).ConfigureAwait(false))
-                    with { Attempts = attempt };
+                result = await send(cancellationToken).ConfigureAwait(false);
+                if (result.AddNotDispatched)
+                {
+                    return result with { Attempts = attempt - 1 };
+                }
+
+                result = result with { Attempts = attempt };
 
                 if (result.Success || isLast || (!idempotent && !result.DefinitiveEditRejection)
                     || !IsRetryable(result, idempotent))

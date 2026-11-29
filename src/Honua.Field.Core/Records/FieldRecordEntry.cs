@@ -109,6 +109,17 @@ public sealed class FieldRecordEntry
         LastError = OrdinaryAddVerificationMessage;
     }
 
+    internal Guid? OrdinaryAddCheckpointId { get; private set; }
+    internal bool IsRestoringOrdinaryAddCheckpoint { get; private set; }
+
+    internal void AcceptPersistedOrdinaryAddState()
+    {
+        if (SyncState != RecordSyncState.AddNeedsVerification)
+        {
+            OrdinaryAddCheckpointId = null;
+        }
+    }
+
     public async Task PrepareOrdinaryAddAsync(Func<FieldRecordEntry, Task> persist) =>
         await CheckpointOrdinaryAddAsync(persist);
 
@@ -118,24 +129,53 @@ public sealed class FieldRecordEntry
         var previousState = SyncState;
         var previousError = LastError;
         var previousAttempt = LastAttemptUtc;
+        var previousCheckpointId = OrdinaryAddCheckpointId;
+        var checkpointId = Guid.NewGuid();
+        var recordId = Record.RecordId;
+
         MarkAddNeedsVerification();
+        OrdinaryAddCheckpointId = checkpointId;
+        var checkpointAttempt = LastAttemptUtc;
         try
         {
             await persist(this);
         }
         catch
         {
-            Restore();
+            RestorePreviousState();
+            OrdinaryAddCheckpointId = previousCheckpointId;
             throw;
         }
 
-        return () =>
+        return async () =>
         {
-            Restore();
-            return persist(this);
+            if (OrdinaryAddCheckpointId != checkpointId || SyncState != RecordSyncState.AddNeedsVerification
+                || !IsOrdinaryAdd || Record.RecordId != recordId)
+            {
+                return;
+            }
+
+            RestorePreviousState();
+            IsRestoringOrdinaryAddCheckpoint = true;
+            try
+            {
+                await persist(this);
+                OrdinaryAddCheckpointId = null;
+            }
+            catch
+            {
+                SyncState = RecordSyncState.AddNeedsVerification;
+                LastError = OrdinaryAddVerificationMessage;
+                LastAttemptUtc = checkpointAttempt;
+                throw;
+            }
+            finally
+            {
+                IsRestoringOrdinaryAddCheckpoint = false;
+            }
         };
 
-        void Restore()
+        void RestorePreviousState()
         {
             SyncState = previousState;
             LastError = previousError;

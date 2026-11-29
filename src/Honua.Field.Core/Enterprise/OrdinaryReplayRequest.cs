@@ -15,6 +15,9 @@ public sealed class OrdinaryReplayRequest(string principal, string nativeOrigin,
     /// <summary>Whether the authorization handler prevented dispatch.</summary>
     public bool WasBlocked { get; private set; }
 
+    /// <summary>Whether a feature edit was handed to the native transport.</summary>
+    public bool WasFeatureEditDispatched { get; private set; }
+
     internal Func<Task>? BeforeFeatureEdit { get; } = beforeFeatureEdit;
     internal Func<Task>? BeforeAttachmentCommit { get; set; }
 
@@ -38,6 +41,14 @@ public sealed class OrdinaryReplayRequest(string principal, string nativeOrigin,
         return path?.EndsWith("/CommitAttachmentUpload", StringComparison.Ordinal) == true
             && BeforeAttachmentCommit is { } attachment
             ? attachment() : Task.CompletedTask;
+    }
+
+    internal void RecordDispatch(HttpRequestMessage request)
+    {
+        if (request.RequestUri?.AbsolutePath.EndsWith("/ApplyEdits", StringComparison.Ordinal) == true)
+        {
+            WasFeatureEditDispatched = true;
+        }
     }
 
     private sealed class BoundHandler(OrdinaryReplayRequest binding, HttpMessageHandler inner) : DelegatingHandler(inner)

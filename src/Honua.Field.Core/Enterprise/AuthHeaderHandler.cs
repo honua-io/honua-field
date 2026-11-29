@@ -166,6 +166,7 @@ public sealed class AuthHeaderHandler : DelegatingHandler
             throw new PublishedReplayIdentityException();
         }
 
+        replay?.RecordDispatch(request);
         return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
     }
 

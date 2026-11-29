@@ -74,14 +74,15 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
         {
             previous.Transaction = transaction;
             previous.CommandText = $"""
-                SELECT sync_state, remote_id, published_submission_json, ordinary_photos_json, ordinary_replay_scope_json
+                SELECT sync_state, remote_id, published_submission_json, ordinary_photos_json, ordinary_replay_scope_json, ordinary_add_checkpoint_id
                 FROM {TableName} WHERE record_id = $id;
                 """;
             previous.Parameters.AddWithValue("$id", entry.Record.RecordId);
             await using var reader = await previous.ExecuteReaderAsync(ct).ConfigureAwait(false);
             var exists = await reader.ReadAsync(ct).ConfigureAwait(false);
             ValidateOrdinaryWrite(entry, exists ? (RecordSyncState)reader.GetInt32(0) : null,
-                exists && !reader.IsDBNull(1), exists && !reader.IsDBNull(2));
+                exists && !reader.IsDBNull(1), exists && !reader.IsDBNull(2),
+                exists && !reader.IsDBNull(5) ? reader.GetGuid(5) : null);
             ValidateReplayScope(entry, exists, exists ? ReadReplayScope(reader, 4) : null);
             FieldRecordEntry.ValidateOrdinaryPhotos(expectedPhotos, exists ? ReadOrdinaryPhotos(reader, 3) ?? [] : []);
         }
@@ -92,11 +93,11 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
             INSERT INTO {TableName}
                 (record_id, form_id, status, assigned_user_id, lat, lon, accuracy,
                  created_utc, submitted_utc, completed_utc, values_json,
-                 sync_state, remote_id, last_error, failed_attempts, last_synced_utc, version, published_submission_json, published_draft_json, ordinary_photos_json, ordinary_replay_scope_json)
+                 sync_state, remote_id, last_error, failed_attempts, last_synced_utc, version, published_submission_json, published_draft_json, ordinary_photos_json, ordinary_replay_scope_json, ordinary_add_checkpoint_id)
             VALUES
                 ($record_id, $form_id, $status, $assigned_user_id, $lat, $lon, $accuracy,
                  $created_utc, $submitted_utc, $completed_utc, $values_json,
-                 $sync_state, $remote_id, $last_error, $failed_attempts, $last_synced_utc, $version, $published_submission_json, $published_draft_json, $ordinary_photos_json, $ordinary_replay_scope_json)
+                 $sync_state, $remote_id, $last_error, $failed_attempts, $last_synced_utc, $version, $published_submission_json, $published_draft_json, $ordinary_photos_json, $ordinary_replay_scope_json, $ordinary_add_checkpoint_id)
             ON CONFLICT(record_id) DO UPDATE SET
                 form_id = excluded.form_id,
                 status = excluded.status,
@@ -117,7 +118,8 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
                 published_submission_json = excluded.published_submission_json,
                 published_draft_json = excluded.published_draft_json,
                 ordinary_photos_json = excluded.ordinary_photos_json,
-                ordinary_replay_scope_json = excluded.ordinary_replay_scope_json;
+                ordinary_replay_scope_json = excluded.ordinary_replay_scope_json,
+                ordinary_add_checkpoint_id = excluded.ordinary_add_checkpoint_id;
             """;
 
         var record = entry.Record;
@@ -153,9 +155,13 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
         command.Parameters.AddWithValue("$ordinary_replay_scope_json", entry.OrdinaryReplayScope is { } replayScope
             ? JsonSerializer.Serialize(replayScope, RecordStoreJsonContext.Default.OrdinaryReplayScope)
             : DBNull.Value);
+        command.Parameters.AddWithValue("$ordinary_add_checkpoint_id",
+            entry.SyncState == RecordSyncState.AddNeedsVerification && entry.OrdinaryAddCheckpointId is { } checkpointId
+                ? checkpointId : DBNull.Value);
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
         entry.AcceptPersistedOrdinaryPhotos(photos);
+        entry.AcceptPersistedOrdinaryAddState();
     }
 
     private static OrdinaryFeaturePhoto[]? ReadOrdinaryPhotos(SqliteDataReader reader, int ordinal) =>
@@ -175,18 +181,29 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
     }
 
     internal static void ValidateOrdinaryWrite(FieldRecordEntry entry, RecordSyncState? priorState,
-        bool priorHasRemoteId, bool priorPublished)
+        bool priorHasRemoteId, bool priorPublished, Guid? priorCheckpointId)
     {
         var eligibleToDispatch = !priorHasRemoteId && !priorPublished
             && priorState is RecordSyncState.Local or RecordSyncState.Pending or RecordSyncState.AddRejected;
         var priorHeld = !priorHasRemoteId && !priorPublished
             && priorState is RecordSyncState.AddNeedsVerification or RecordSyncState.Uploading or RecordSyncState.Failed;
         var finishingDispatch = priorState == RecordSyncState.AddNeedsVerification && entry.PublishedSubmission is null
+            && priorCheckpointId == entry.OrdinaryAddCheckpointId
             && (entry.SyncState == RecordSyncState.AddRejected
                 || (entry.SyncState == RecordSyncState.Synced && entry.RemoteId is not null));
 
-        if ((entry.SyncState == RecordSyncState.AddNeedsVerification && !eligibleToDispatch)
-            || (priorHeld && !finishingDispatch)
+        var restoringUndispatchedAdd = entry.IsRestoringOrdinaryAddCheckpoint && priorHeld
+            && priorState == RecordSyncState.AddNeedsVerification
+            && priorCheckpointId is not null && priorCheckpointId == entry.OrdinaryAddCheckpointId && entry.IsOrdinaryAdd
+            && entry.SyncState is RecordSyncState.Local or RecordSyncState.Pending or RecordSyncState.AddRejected;
+
+        var staleCompletion = entry.OrdinaryAddCheckpointId is not null
+            && entry.SyncState != RecordSyncState.AddNeedsVerification
+            && !restoringUndispatchedAdd && (!priorHeld || !finishingDispatch);
+
+        if (staleCompletion || (entry.IsRestoringOrdinaryAddCheckpoint && !restoringUndispatchedAdd)
+            || (entry.SyncState == RecordSyncState.AddNeedsVerification && !eligibleToDispatch)
+            || (priorHeld && !finishingDispatch && !restoringUndispatchedAdd)
             || (priorHasRemoteId && entry.IsOrdinaryAdd))
         {
             throw new InvalidOperationException("This record changed before it could be saved. Reopen it and try again.");
@@ -398,6 +415,7 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
                 """;
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         await EnsureColumnAsync(command, "version", "INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
+        await EnsureColumnAsync(command, "ordinary_add_checkpoint_id", "TEXT NULL", ct).ConfigureAwait(false);
         await EnsureColumnAsync(command, "ordinary_replay_scope_json", "TEXT NULL", ct).ConfigureAwait(false);
         await EnsureColumnAsync(command, "ordinary_photos_json", "TEXT NULL", ct).ConfigureAwait(false);
         await EnsureColumnAsync(command, "published_submission_json", "TEXT NULL", ct).ConfigureAwait(false);

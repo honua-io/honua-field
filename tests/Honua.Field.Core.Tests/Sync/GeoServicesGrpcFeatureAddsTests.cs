@@ -80,9 +80,76 @@ public class GeoServicesGrpcFeatureAddsTests
 
         Assert.All(results, result => Assert.Equal(change == "refresh", result.Success));
         Assert.Equal(change != "refresh", binding.WasBlocked);
+        Assert.Equal(change == "refresh", binding.WasFeatureEditDispatched);
         Assert.Equal(change is "refresh" or "checkpoint" ? 1 : 0, checkpoints);
         Assert.Equal<string?>(change == "refresh" ? ["fresh-token"] : [], wire.EditAuthorization);
         Assert.Equal(0, wire.RestRequests);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Scoped_add_leaves_a_durable_hold_only_after_dispatch(bool sendFirstEdit)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var database = Path.Combine(directory.FullName, "records.db");
+            var sessions = new AuthSessionStore();
+            var original = new AuthSession
+            {
+                UserId = "original",
+                AccessToken = "original-token",
+                ExpiresAtUtc = DateTimeOffset.UtcNow.AddHours(1),
+            };
+            var other = original with { UserId = "different" };
+            sessions.Set(original);
+            var scope = OrdinaryReplayScope.Capture(Target, sessions)!;
+            var store = await MobileRecordStore.OpenEncryptedAsync(database, "device-test-key");
+            var book = new RecordBook(store);
+            var record = Site("durable");
+            record.Status = RecordStatus.Submitted;
+            var entry = await book.AddSubmittedAsync(record, ordinaryReplayScope: scope);
+            Func<Task>? rollback = null;
+
+            using var wire = new EditWire((_, _) =>
+            {
+                sessions.Set(other);
+                return GrpcFailure(StatusCode.FailedPrecondition, "The layer does not declare a global-ID field.");
+            }, nativeWkid: 4326);
+            var binding = new OrdinaryReplayRequest(scope.Principal, scope.NativeOrigin, () => true, async () =>
+            {
+                rollback = await entry.CheckpointOrdinaryAddAsync(book.SaveAsync);
+                if (!sendFirstEdit)
+                {
+                    sessions.Set(other);
+                }
+            });
+            using var http = new HttpClient(binding.Bind(new AuthHeaderHandler(sessions) { InnerHandler = wire }));
+            var sync = new GeoServicesFeatureSync(http, nativeOnly: true, nativeReplay: binding);
+
+            var result = await sync.SubmitAsync(entry.Record, Target);
+
+            Assert.False(result.Success);
+            Assert.True(binding.WasBlocked);
+            Assert.Equal(sendFirstEdit, binding.WasFeatureEditDispatched);
+            Assert.Equal(sendFirstEdit ? 1 : 0, wire.Requests.Count);
+            Assert.NotNull(rollback);
+            if (!binding.WasFeatureEditDispatched)
+            {
+                await rollback();
+            }
+
+            var reopened = await MobileRecordStore.OpenEncryptedAsync(database, "device-test-key");
+            var durable = Assert.Single(await reopened.LoadAllAsync());
+            Assert.Equal(sendFirstEdit, durable.RequiresServerVerification);
+            Assert.Equal(!sendFirstEdit, durable.IsPendingUpload);
+            Assert.Equal(scope, durable.OrdinaryReplayScope);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     [Theory]
@@ -119,9 +186,11 @@ public class GeoServicesGrpcFeatureAddsTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Scoped_attachment_does_not_commit_after_account_changes(bool duringCheckpoint)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Scoped_attachment_does_not_commit_after_account_changes(bool duringCheckpoint, bool useMobileStore)
     {
         var directory = Directory.CreateTempSubdirectory();
         try
@@ -140,9 +209,19 @@ public class GeoServicesGrpcFeatureAddsTests
             sessions.Set(original);
             var scope = OrdinaryReplayScope.Capture(Target, sessions)!;
             var photo = new OrdinaryFeaturePhoto(Guid.NewGuid(), name, "image/jpeg", name, Convert.ToHexString(hash), Target);
-            var entry = new FieldRecordEntry(Site("photo")) { OrdinaryReplayScope = scope };
+            var database = Path.Combine(directory.FullName, "records.db");
+            async Task<IRecordStore> OpenStoreAsync() => useMobileStore
+                ? await MobileRecordStore.OpenEncryptedAsync(database, "device-test-key")
+                : await SqliteRecordStore.OpenEncryptedAsync(database, "device-test-key");
+
+            var store = await OpenStoreAsync();
+            var record = Site("photo");
+            record.Status = RecordStatus.Submitted;
+            var entry = new FieldRecordEntry(record) { OrdinaryReplayScope = scope };
             entry.AddOrdinaryPhoto(photo);
             entry.MarkSynced("7");
+            await store.SaveAsync(entry);
+            entry = Assert.Single(await store.LoadAllAsync());
             var requests = new List<string>();
             using var wire = new AttachmentWire((route, _) =>
             {
@@ -170,15 +249,20 @@ public class GeoServicesGrpcFeatureAddsTests
             var sync = new GeoServicesFeatureSync(http, nativeOnly: true, nativeReplay: binding);
             var persistedStates = new List<OrdinaryPhotoState>();
 
-            Assert.False(await OrdinaryPhotoReplay.ReplayAsync(entry, sync, Target, directory.FullName, current =>
+            Assert.False(await OrdinaryPhotoReplay.ReplayAsync(entry, sync, Target, directory.FullName, async current =>
             {
-                if (duringCheckpoint)
+                await store.SaveAsync(current);
+                var durable = Assert.Single(await store.LoadAllAsync());
+                var durablePhoto = Assert.Single(durable.OrdinaryPhotos);
+                persistedStates.Add(durablePhoto.State);
+                if (durablePhoto.State == OrdinaryPhotoState.NeedsVerification)
                 {
-                    sessions.Set(original with { UserId = "different" });
+                    Assert.Equal("session", durablePhoto.NativeCommit?.SessionId);
+                    if (duringCheckpoint)
+                    {
+                        sessions.Set(original with { UserId = "different" });
+                    }
                 }
-
-                persistedStates.Add(Assert.Single(current.OrdinaryPhotos).State);
-                return Task.CompletedTask;
             }));
 
             Assert.True(binding.WasBlocked);
@@ -186,6 +270,11 @@ public class GeoServicesGrpcFeatureAddsTests
             Assert.Equal(photo, Assert.Single(entry.OrdinaryPhotos));
             Assert.Equal<OrdinaryPhotoState>(
                 duringCheckpoint ? [OrdinaryPhotoState.NeedsVerification, OrdinaryPhotoState.Pending] : [], persistedStates);
+
+            var reopened = Assert.Single(await (await OpenStoreAsync()).LoadAllAsync());
+            Assert.Equal(scope, reopened.OrdinaryReplayScope);
+            Assert.Equal("7", reopened.RemoteId);
+            Assert.Equal(photo, Assert.Single(reopened.OrdinaryPhotos));
         }
         finally
         {

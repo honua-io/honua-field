@@ -49,11 +49,12 @@ public sealed class MobileRecordStore : IRecordStore
         var photos = entry.OrdinaryPhotos;
         var document = ToDocument(entry, photos);
         var previous = await _store.LoadDocumentAsync(Collection, document.Id, ct).ConfigureAwait(false);
-        var previousEntry = previous is null ? null : ReadDocument(previous);
+        var previousData = previous is null ? null : ReadDocumentData(previous);
+        var previousEntry = previousData is null ? null : ReadDocument(previous!, previousData);
         SqliteRecordStore.ValidateReplayScope(entry, previousEntry is not null, previousEntry?.OrdinaryReplayScope);
         FieldRecordEntry.ValidateOrdinaryPhotos(expectedPhotos, previousEntry?.OrdinaryPhotos ?? []);
         SqliteRecordStore.ValidateOrdinaryWrite(entry, previousEntry?.SyncState, previousEntry?.RemoteId is not null,
-            previousEntry?.PublishedSubmission is not null);
+            previousEntry?.PublishedSubmission is not null, previousData?.OrdinaryAddCheckpointId);
         bool committed;
         if (entry.PublishedSubmission is { } submission)
         {
@@ -95,6 +96,7 @@ public sealed class MobileRecordStore : IRecordStore
             throw new InvalidOperationException("This record changed before it could be saved. Reopen it and try again.");
         }
         entry.AcceptPersistedOrdinaryPhotos(photos);
+        entry.AcceptPersistedOrdinaryAddState();
     }
 
     /// <summary>Claims and replays one durable published-form request through the shared Mobile outbox.</summary>
@@ -269,14 +271,20 @@ public sealed class MobileRecordStore : IRecordStore
             entry.Conflict is { } conflict ? new MobileRecordConflictData(
                 JsonSerializer.SerializeToElement(conflict.ServerValues, SqliteRecordStore.ValuesJsonOptions),
                 conflict.FieldConflicts.Select(field => new MobileRecordConflictField(field.FieldId, field.Label)).ToArray()) : null,
-            photos.Count == 0 ? null : photos.ToArray(), entry.OrdinaryReplayScope);
+            photos.Count == 0 ? null : photos.ToArray(), entry.OrdinaryReplayScope,
+            entry.SyncState == RecordSyncState.AddNeedsVerification ? entry.OrdinaryAddCheckpointId : null);
         return new OfflineDocument(record.RecordId, JsonSerializer.Serialize(data, MobileRecordJsonContext.Default.MobileRecordData));
     }
 
-    private static FieldRecordEntry ReadDocument(OfflineDocument document)
-    {
-        var data = JsonSerializer.Deserialize(document.Json, MobileRecordJsonContext.Default.MobileRecordData)
+    private static MobileRecordData ReadDocumentData(OfflineDocument document) =>
+        JsonSerializer.Deserialize(document.Json, MobileRecordJsonContext.Default.MobileRecordData)
             ?? throw new JsonException("Stored Field record cannot be null.");
+
+    private static FieldRecordEntry ReadDocument(OfflineDocument document) =>
+        ReadDocument(document, ReadDocumentData(document));
+
+    private static FieldRecordEntry ReadDocument(OfflineDocument document, MobileRecordData data)
+    {
         var record = new FieldRecord
         {
             RecordId = document.Id,
@@ -331,7 +339,7 @@ internal sealed record MobileRecordData(
     int FailedAttempts, DateTimeOffset? LastSyncedUtc, int Version,
     PublishedFormSubmission? Submission, PublishedFormDraft? Draft, DateTimeOffset? LastAttemptUtc = null,
     MobileRecordConflictData? Conflict = null, OrdinaryFeaturePhoto[]? OrdinaryPhotos = null,
-    OrdinaryReplayScope? OrdinaryReplayScope = null);
+    OrdinaryReplayScope? OrdinaryReplayScope = null, Guid? OrdinaryAddCheckpointId = null);
 
 [JsonSerializable(typeof(MobileRecordData))]
 [JsonSerializable(typeof(PublishedFormSubmission))]

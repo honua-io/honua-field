@@ -142,12 +142,9 @@ public sealed class OrdinaryRecordReplay(
         }
         finally
         {
-            if (request.WasBlocked || checkpointFailed)
+            if ((request.WasBlocked || checkpointFailed) && !request.WasFeatureEditDispatched)
             {
-                foreach (var rollback in rollbacks)
-                {
-                    await rollback();
-                }
+                await Task.WhenAll(rollbacks.Select(rollback => rollback()));
             }
         }
     }

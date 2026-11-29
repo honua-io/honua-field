@@ -226,7 +226,7 @@ acceptance.
 ## Assigned-work pilot
 
 Build with `-p:EnableAssignedWorkPilot=true` to compile the assigned-work lifecycle
-integration. The pilot restores the published Mobile 0.1.0-alpha.1 packages,
+integration. The pilot restores the published Mobile 0.1.0-alpha.2 packages,
 including `Honua.Mobile.Offline.Tasks`, and `Honua.Sdk.Field` 5.2.0 from
 nuget.org. Default builds exclude the pilot and its task adapter. The hosted
 Assigned work pilot job tests the opt-in graph and verifies assignment behavior

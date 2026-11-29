@@ -7,7 +7,7 @@ PostgreSQL — the full capture → sync → store loop.
 ## Public NuGet package qualification
 
 Field consumes the `Honua.Sdk.*` 5.2.0 release and Honua Mobile
-0.1.0-alpha.1 from NuGet.org. The Mobile packages are `Honua.Mobile.Sdk`,
+0.1.0-alpha.2 from NuGet.org. The Mobile packages are `Honua.Mobile.Sdk`,
 `Honua.Mobile.Offline`, `Honua.Mobile.Maui` and `Honua.Mobile.Offline.Tasks`.
 The assigned-work pilot selects `Honua.Mobile.Offline.Tasks` and has its own
 lock files. The app build exercises the MAUI package.

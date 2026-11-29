@@ -195,6 +195,9 @@ class Observer:
 
 def launch_and_check(android, phase):
     try:
+        # The disposable Pixel emulator can leave a Launcher ANR dialog above Field.
+        # Launch Field directly and keep its own error dialogs visible.
+        android.shell("am", "force-stop", "com.google.android.apps.nexuslauncher")
         android.launch()
     except (RuntimeError, OSError, subprocess.SubprocessError):
         def probe(*command):

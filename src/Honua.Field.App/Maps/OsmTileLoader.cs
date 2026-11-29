@@ -9,9 +9,9 @@ using IImage = Microsoft.Maui.Graphics.IImage;
 namespace Honua.Field.App.Maps;
 
 /// <summary>
-/// Fetches OpenStreetMap raster tiles (the XYZ slippy-map scheme) for the
+/// Fetches basemap raster tiles (the XYZ slippy-map scheme) for the
 /// embedded map (BACKLOG G4) with no third-party map SDK or API key. Tiles are
-/// backed by a persistent on-disk <see cref="TileCache"/> so a viewed or
+/// backed by a persistent on-disk <see cref="BasemapTileCache"/> so a viewed or
 /// pre-downloaded area keeps working fully offline and survives app restarts;
 /// decoded images are also held in an in-memory cache as a fast layer above
 /// disk. Misses are loaded asynchronously; <see cref="TileLoaded"/> fires when a
@@ -24,7 +24,7 @@ public sealed class OsmTileLoader : IDisposable
     /// Upper bound on decoded tiles held in memory. Each decoded tile is a full RGBA
     /// bitmap (~256 KB for a 256px tile), so this caps the memory layer at roughly a
     /// few tens of MB; the least-recently-used tile is evicted and disposed past it.
-    /// The on-disk <see cref="TileCache"/> remains the (bounded) backing store, so an
+    /// The on-disk <see cref="BasemapTileCache"/> is the backing store, so an
     /// evicted tile is simply re-decoded from disk on the next view.
     /// </summary>
     private const int MaxCachedTiles = 256;
@@ -34,7 +34,8 @@ public sealed class OsmTileLoader : IDisposable
 
     private readonly HttpClient _http;
     private readonly HttpClient _offlineHttp;
-    private readonly TileCache _disk;
+    private readonly BasemapTileCache _disk;
+    private readonly string _template;
     private readonly LruImageCache _cache = new(MaxCachedTiles);
     private readonly ConcurrentDictionary<string, byte> _inFlight = new();
     private readonly SemaphoreSlim _gate = new(6); // be polite to the tile server
@@ -56,9 +57,13 @@ public sealed class OsmTileLoader : IDisposable
     /// caller owns its lifetime, so this type does not dispose it).
     /// </param>
     /// <param name="offlineHttp">The download client, configured to reject redirects.</param>
-    public OsmTileLoader(string cacheRoot, HttpClient http, HttpClient offlineHttp)
+    /// <param name="template">The XYZ URL template.</param>
+    /// <param name="allowOfflinePrefetch">Whether the configured provider permits offline prefetch.</param>
+    public OsmTileLoader(string cacheRoot, HttpClient http, HttpClient offlineHttp, string template, bool allowOfflinePrefetch)
     {
-        _disk = new TileCache(OsmTileUrl.CacheDirectory(cacheRoot, OsmTileUrl.Template));
+        _template = template;
+        SupportsOfflineDownloads = OsmTileUrl.AllowsOfflinePrefetch(template, allowOfflinePrefetch);
+        _disk = new BasemapTileCache(cacheRoot, template);
         _http = http ?? throw new ArgumentNullException(nameof(http));
         _offlineHttp = offlineHttp ?? throw new ArgumentNullException(nameof(offlineHttp));
     }
@@ -101,7 +106,8 @@ public sealed class OsmTileLoader : IDisposable
             }
 
             // A cached tile can load while all the network slots are busy.
-            if (_disk.TryGetPath(zoom, x, y, out var path) && TryDecodeInto(key, path))
+            var tile = new TileCoordinate(zoom, x, y);
+            if (await _disk.TryReadAsync(tile, bytes => TryDecodeInto(key, bytes)).ConfigureAwait(false))
             {
                 TileLoaded?.Invoke(this, EventArgs.Empty);
                 return;
@@ -116,28 +122,10 @@ public sealed class OsmTileLoader : IDisposable
                 }
 
                 var bytes = await DownloadAsync(_http, zoom, x, y).ConfigureAwait(false);
-                if (bytes is null)
-                {
-                    return;
-                }
-
-                using var ms = new MemoryStream(bytes, writable: false);
-                var img = PlatformImage.FromStream(ms);
-                if (img is null)
-                {
-                    return;
-                }
-
-                if (img.Width <= 0 || img.Height <= 0)
-                {
-                    img.Dispose();
-                    return;
-                }
-
-                if (_cache.TrySet(key, img))
+                if (bytes is not null && TryDecodeInto(key, bytes))
                 {
                     TileLoaded?.Invoke(this, EventArgs.Empty);
-                    await _disk.SaveAsync(zoom, x, y, bytes).ConfigureAwait(false);
+                    await _disk.TryWriteAsync(tile, bytes).ConfigureAwait(false);
                 }
             }
             finally
@@ -156,25 +144,39 @@ public sealed class OsmTileLoader : IDisposable
         }
     }
 
-    private bool TryDecodeInto(string key, string path)
+    private bool TryDecodeInto(string key, byte[] bytes) =>
+        Decode(bytes) is { } image && _cache.TrySet(key, image);
+
+    private static bool IsValidImage(byte[] bytes)
+    {
+        using var image = Decode(bytes);
+        return image is not null;
+    }
+
+    private static IImage? Decode(byte[] bytes)
     {
         try
         {
-            using var fs = File.OpenRead(path);
-            var img = PlatformImage.FromStream(fs);
-            return img is not null && _cache.TrySet(key, img);
+            using var stream = new MemoryStream(bytes, writable: false);
+            var image = PlatformImage.FromStream(stream);
+            if (image is { Width: > 0, Height: > 0 })
+            {
+                return image;
+            }
+
+            image?.Dispose();
         }
-        catch
+        catch (Exception)
         {
-            // A corrupt/truncated cached tile falls through to a network fetch.
+            // Invalid or truncated bytes must be replaced.
         }
 
-        return false;
+        return null;
     }
 
-    private static async Task<byte[]?> DownloadAsync(HttpClient http, int zoom, int x, int y, CancellationToken cancellationToken = default)
+    private async Task<byte[]?> DownloadAsync(HttpClient http, int zoom, int x, int y, CancellationToken cancellationToken = default)
     {
-        var url = OsmTileUrl.For(zoom, x, y);
+        var url = OsmTileUrl.For(_template, zoom, x, y);
 
         // Bound each fetch independently of the HttpClient default so a stalled tile
         // releases the concurrency gate promptly instead of holding it for ~100s and
@@ -199,28 +201,16 @@ public sealed class OsmTileLoader : IDisposable
         CancellationToken cancellationToken = default) =>
         OfflineAreaDownload.RunAsync(plan, EnsureCachedAsync, progress, cancellationToken);
 
-    public static bool SupportsOfflineDownloads =>
-        OsmTileUrl.AllowsOfflinePrefetch(OsmTileUrl.Template, OsmTileUrl.AllowOfflinePrefetch);
+    /// <summary>Whether the active tile source allows explicit downloads.</summary>
+    public bool SupportsOfflineDownloads { get; }
 
     private async ValueTask<bool> EnsureCachedAsync(TileCoordinate tile, CancellationToken cancellationToken)
     {
         try
         {
-            if (_disk.TryGetPath(tile.Zoom, tile.X, tile.Y, out var path))
+            if (await _disk.TryReadAsync(tile, IsValidImage, cancellationToken).ConfigureAwait(false))
             {
-                try
-                {
-                    using var stream = File.OpenRead(path);
-                    using var image = PlatformImage.FromStream(stream);
-                    if (image is { Width: > 0, Height: > 0 })
-                    {
-                        return true;
-                    }
-                }
-                catch (Exception)
-                {
-                    // Invalid or unreadable cached bytes must be replaced.
-                }
+                return true;
             }
 
             if (!SupportsOfflineDownloads)
@@ -232,20 +222,8 @@ public sealed class OsmTileLoader : IDisposable
             try
             {
                 var bytes = await DownloadAsync(_offlineHttp, tile.Zoom, tile.X, tile.Y, cancellationToken).ConfigureAwait(false);
-                if (bytes is null)
-                {
-                    return false;
-                }
-
-                using var stream = new MemoryStream(bytes, writable: false);
-                using var image = PlatformImage.FromStream(stream);
-                if (image is not { Width: > 0, Height: > 0 })
-                {
-                    return false;
-                }
-
-                await _disk.SaveAsync(tile.Zoom, tile.X, tile.Y, bytes, cancellationToken).ConfigureAwait(false);
-                return true;
+                return bytes is not null && IsValidImage(bytes)
+                    && await _disk.TryWriteAsync(tile, bytes, cancellationToken).ConfigureAwait(false);
             }
             finally
             {

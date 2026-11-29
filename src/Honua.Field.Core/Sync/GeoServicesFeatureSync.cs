@@ -6,6 +6,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Grpc.Core;
+using Honua.Field.Core.Records;
 using Honua.Sdk.Abstractions.Features;
 using Honua.Sdk.Field.Records;
 using Honua.Sdk.GeoServices.FeatureServer;
@@ -823,7 +824,7 @@ public sealed partial class GeoServicesFeatureSync
 
     internal async Task<long?> FindMatchingAttachmentAsync(
         long objectId,
-        Honua.Field.Core.Records.OrdinaryFeaturePhoto photo,
+        OrdinaryFeaturePhoto photo,
         CancellationToken cancellationToken)
     {
         try
@@ -893,7 +894,7 @@ public sealed partial class GeoServicesFeatureSync
         string filePath,
         string? contentType,
         GeoServicesTarget target,
-        Func<Task>? beforeCommit,
+        Func<NativePhotoCommit?, Task>? beforeCommit,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(target);
@@ -907,7 +908,7 @@ public sealed partial class GeoServicesFeatureSync
 
         if (beforeCommit is not null)
         {
-            await beforeCommit().ConfigureAwait(false);
+            await beforeCommit(null).ConfigureAwait(false);
         }
 
         using var fileStream = new FileStream(

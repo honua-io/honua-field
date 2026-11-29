@@ -310,7 +310,7 @@ public sealed class FieldRecordEntry
             throw new ArgumentException("A photo must have a unique capture identifier.", nameof(photo));
         }
 
-        if (photo.State != OrdinaryPhotoState.Pending || photo.ServerAttachmentId is not null)
+        if (photo.State != OrdinaryPhotoState.Pending || photo.ServerAttachmentId is not null || photo.NativeCommit is not null)
         {
             throw new ArgumentException("Newly captured photos must be pending upload.", nameof(photo));
         }
@@ -323,7 +323,7 @@ public sealed class FieldRecordEntry
     {
         ArgumentNullException.ThrowIfNull(photo);
         var existing = OrdinaryPhotos.SingleOrDefault(item => item.Id == photo.Id);
-        if (existing is null || (existing with { State = photo.State, ServerAttachmentId = photo.ServerAttachmentId }) != photo)
+        if (existing is null || (existing with { State = photo.State, ServerAttachmentId = photo.ServerAttachmentId, NativeCommit = photo.NativeCommit }) != photo)
         {
             throw new ArgumentException("The checkpoint must match previously captured evidence.", nameof(photo));
         }
@@ -334,7 +334,11 @@ public sealed class FieldRecordEntry
             OrdinaryPhotoState.Synced => photo.ServerAttachmentId is > 0,
             _ => false
         };
-        if (!validReceipt || (existing.State == OrdinaryPhotoState.Synced && existing != photo))
+        if (!validReceipt || (photo.NativeCommit is { } commit
+            && (photo.State != OrdinaryPhotoState.NeedsVerification || string.IsNullOrWhiteSpace(commit.SessionId)
+                || commit.Address is not { IsAbsoluteUri: true } || commit.ObjectId <= 0 || commit.SizeBytes < 0
+                || (existing.NativeCommit is not null && existing.NativeCommit != commit)))
+            || (existing.State == OrdinaryPhotoState.Synced && existing != photo))
         {
             throw new ArgumentException("The photo checkpoint or attachment receipt is invalid.", nameof(photo));
         }

@@ -313,6 +313,8 @@ def check_saved_snap(device, directory):
               "Captured point did not match the saved inspection location")
         device.tap("Undo")
         device.element("Point: 0 vertex(es)")
+        device.tap("Sync")
+        device.element("Sync now")
         report["passed"] = True
     except (RuntimeError, ValueError, subprocess.SubprocessError) as error:
         report.update(passed=False, error=str(error))

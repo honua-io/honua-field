@@ -23,6 +23,7 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
 import runpy
 import ssl
 import subprocess
@@ -192,6 +193,34 @@ class Observer:
                            f"profile={self.verified_profile}, refreshes={self.refreshes}, phase={phase})")
 
 
+def launch_and_check(android, phase):
+    try:
+        android.launch()
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        def probe(*command):
+            try:
+                return subprocess.check_output(
+                    [*android.command, *command], stderr=subprocess.PIPE, timeout=10
+                )
+            except (OSError, subprocess.SubprocessError):
+                return b""
+
+        pid = probe("shell", "pidof", PACKAGE).strip()
+        windows = probe("shell", "dumpsys", "window", "windows")
+        focus = re.search(rb"^\s*mCurrentFocus=(.*)$", windows, re.MULTILINE)
+        exits = probe("shell", "dumpsys", "activity", "exit-info", PACKAGE)
+        exit_reason = re.search(rb"\breason=(\d+)\b", exits)
+        evidence = {
+            "phase": phase,
+            "deviceConnected": probe("get-state").strip() == b"device",
+            "appProcessRunning": bool(re.fullmatch(rb"[0-9]+( [0-9]+)*", pid)),
+            "appWindowFocused": PACKAGE.encode() + b"/" in focus[1] if focus else None,
+            "lastAppExitReason": int(exit_reason[1]) if exit_reason else None,
+        }
+        print(json.dumps(evidence), flush=True)
+        raise
+
+
 def run(args):
     url = urlsplit(args.url)
     if (url.scheme != "https" or url.hostname != "127.0.0.1" or not url.port
@@ -217,7 +246,7 @@ def run(args):
         android.adb("reverse", device_port, f"tcp:{observer.server.server_port}")
         if "Success" not in android.adb("install", "--no-streaming", str(args.apk)).decode():
             raise RuntimeError("Field installation failed")
-        android.launch()
+        launch_and_check(android, "first-launch")
         android.tap("More", kind="FrameLayout")
         android.tap("Account")
         enter(android, args.input_apk, username, password)
@@ -234,7 +263,7 @@ def run(args):
         android.shell("am", "force-stop", PACKAGE)
         with observer.lock:
             observer.phase = 1
-        android.launch()
+        launch_and_check(android, "cold-relaunch")
         android.tap("More", kind="FrameLayout")
         android.tap("Account")
         android.screen(signed_in, "the restored Account signed-in label")

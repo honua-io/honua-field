@@ -88,7 +88,11 @@ public sealed record FeatureSyncResult(bool Success, long? ObjectId, string? Err
 /// </summary>
 /// <param name="ObjectId">The layer object id of the feature on the server.</param>
 /// <param name="Record">The decoded record (attributes as Values, geometry as Location).</param>
-public sealed record PulledRecord(long ObjectId, FieldRecord Record);
+public sealed record PulledRecord(long ObjectId, FieldRecord Record)
+{
+    /// <summary>The original WGS 84 geometry returned by the native query, when available.</summary>
+    public Geometry? Wgs84Geometry { get; init; }
+}
 
 /// <summary>
 /// Result of a <see cref="GeoServicesFeatureSync.QueryAsync"/> pull. On success

@@ -6,6 +6,7 @@ using Honua.Field.App.Services;
 using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Field.Geometry;
 using Honua.Field.Core.Maps;
+using Honua.Field.Core.Records;
 using Honua.Field.Core.Storage;
 using Honua.Field.Presentation.Geometry;
 using Honua.Sdk.Field.Records;
@@ -31,6 +32,8 @@ public partial class GeometryCapturePage : ContentPage
 
     private readonly AppSettings _settings;
     private readonly RecordBook _records;
+    private readonly OrdinaryRecordReplay _replay;
+    private readonly DownloadedSnapCache _snapCache = new(Path.Combine(FileSystem.AppDataDirectory, "snap-features-v1"));
     private readonly IAuthSessionStore _sessions;
     private readonly OsmTileLoader _tiles;
     private readonly SlippyMapDrawable _map;
@@ -45,12 +48,19 @@ public partial class GeometryCapturePage : ContentPage
     private CancellationTokenSource? _gpsCapture;
     private int _snapRequest;
     private string? _snapPrincipal;
+    private Uri? _snapDeployment;
+    private string? _snapForm;
+    private OrdinaryReplayScope? _snapScope;
+    private IReadOnlyList<SnapTarget> _savedSnapTargets = [];
+    private bool _hasDownloadedSnapTargets;
+    private CancellationTokenSource? _snapDownload;
 
-    public GeometryCapturePage(IHttpClientFactory httpClientFactory, AppSettings settings, RecordBook records, IAuthSessionStore sessions)
+    public GeometryCapturePage(IHttpClientFactory httpClientFactory, AppSettings settings, RecordBook records, IAuthSessionStore sessions, OrdinaryRecordReplay replay)
     {
         ArgumentNullException.ThrowIfNull(httpClientFactory);
         _settings = settings;
         _records = records;
+        _replay = replay;
         _sessions = sessions;
         _tiles = new OsmTileLoader(
             Path.Combine(FileSystem.AppDataDirectory, "tiles"),
@@ -163,9 +173,10 @@ public partial class GeometryCapturePage : ContentPage
             Math.Abs(point.X - _gestureStart.X) + Math.Abs(point.Y - _gestureStart.Y) > TapThreshold;
         if (_gpsCapture is null)
         {
-            if (_vm.SnapEnabled && _snapPrincipal != ActiveSnapPrincipal())
+            if (_vm.SnapEnabled && (_snapPrincipal != ActiveSnapPrincipal() || _snapDeployment != _settings.BaseUri
+                || _snapForm != _settings.FormId || (_snapScope is { } scope && !_replay.MatchesPullScope(scope))))
             {
-                DisableSnap("Account changed. Enable snapping again to load saved points.");
+                DisableSnap("Account or layer changed. Enable snapping again.");
             }
 
             if (dragged && _dragVertex is { } index && !point.Equals(_gestureStart) &&
@@ -186,6 +197,86 @@ public partial class GeometryCapturePage : ContentPage
     private string? ActiveSnapPrincipal() =>
         AuthHeaderHandler.CaptureIdentifiedReplayPrincipal(_sessions);
 
+    private async void OnDownloadSnapFeatures(object? sender, EventArgs e)
+    {
+        if (_replay.CapturePullScope() is not { } scope)
+        {
+            ShowSnapStatus("Sign in to download features from the configured layer.");
+            return;
+        }
+
+        const int pageSize = 250;
+        const int maxFeatures = 5000;
+        const int maxVertices = 10000;
+        using var source = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        _snapDownload = source;
+        DownloadSnapFeaturesButton.IsEnabled = false;
+        ShowSnapStatus("Downloading snap features…");
+        try
+        {
+            List<SnapTarget> targets = [];
+            var vertexCount = 0;
+            var offset = 0;
+            while (true)
+            {
+                var page = await _replay.PullPageAsync(scope, offset, pageSize, source.Token);
+                foreach (var record in page.Records)
+                {
+                    foreach (var target in DownloadedFeatureSnapTargets.FromGeometry(record.Wgs84Geometry))
+                    {
+                        vertexCount += target.Vertices.Count;
+                        if (vertexCount > maxVertices)
+                        {
+                            throw new InvalidOperationException("The layer exceeds the 10,000-vertex download limit.");
+                        }
+
+                        targets.Add(target);
+                    }
+                }
+
+                if (page.NextOffset > maxFeatures || (page.HasMore && page.NextOffset >= maxFeatures))
+                {
+                    throw new InvalidOperationException("The layer exceeds the 5,000-feature download limit.");
+                }
+
+                if (!page.HasMore)
+                {
+                    break;
+                }
+
+                offset = page.NextOffset;
+            }
+
+            await _snapCache.SaveAsync(scope, targets.ToArray(), source.Token);
+            if (_replay.MatchesPullScope(scope))
+            {
+                DisableSnap(targets.Count == 0
+                    ? "No usable geometry was found in the configured layer."
+                    : "Snap features downloaded. Enable snapping to use them offline.");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Disappearing or backgrounding the editor cancels the download.
+            if (_snapDownload == source)
+            {
+                ShowSnapStatus("Snap feature download interrupted. Try again.");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (_snapDownload == source)
+            {
+                ShowSnapStatus(ex is InvalidOperationException ? ex.Message : "Could not download snap features. Try again.");
+            }
+        }
+        finally
+        {
+            _snapDownload = null;
+            DownloadSnapFeaturesButton.IsEnabled = true;
+        }
+    }
+
     private async void OnToggleSnap(object? sender, EventArgs e)
     {
         if (_vm.SnapEnabled)
@@ -196,40 +287,52 @@ public partial class GeometryCapturePage : ContentPage
 
         if (ActiveSnapPrincipal() is not { } principal)
         {
-            ShowSnapStatus("Sign in to use saved inspection points.");
+            ShowSnapStatus("Sign in to use saved inspection points or downloaded features.");
             return;
         }
 
         SnapButton.IsEnabled = false;
         var request = ++_snapRequest;
+        var scope = _replay.CapturePullScope();
+        var deployment = _settings.BaseUri;
+        var form = _settings.FormId;
         try
         {
             await _records.InitializeAsync();
-            if (request != _snapRequest || principal != ActiveSnapPrincipal())
+            var downloaded = scope is null ? [] : await ReadDownloadedSnapTargetsAsync(scope);
+            if (request != _snapRequest || principal != ActiveSnapPrincipal()
+                || deployment != _settings.BaseUri || form != _settings.FormId
+                || (scope is not null && !_replay.MatchesPullScope(scope)))
             {
                 return;
             }
 
-            var targets = SavedInspectionSnapTargets.Select(_records.All, _settings.BaseUri, _settings.FormId, principal);
+            var saved = SavedInspectionSnapTargets.Select(_records.All, deployment, form, principal);
+            IReadOnlyList<SnapTarget> targets = [.. saved, .. downloaded];
             if (targets.Count == 0)
             {
-                ShowSnapStatus("No points saved for this inspection form. Save an inspection with a location.");
+                ShowSnapStatus("Save an inspection with a location or download snap features first.");
                 return;
             }
 
             _snapPrincipal = principal;
+            _snapDeployment = deployment;
+            _snapForm = form;
+            _snapScope = scope;
+            _savedSnapTargets = saved;
+            _hasDownloadedSnapTargets = downloaded.Length > 0;
             _vm.SetSnapTargets(targets);
             _vm.SnapEnabled = true;
-            _map.SnapPoints = targets.Select(target => target.Vertices[0]).ToArray();
+            _map.SnapTargets = targets;
             Canvas.Invalidate();
             SnapButton.Text = "Disable snapping";
-            ShowSnapStatus("Zoom in and tap or drag within 5 m of a marked saved point.");
+            ShowSnapStatus("Zoom in and tap or drag within 5 m of a marked point or edge.");
         }
         catch (Exception)
         {
             if (request == _snapRequest)
             {
-                ShowSnapStatus("Could not load saved inspection points. Try again.");
+                ShowSnapStatus("Could not load snap targets. Try again.");
             }
         }
         finally
@@ -238,13 +341,37 @@ public partial class GeometryCapturePage : ContentPage
         }
     }
 
+    private async Task<SnapTarget[]> ReadDownloadedSnapTargetsAsync(OrdinaryReplayScope scope)
+    {
+        try
+        {
+            return await _snapCache.ReadAsync(scope);
+        }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException)
+        {
+            return [];
+        }
+    }
+
+    private void CancelSnapDownload()
+    {
+        var source = _snapDownload;
+        _snapDownload = null;
+        source?.Cancel();
+    }
+
     private void DisableSnap(string? message = null)
     {
         _snapRequest++;
         _snapPrincipal = null;
+        _snapDeployment = null;
+        _snapForm = null;
+        _snapScope = null;
+        _savedSnapTargets = [];
+        _hasDownloadedSnapTargets = false;
         _vm.SnapEnabled = false;
         _vm.SetSnapTargets(null);
-        _map.SnapPoints = [];
+        _map.SnapTargets = [];
         Canvas.Invalidate();
         SnapButton.Text = "Enable snapping";
         ShowSnapStatus(message);
@@ -254,9 +381,14 @@ public partial class GeometryCapturePage : ContentPage
     {
         if (_vm.SnapEnabled)
         {
-            ShowSnapStatus(result.Kind == SnapKind.Vertex
-                ? "Snapped to a saved inspection point."
-                : "No saved inspection point within 5 m.");
+            ShowSnapStatus(result.Kind switch
+            {
+                SnapKind.Edge => "Snapped to a downloaded feature edge.",
+                SnapKind.Vertex when _savedSnapTargets.Any(target => target.Vertices[0] == result.Point) =>
+                    "Snapped to a saved inspection point.",
+                SnapKind.Vertex => "Snapped to a downloaded feature vertex.",
+                _ => _hasDownloadedSnapTargets ? "No snap target within 5 m." : "No saved inspection point within 5 m.",
+            });
         }
     }
 
@@ -425,12 +557,14 @@ public partial class GeometryCapturePage : ContentPage
 
     private void OnWindowStopped(object? sender, EventArgs e)
     {
+        CancelSnapDownload();
         DisableSnap();
         StopGpsCapture();
     }
 
     protected override void OnDisappearing()
     {
+        CancelSnapDownload();
         if (Window is { } window)
         {
             window.Stopped -= OnWindowStopped;

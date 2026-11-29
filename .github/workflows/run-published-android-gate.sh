@@ -193,6 +193,11 @@ fi
 # the published-workbook flows have finished exercising historical versions.
 if "$workspace/scripts/e2e/seed-feature-sync.sh" "$candidate" "$container" postgres honua &&
     Licensing__DevGrantEdition=Pro "$HONUA_E2E_RESTART_SERVER_COMMAND"; then
+    if ! prepare_candidate_check 822x1782 320 ||
+        ! python3 "$workspace/scripts/e2e/check-downloaded-geometry.py" "\
+            "$serial" "$report_root/downloaded-snap" "$working_dir/admin-key"; then
+        fail_gate "Installed Android downloaded feature snapping failed"
+    fi
     feature_sync_log_offset=$(wc -c < "$working_dir/server.log")
     if ! HONUA_E2E_SERVER="http://127.0.0.1:${HONUA_E2E_HTTP_PORT:?}" \
         HONUA_E2E_GRPC_SERVER="http://127.0.0.1:${HONUA_E2E_GRPC_PORT:?}" HONUA_E2E_APIKEY="$(cat "$working_dir/admin-key")" \

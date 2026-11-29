@@ -169,6 +169,8 @@ public sealed record AppSettings
                 {
                     ServerBaseUrl = endpoint.AbsoluteUri,
                     GrpcDevelopmentBaseAddress = grpcDevelopmentAddress,
+                    LayerId = server.TryGetProperty("layerId", out var layer) && layer.TryGetInt32(out var layerId)
+                        ? layerId : settings.LayerId,
                     RelatedFormLayers = ReadRelatedFormLayers(server),
                     FormId = server.TryGetProperty("formId", out var id) ? id.GetString() ?? settings.FormId : settings.FormId,
                 };

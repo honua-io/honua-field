@@ -39,7 +39,7 @@
                     <Button x:Name="GpsButton" AutomationId="GeometryGps" Text="Add GPS vertex"
                             Clicked="OnGpsCapture" />
                     <Button Grid.Column="1" x:Name="SnapButton" AutomationId="GeometrySnap" Text="Enable snapping"
-                            SemanticProperties.Hint="Use positions from saved inspections"
+                            SemanticProperties.Hint="Use saved inspection points and downloaded feature vertices and edges"
                             Clicked="OnToggleSnap" />
                 </Grid>
                 <Label x:Name="GpsStatus" AutomationId="GeometryGpsStatus" IsVisible="False" />
@@ -49,6 +49,8 @@
                     <Button Grid.Column="1" Text="Clear" Clicked="OnClear" />
                     <Button Grid.Column="2" Text="Done" Clicked="OnDone" />
                 </Grid>
+                <Button x:Name="DownloadSnapFeaturesButton" Text="Download snap features"
+                        Clicked="OnDownloadSnapFeatures" />
             </VerticalStackLayout>
         </ScrollView>
     </Grid>

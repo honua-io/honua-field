@@ -416,9 +416,9 @@
         "dependencies": {
           "BouncyCastle.Cryptography": "[2.7.0, )",
           "Geospatial.Grpc": "[1.5.0, )",
-          "Honua.Mobile.Offline": "[0.1.0-alpha.1, )",
-          "Honua.Mobile.Offline.Tasks": "[0.1.0-alpha.1, )",
-          "Honua.Mobile.Sdk": "[0.1.0-alpha.1, )",
+          "Honua.Mobile.Offline": "[0.1.0-alpha.2, )",
+          "Honua.Mobile.Offline.Tasks": "[0.1.0-alpha.2, )",
+          "Honua.Mobile.Sdk": "[0.1.0-alpha.2, )",
           "Honua.Sdk.Field": "[5.2.0, )",
           "Honua.Sdk.GeoServices": "[5.2.0, )",
           "Honua.Sdk.Geometry": "[5.2.0, )",
@@ -455,11 +455,11 @@
       },
       "Honua.Mobile.Offline": {
         "type": "CentralTransitive",
-        "requested": "[0.1.0-alpha.1, )",
-        "resolved": "0.1.0-alpha.1",
-        "contentHash": "6IkGIHPFglqscEWWmxlsWV/Ijsap5HtuJUlIupb83xKx2BpOfH+AZmCjt1G2kF/cstpcW7YpdmG13pnxKTqv+w==",
+        "requested": "[0.1.0-alpha.2, )",
+        "resolved": "0.1.0-alpha.2",
+        "contentHash": "0Q1CsmgomgHIg1nmKXsoOCIfKLGU7sSASx9TItq7Kuc8L4vrAaGGn6npkacio+IEXlX4B+PsWyacGWeYtF+3Aw==",
         "dependencies": {
-          "Honua.Mobile.Sdk": "0.1.0-alpha.1",
+          "Honua.Mobile.Sdk": "0.1.0-alpha.2",
           "Honua.Sdk.Abstractions": "5.2.0",
           "Honua.Sdk.Offline": "5.2.0",
           "Microsoft.Data.Sqlite.Core": "10.0.10"
@@ -467,19 +467,19 @@
       },
       "Honua.Mobile.Offline.Tasks": {
         "type": "CentralTransitive",
-        "requested": "[0.1.0-alpha.1, )",
-        "resolved": "0.1.0-alpha.1",
-        "contentHash": "GLfp2XudmXBTI0xXC7NmiZ41rGDKkZ3/iUyrSHL15Ih1ZJltcl1QNaGxYAkjgOYNS/jpzqfJzo/UY/EPJd89jQ==",
+        "requested": "[0.1.0-alpha.2, )",
+        "resolved": "0.1.0-alpha.2",
+        "contentHash": "FdFNQMiooc88+njGGHhhix1feEjBjYzrWadYq27y2jzsTxv6rfxHVM7orz2dDrqxkuC7AxsDUgiFxqJV5ZKl7w==",
         "dependencies": {
-          "Honua.Mobile.Offline": "0.1.0-alpha.1",
+          "Honua.Mobile.Offline": "0.1.0-alpha.2",
           "Honua.Sdk.Field": "5.2.0"
         }
       },
       "Honua.Mobile.Sdk": {
         "type": "CentralTransitive",
-        "requested": "[0.1.0-alpha.1, )",
-        "resolved": "0.1.0-alpha.1",
-        "contentHash": "596reIEsNLCbgkWUCFhvjT5/E2E0ZqFYg+T95qyYhamNlV4UJLTdMXyl2WAg6kypKtZOeF2cjMpcrIRkc+7ZWg==",
+        "requested": "[0.1.0-alpha.2, )",
+        "resolved": "0.1.0-alpha.2",
+        "contentHash": "W3sHmvDHfJ4VJNIyI2HdZUJ0xkqQAr83G6T8ypYBqTW7qiYPvR888xGtXAWqpZtcgixlxvEv4Rxgj/EHvPIQcA==",
         "dependencies": {
           "Honua.Sdk.Abstractions": "5.2.0",
           "Honua.Sdk.GeoServices": "5.2.0",

@@ -20,7 +20,7 @@
   -->
   <PropertyGroup>
     <HonuaSdkDotNetTrainVersion>5.2.0</HonuaSdkDotNetTrainVersion>
-    <HonuaMobileVersion>0.1.0-alpha.1</HonuaMobileVersion>
+    <HonuaMobileVersion>0.1.0-alpha.2</HonuaMobileVersion>
     <MauiVersion>11.0.10</MauiVersion>
   </PropertyGroup>
 

@@ -1,0 +1,116 @@
+name: Offline basemap on Android
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/basemap-android.yml
+      - scripts/e2e/run-installed-android-basemap.py
+      - scripts/e2e/run-installed-android-upgrade.py
+      - src/Honua.Field.App/Maps/**
+      - src/Honua.Field.App/Services/AppSettings.cs
+      - src/Honua.Field.App/Views/GeometryCapturePage.*
+      - src/Honua.Field.Core/Maps/**
+      - Directory.Packages.props
+
+permissions:
+  contents: read
+
+jobs:
+  apks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: b61cfeb8e8f4ac86a5066c60d9a376998bc5364d
+          path: field-baseline
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/field-dotnet
+        with:
+          global-json-file: global.json
+      - name: Build same-key standalone debug APKs with public dependencies
+        env:
+          NUGET_PACKAGES: ${{ runner.temp }}/field-nuget
+        run: |
+          field_dotnet="$RUNNER_TEMP/field-dotnet/dotnet"
+          project=src/Honua.Field.App/Honua.Field.App.csproj
+          "$field_dotnet" workload install maui-android
+          "$field_dotnet" build "$project" -f net11.0-android -t:InstallAndroidDependencies -p:AcceptAndroidSDKLicenses=True
+          mkdir "$RUNNER_TEMP/basemap-apks"
+          build() (
+            cd "$1"
+            "$field_dotnet" build "$project" -f net11.0-android -c Debug -t:SignAndroidPackage \
+              -p:AndroidPackageFormats=apk -p:AndroidKeyStore=false \
+              -p:EmbedAssembliesIntoApk=true -p:RuntimeIdentifier=android-x64
+            mapfile -d '' apks < <(find src/Honua.Field.App/bin/Debug/net11.0-android -type f -name '*-Signed.apk' -print0)
+            test "${#apks[@]}" -eq 1
+            cp "${apks[0]}" "$RUNNER_TEMP/basemap-apks/$2.apk"
+          )
+          build . candidate
+          build field-baseline previous
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: basemap-test-apks
+          path: ${{ runner.temp }}/basemap-apks
+          if-no-files-found: error
+          retention-days: 7
+
+  installed:
+    needs: apks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - form_factor: phone
+            avd: pixel_2
+          - form_factor: tablet
+            avd: pixel_c
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: basemap-test-apks
+          path: ${{ runner.temp }}/basemap-apks
+      - name: Enable emulator acceleration and install screenshot reader
+        run: |
+          sudo chmod a+rw /dev/kvm
+          /usr/bin/python3 -c 'import PIL' || (sudo apt-get update && sudo apt-get install -y python3-pil)
+      - name: Verify legacy coverage and installed offline restart
+        uses: reactivecircus/android-emulator-runner@1dcd0090116d15e7c562f8db72807de5e036a4ed # v2.34.0
+        env:
+          BASEMAP_PROFILE: ${{ matrix.avd }}
+        with:
+          emulator-build: 16970787 # 37.3.10.0
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: ${{ matrix.avd }}
+          disable-animations: true
+          disable-spellchecker: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics -camera-back none
+          script: >-
+            /usr/bin/python3 scripts/e2e/run-installed-android-basemap.py
+            --previous "$RUNNER_TEMP/basemap-apks/previous.apk"
+            --candidate "$RUNNER_TEMP/basemap-apks/candidate.apk"
+            --report "$RUNNER_TEMP/basemap-report" --profile "$BASEMAP_PROFILE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: basemap-${{ matrix.form_factor }}-evidence
+          path: ${{ runner.temp }}/basemap-report
+          if-no-files-found: warn
+          retention-days: 14

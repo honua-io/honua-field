@@ -74,6 +74,8 @@ public partial class FeatureSyncE2ETests
             var request = Assert.Single(wire.Edits);
             Assert.Equal(ServiceId, request.ServiceId);
             Assert.Equal(LayerId, request.LayerId);
+            Assert.True(request.UseGlobalIds);
+            Assert.Matches("^field-add-v1-[0-9A-F]{64}$", request.IdempotencyKey);
             Assert.Equal(!useBatch, request.RollbackOnFailure);
             Assert.Equal(rowCount, request.Adds.Count);
             Assert.Empty(request.Updates);

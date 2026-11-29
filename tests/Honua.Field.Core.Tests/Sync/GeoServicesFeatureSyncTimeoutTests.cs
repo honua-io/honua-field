@@ -33,7 +33,7 @@ public class GeoServicesFeatureSyncTimeoutTests
     {
         using var handler = new TimeoutHandler();
         using var http = new HttpClient(handler);
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
 
         // Caller token is NOT cancelled, so this must be treated as a timeout.
         var result = await sync.QueryAsync(Target, cancellationToken: CancellationToken.None);
@@ -51,7 +51,7 @@ public class GeoServicesFeatureSyncTimeoutTests
         {
             using var handler = new TimeoutHandler();
             using var http = new HttpClient(handler);
-            var sync = new GeoServicesFeatureSync(http);
+            var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
 
             var result = await sync.AddAttachmentAsync(
                 1, file, "application/octet-stream", Target, CancellationToken.None);
@@ -74,7 +74,7 @@ public class GeoServicesFeatureSyncTimeoutTests
         {
             using var handler = new TimeoutHandler();
             using var http = new HttpClient(handler);
-            var sync = new GeoServicesFeatureSync(http);
+            var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
             using var cts = new CancellationTokenSource();
             cts.Cancel();
 

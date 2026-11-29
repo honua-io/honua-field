@@ -45,7 +45,7 @@ public sealed class GeoServicesFeatureSyncPageTests
             Content = new StringContent(pageJson, Encoding.UTF8, "application/json"),
         });
         using var http = new HttpClient(handler) { BaseAddress = new Uri("https://honua.test/") };
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
 
         var page = await sync.QueryPageAsync(Target, offset: 20, pageSize: 2);
 
@@ -68,7 +68,7 @@ public sealed class GeoServicesFeatureSyncPageTests
         });
         using var httpErr = new HttpClient(httpErrHandler) { BaseAddress = new Uri("https://honua.test/") };
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            new GeoServicesFeatureSync(httpErr).QueryPageAsync(Target, offset: 0, pageSize: 10));
+            new GeoServicesFeatureSync(httpErr, preferGrpc: false).QueryPageAsync(Target, offset: 0, pageSize: 10));
 
         const string serviceErrorJson = """{"error":{"code":400,"message":"bad filter"}}""";
         using var svcErrHandler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
@@ -77,7 +77,7 @@ public sealed class GeoServicesFeatureSyncPageTests
         });
         using var svcErr = new HttpClient(svcErrHandler) { BaseAddress = new Uri("https://honua.test/") };
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            new GeoServicesFeatureSync(svcErr).QueryPageAsync(Target, offset: 0, pageSize: 10));
+            new GeoServicesFeatureSync(svcErr, preferGrpc: false).QueryPageAsync(Target, offset: 0, pageSize: 10));
         Assert.Contains("bad filter", ex.Message);
     }
 }

@@ -43,7 +43,7 @@ public sealed class GeoServicesRoundTripTests
     {
         var server = new FakeGeoServicesServer();
         using var http = Client(server);
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
 
         var add = await sync.SubmitAsync(Site("alpha", r => { r.Values["priority"] = "high"; r.Values["count"] = 7; }), Target);
         Assert.True(add.Success, add.Error);
@@ -67,7 +67,7 @@ public sealed class GeoServicesRoundTripTests
     {
         var server = new FakeGeoServicesServer();
         using var http = Client(server);
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
 
         var add = await sync.SubmitAsync(Site("bravo"), Target);
         var update = await sync.UpdateAsync(add.ObjectId!.Value, Site("bravo", r => r.Values["status"] = "done"), Target);
@@ -83,7 +83,7 @@ public sealed class GeoServicesRoundTripTests
     {
         var server = new FakeGeoServicesServer();
         using var http = Client(server);
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
 
         var add = await sync.SubmitAsync(Site("charlie"), Target);
         var delete = await sync.DeleteAsync(add.ObjectId!.Value, Target);
@@ -99,7 +99,7 @@ public sealed class GeoServicesRoundTripTests
         var server = new FakeGeoServicesServer();
         using var http = Client(server);
 
-        var result = await new GeoServicesFeatureSync(http, FeatureSyncRetryPolicy.None)
+        var result = await new GeoServicesFeatureSync(http, FeatureSyncRetryPolicy.None, preferGrpc: false)
             .UpdateAsync(999_999, Site("ghost"), Target);
 
         Assert.False(result.Success);
@@ -111,7 +111,7 @@ public sealed class GeoServicesRoundTripTests
     {
         var server = new FakeGeoServicesServer();
         using var http = Client(server);
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
 
         var add = await sync.SubmitAsync(Site("delta"), Target);
         var file = Path.Combine(Path.GetTempPath(), $"interop-{Guid.NewGuid():n}.jpg");
@@ -137,7 +137,7 @@ public sealed class GeoServicesRoundTripTests
     {
         var server = new FakeGeoServicesServer { MaxRecordCount = 3 };
         using var http = Client(server);
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
 
         for (var i = 0; i < 7; i++)
         {
@@ -155,7 +155,7 @@ public sealed class GeoServicesRoundTripTests
     {
         var server = new FakeGeoServicesServer();
         using var http = Client(server);
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
 
         // add
         var add = await sync.SubmitAsync(Site("echo", r => r.Values["count"] = 1), Target);

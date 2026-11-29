@@ -41,7 +41,7 @@ public class GeoServicesFeatureSyncCancellationTests
     {
         using var handler = new SuccessHandler();
         using var http = new HttpClient(handler);
-        var sync = new GeoServicesFeatureSync(http, FeatureSyncRetryPolicy.None);
+        var sync = new GeoServicesFeatureSync(http, FeatureSyncRetryPolicy.None, preferGrpc: false);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -57,7 +57,7 @@ public class GeoServicesFeatureSyncCancellationTests
     {
         using var handler = new SuccessHandler();
         using var http = new HttpClient(handler);
-        var sync = new GeoServicesFeatureSync(http);
+        var sync = new GeoServicesFeatureSync(http, preferGrpc: false);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 

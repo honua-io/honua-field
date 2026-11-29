@@ -64,6 +64,7 @@ fi
 source "$HONUA_E2E_SERVER_STATE/postgres.env"
 base_url="http://127.0.0.1:${HONUA_E2E_HTTP_PORT:?}"
 export ASPNETCORE_ENVIRONMENT=Development
+export Logging__LogLevel__Default=Information HONUA_BENCHMARK_QUIET_LOGS=false
 export Kestrel__Endpoints__Http__Url="$base_url" Kestrel__Endpoints__Http__Protocols=Http1
 export Kestrel__Endpoints__Grpc__Url="http://127.0.0.1:${HONUA_E2E_GRPC_PORT:?}" Kestrel__Endpoints__Grpc__Protocols=Http2
 export ConnectionStrings__DefaultConnection="Host=127.0.0.1;Port=55488;Database=honua;Username=postgres;Password=${POSTGRES_PASSWORD:?}"
@@ -219,7 +220,8 @@ PYTEST
         ! "${adb_device[@]}" shell settings put global hide_error_dialogs 1 ||
         ! "${adb_device[@]}" shell settings put secure anr_show_background 0 ||
         ! "${adb_device[@]}" shell am force-stop com.google.android.apps.nexuslauncher ||
-        ! python3 "$workspace/scripts/e2e/run-ordinary-photo-android.py" "$serial" "$report_root/ordinary-photo" "$working_dir/ordinary-worker-key"; then
+        ! python3 "$workspace/scripts/e2e/run-ordinary-photo-android.py" "$serial" "$report_root/ordinary-photo" \
+            "$working_dir/ordinary-worker-key" --server-log "$HONUA_E2E_SERVER_STATE/server.log"; then
         fail_gate "Installed Android offline feature photo replay failed"
     fi
 else

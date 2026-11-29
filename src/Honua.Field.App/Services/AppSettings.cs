@@ -48,6 +48,9 @@ public sealed record AppSettings
     /// <summary>Optional alternate HTTP/2 port for a loopback development server.</summary>
     public Uri? GrpcDevelopmentBaseAddress { get; init; }
 
+    /// <summary>Whether Android automatically replays pending ordinary records.</summary>
+    public bool AndroidOutboxSyncEnabled { get; init; } = true;
+
     /// <summary>The XYZ raster tile template, using zoom, column and row.</summary>
     public string BasemapTemplate { get; init; } = OsmTileUrl.Template;
     /// <summary>The provider attribution displayed on the map.</summary>
@@ -209,6 +212,8 @@ public sealed record AppSettings
                 {
                     ServerBaseUrl = endpoint.AbsoluteUri,
                     GrpcDevelopmentBaseAddress = grpcDevelopmentAddress,
+                    AndroidOutboxSyncEnabled = server.TryGetProperty("androidOutboxSync", out var backgroundSync)
+                        && backgroundSync.ValueKind == JsonValueKind.True,
                     RelatedFormLayers = ReadRelatedFormLayers(server),
                     FormId = server.TryGetProperty("formId", out var id) ? id.GetString() ?? settings.FormId : settings.FormId,
                 };

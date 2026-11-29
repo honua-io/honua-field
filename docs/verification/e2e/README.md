@@ -90,6 +90,12 @@ Field owns the encrypted outbox, local photo retention and restart recovery. It 
 
 The `published-android-results` artifact contains the eight Maestro phase reports, sanitized request counts in `ordinary-photo/edit-transport.json`, the replay trace in `ordinary-photo/upload-resume.json` and the independent readback and revisions in `ordinary-photo/server-readback.json`. The full Android gate passed with Field `14ec131` and Honua Server `ea127fc`. The earlier candidate also passed all eight photo phases. [Passing Android run](https://github.com/honua-io/honua-field/actions/runs/46236691364) · [Passing artifact](https://github.com/honua-io/honua-field/actions/runs/46236691364/artifacts/15300987020) · [Earlier candidate artifact](https://github.com/honua-io/honua-field/actions/runs/46235420650/artifacts/15301020742)
 
+### Android Outbox replay after reconnect
+
+The [background Outbox gate](../../../scripts/e2e/run-background-outbox-android.py) uses the installed app to queue a GPS fix, a photo and a hand-drawn signature offline. It backgrounds Field, ends its process with Android's `am kill` and restores networking from outside the app. WorkManager can start the app process without opening its activity. The gate checks that the original Honua Server received one feature and both original media files before it opens Field to check Sent.
+
+The `background-outbox/background-readback.json` artifact includes the recorded GPS point, media checksums and native Geo gRPC request counts. The gate checks for duplicate features and attachments after Field opens again.
+
 ### Switching servers with ordinary inspections queued
 
 The [Android replay scope gate](../../../scripts/e2e/run-ordinary-scope-android.py) captures a feature offline, restarts Field against a second reachable server address and attempts sync. It repeats the check with a photo inspection added to the queue. Both addresses serve the same fixture data and accept the same worker credential, so a misdirected write would succeed. The gate checks the server log for feature and attachment writes and independently queries the fixture for both captures.

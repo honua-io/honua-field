@@ -149,7 +149,7 @@ public sealed class OrdinaryRecordReplay(
         }
     }
 
-    public Task<bool> ReplayPhotosAsync(FieldRecordEntry entry)
+    public Task<bool> ReplayPhotosAsync(FieldRecordEntry entry, CancellationToken cancellationToken = default)
     {
         if (entry.OrdinaryReplayScope is not { } scope || !CanReplay(entry))
         {
@@ -158,7 +158,7 @@ public sealed class OrdinaryRecordReplay(
 
         var request = new OrdinaryReplayRequest(scope.Principal, scope.NativeOrigin, () => CanReplay(entry));
         return OrdinaryPhotoReplay.ReplayAsync(entry, syncFactory(request), scope.Target,
-            CaptureFiles.MediaDirectory, book.SaveAsync);
+            CaptureFiles.MediaDirectory, book.SaveAsync, cancellationToken);
     }
 
     public async Task<FeatureQueryResult> PullAsync(OrdinaryReplayScope scope, CancellationToken ct)

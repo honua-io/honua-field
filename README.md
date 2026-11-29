@@ -178,9 +178,11 @@ disconnecting or restarting Field. **Save draft** keeps the inspection in
 
 **Sample Inspection Demo** opens the bundled feature-layer form. Sign in before
 going offline so Field can associate the inspection with your account. To try
-photo collection, enter a site name, choose a status, tap **Add photo**, then
-**Submit**. You can close Field while the inspection is in the outbox. Once
-connected, open **Sync** and tap **Sync now**. If Honua Server accepts the
+capture, enter a site name, choose a status, and use **Add photo**, **Sign**,
+and **Capture current location**. Tap **Submit** to save the inspection to the
+outbox. Android WorkManager attempts to send it once a network is available,
+even while Field is closed. You can also open **Sync** and tap **Sync now**.
+If Honua Server accepts the
 feature first, the inspection stays in **Outbox** with the status **Feature
 sent. Photos still need sync.** Tap **Sync now** again on the original layer.
 If the server refuses the upload because the worker lacks access, restore

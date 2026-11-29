@@ -275,6 +275,11 @@ PYTEST
                 "$working_dir/ordinary-worker-key" --server-log "$HONUA_E2E_SERVER_STATE/server.log"; then
             fail_gate "Installed Android ordinary replay scope isolation failed"
         fi
+        if ! prepare_candidate_check 822x1782 320 ||
+            ! "${HONUA_E2E_UPLOAD_PYTHON:-python3}" "$workspace/scripts/e2e/run-background-outbox-android.py" "$serial" "$report_root/background-outbox" \
+                "$working_dir/ordinary-worker-key" --server-log "$HONUA_E2E_SERVER_STATE/server.log"; then
+            fail_gate "Installed Android background Outbox replay failed"
+        fi
     fi
 else
     fail_gate "Live feature sync integration fixture failed"

@@ -111,7 +111,7 @@ def read_device_build(path):
     return int(info["CFBundleVersion"])
 
 
-def check_ios_build(driver, build, screenshot):
+def wait_for_ios_build(driver, build):
     bundle = "io.honua.collect"
 
     def installed(browser):
@@ -119,6 +119,11 @@ def check_ios_build(driver, build, screenshot):
         return str(apps.get(bundle, {}).get("CFBundleVersion", "")) == str(build)
 
     WebDriverWait(driver, 90, 2).until(installed, f"Expected installed Field build {build}")
+
+
+def check_ios_build(driver, build, screenshot):
+    bundle = "io.honua.collect"
+    wait_for_ios_build(driver, build)
     driver.execute_script("mobile: launchApp", {"bundleId": bundle})
     WebDriverWait(driver, 35, 1).until(
         lambda browser: browser.query_app_state(bundle) == 4, f"Field build {build} did not reach the foreground")

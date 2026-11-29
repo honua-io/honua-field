@@ -157,6 +157,8 @@ Maestro downloads the form as a layer-scoped worker, saves a draft offline with 
 
 ### Installed iOS upgrade on AWS
 
+For a physical iPhone, run both the draft and outbox scenarios with the [Appium workbook upgrade runner](../../../scripts/e2e/aws-ios-live/README.md#physical-iphone-qualification). Each requires independent server readback after losing an accepted receipt.
+
 AWS Device Farm also ran two iPhone simulator journeys against Honua Server and PostGIS. Each installed a previous Field build, preserved a draft or queued submission across an in-place update, then synchronized it after version 2 of the XLSForm became available. Each server readback contained one accepted version 1 receipt, two repeat rows and the original photo checksum. The runs used Field revisions `6e3db0b` and `c6551c2`. See the [Device Farm runs and readbacks](https://github.com/honua-io/honua-field/pull/208#issuecomment-7217287017) and the [upgrade harness](https://github.com/honua-io/honua-field/pull/208).
 
 ## Previous GeoServices capture run

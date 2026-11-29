@@ -40,22 +40,35 @@ as `fixture_url` to package the two pinned source revisions with the
 fixture service, layer and form IDs. The origin must contain no credentials.
 Seed `field_inspections` layer `68950` and publish version 1 of
 `field_runtime_inspection` using `scripts/e2e/publish-field-runtime-fixture.sh`.
-Enable the fixture's OIDC portal credential verifier with
-`Oidc__Enabled=true`, `Authentication__PortalCredentialVerifier__UseOidc=true`
-and `Authentication__PortalCredentialVerifier__FallBackToAdminVerifier=false`.
-Configure the isolated issuer, audience and worker role. Restrict the worker
-route and role to the form, layer and attachment endpoints. Verify that the
-worker can download the workbook and submit to the fixture layer, and that
-admin routes and other layers reject the worker. Field requests an IP-bound
-portal token. Preserve the same client IP through the trusted ingress for
-sign-in and sync. Keep credential request bodies out of ingress logs.
+For unattended testing, create a dedicated worker key scoped to this test workbook
+and layer. The runner transfers it to the QA build through Appium before launch.
+The private admin key stays on the fixture host. Restrict the device route to
+fetching the workbook and submitting to it. Keep credentials out of the IPA,
+ingress logs and evidence, and revoke both keys after the run.
 
-Obtain a short-lived worker JWT through the fixture's identity provider for
-each scenario. Enter the worker username and paste the JWT in Field's Account
-secret field. In these pinned builds the secret field supplies the existing
-OIDC JWT to `POST /sharing/rest/generateToken` for exchange. Keep JWTs out of
-build inputs, screenshots and evidence. Revoke the worker access and tear down
-the fixture after the sessions. Record the build run and artifact digests.
+Start a fresh fixture for each scenario. On the fixture host run
+`python3 scripts/e2e/lose-submission-receipt.py SERVER_PORT field_runtime_inspection CONTROL_DIR --controlled`.
+Point the device-accessible HTTPS route at the loopback port written to
+`CONTROL_DIR/port`. Use the same control directory in the runner. Install
+boto3, requests and Appium-Python-Client in a Python 3.11+ environment.
+With the fixture database environment loaded, run the following for each
+of `draft` and `outbox`, using its own fixture, worker and output directory.
+
+```bash
+export HONUA_E2E_SERVER_REVISION="$(git -C "$SERVER_CHECKOUT" rev-parse HEAD)"
+export HONUA_E2E_PG_NATIVE=1  # when using the native PostGIS fixture
+python3 scripts/e2e/run-physical-workbook-ios.py --scenario "$SCENARIO" \
+  --project-arn "$PROJECT_ARN" --device-arn "$IPHONE_ARN" \
+  --baseline "$BASELINE_IPA" --candidate "$CANDIDATE_IPA" \
+  --server-port "$SERVER_PORT" --fixture-control "$CONTROL_DIR" \
+  --worker-key "$WORKER_KEY_FILE" --admin-key "$ADMIN_KEY_FILE" --output "$EVIDENCE_DIR"
+```
+
+The runner records the device session, source revisions, builds and IPA
+digests in `device.json`. A passing run also writes `server-readback.json`
+with the original record’s idempotency key, the accepted form version and
+the attachment digest. Retain screenshots in the fixture’s private evidence store.
+
 Attach one photo through Field's native camera or photo picker. The
 HTTPS fixture build writes the SHA-256 of the final attachment bytes to a Documents file
 after compression and any markup. Appium can read it through
@@ -120,11 +133,8 @@ record back from Honua Server, count the accepted record and attachment
 exactly once, compare both repeat rows and verify the downloaded attachment
 against the captured digest. Stop each session after evidence collection.
 
-The simulator results above cover both scenarios. The physical workbook
-runs still need an approved disposable HTTPS origin reachable from Device
-Farm, a fixture-scoped identity, and a private operator path to publish and
-read back records. Physical qualification requires both physical sessions to
-pass the same readback checks.
+Physical workbook qualification requires both scenarios to pass the server
+readback checks on an actual iPhone. The simulator has separate evidence.
 
 The [November 27, 2026 Device Farm preflight](https://us-west-2.console.aws.amazon.com/devicefarm/home?region=us-west-2#/mobile/projects/afe2be56-2a71-433e-8d74-1b0354523ff2/sessions/e662226e-e746-428e-883c-b2258c6d0a4b)
 established an XCUITest connection on an Apple iPhone 18 Pro running iOS 27.0.

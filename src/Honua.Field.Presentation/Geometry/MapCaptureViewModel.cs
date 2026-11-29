@@ -111,6 +111,15 @@ public sealed class MapCaptureViewModel : ObservableObject
         return snap;
     }
 
+    /// <summary>Repositions a captured vertex without changing its order.</summary>
+    /// <param name="index">Zero-based vertex index.</param>
+    /// <param name="vertex">New geographic position.</param>
+    public void MoveVertex(int index, FieldGeoPoint vertex)
+    {
+        _session.MoveVertex(index, vertex);
+        Vertices[index] = vertex;
+    }
+
     /// <summary>Adds the averaged position from a pre-filled GPS averager (high-accuracy capture).</summary>
     /// <param name="averager">A GPS averager with samples.</param>
     public void AddAveragedVertex(GpsAverager averager)

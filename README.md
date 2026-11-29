@@ -18,7 +18,8 @@ native layer metadata. If it cannot confirm that CRS, it keeps the record
 locally for resolution. Published XLSForm submissions use the versioned Forms
 API. [Self-hosting guide](docs/self-hosting.md)
 
-From the geometry screen, choose **Add GPS vertex** to average three fresh
+On the geometry screen, drag an existing line or polygon vertex to move it.
+Choose **Add GPS vertex** to average three fresh
 location fixes with reported accuracy of 25 m or better. Use it for a point
 or for each vertex of a line or polygon.
 

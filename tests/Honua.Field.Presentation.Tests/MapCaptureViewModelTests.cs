@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json;
 using Honua.Field.Core.Field.Geometry;
 using Honua.Field.Presentation.Geometry;
 using Honua.Sdk.Field.Records;
@@ -9,6 +10,36 @@ namespace Honua.Field.Presentation.Tests;
 
 public class MapCaptureViewModelTests
 {
+    [Theory]
+    [InlineData(CapturedGeometryType.Line)]
+    [InlineData(CapturedGeometryType.Polygon)]
+    public void Moving_the_first_vertex_preserves_order_and_updates_captured_geojson(CapturedGeometryType type)
+    {
+        var vm = new MapCaptureViewModel(type);
+        var second = new FieldGeoPoint(1, 2);
+        var third = new FieldGeoPoint(3, 4);
+        var moved = new FieldGeoPoint(7, 8);
+        vm.AddVertex(new FieldGeoPoint(5, 6));
+        vm.AddVertex(second);
+        vm.AddVertex(third);
+
+        vm.MoveVertex(0, moved);
+
+        Assert.True(vm.IsComplete);
+        Assert.Equal(new[] { moved, second, third }, vm.Vertices);
+        using var geometry = JsonDocument.Parse(vm.ToGeoJson());
+        var coordinates = geometry.RootElement.GetProperty("coordinates");
+        var isPolygon = type == CapturedGeometryType.Polygon;
+        var vertices = isPolygon ? coordinates[0] : coordinates;
+        Assert.Equal(isPolygon ? 4 : 3, vertices.GetArrayLength());
+        Assert.Equal(8, vertices[0][0].GetDouble());
+        Assert.Equal(7, vertices[0][1].GetDouble());
+        if (isPolygon)
+        {
+            Assert.Equal(vertices[0].GetRawText(), vertices[3].GetRawText());
+        }
+    }
+
     [Fact]
     public void Snapping_disabled_by_default_keeps_the_tapped_vertex()
     {

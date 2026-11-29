@@ -19,6 +19,9 @@ public static class MauiProgram
 	/// <summary>The named HTTP client configured with the server base address and auth handler.</summary>
 	public const string ServerHttpClient = "honua";
 
+	/// <summary>The authenticated HTTP/2 client for native feature edits.</summary>
+	public const string GrpcHttpClient = "honua-grpc";
+
 	/// <summary>
 	/// Named HTTP client for the server token endpoint (sign-in / token refresh). Points
 	/// at the server but carries NO <see cref="AuthHeaderHandler"/>, so a token refresh
@@ -184,6 +187,27 @@ public static class MauiProgram
 				return handler;
 			});
 
+		builder.Services.AddHttpClient(GrpcHttpClient, client =>
+			{
+				client.BaseAddress = settings.GrpcDevelopmentBaseAddress ?? settings.BaseUri;
+				client.Timeout = ServerRequestTimeout;
+			})
+			.AddHttpMessageHandler<AuthHeaderHandler>()
+			.ConfigurePrimaryHttpMessageHandler(() =>
+			{
+				var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false };
+				if (pinningCallback is not null)
+				{
+					handler.SslOptions.RemoteCertificateValidationCallback =
+						(_, certificate, _, errors) => CertificatePinning.IsTrusted(
+							certificate as System.Security.Cryptography.X509Certificates.X509Certificate2,
+							errors,
+							settings.PinnedCertificateSpki);
+				}
+
+				return handler;
+			});
+
 		// Upload client: identical to the server client (base address + auth +
 		// optional cert pinning) but WITHOUT a short total timeout. Attachment bodies
 		// can be tens to hundreds of MB; HttpClient.Timeout is a total per-request
@@ -269,7 +293,10 @@ public static class MauiProgram
 			var factory = sp.GetRequiredService<IHttpClientFactory>();
 			return new GeoServicesFeatureSync(
 				factory.CreateClient(ServerHttpClient),
-				uploadHttp: factory.CreateClient(UploadHttpClient));
+				uploadHttp: factory.CreateClient(UploadHttpClient),
+				grpcHttp: factory.CreateClient(GrpcHttpClient),
+				grpcDevelopmentBaseAddress: settings.GrpcDevelopmentBaseAddress,
+				preferGrpc: settings.PreferGrpc);
 		});
 		builder.Services.AddSingleton<Func<GeoServicesFeatureSync>>(sp =>
 			() => sp.GetRequiredService<GeoServicesFeatureSync>());

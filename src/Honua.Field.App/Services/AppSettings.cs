@@ -37,6 +37,12 @@ public sealed record AppSettings
     /// </summary>
     public IReadOnlyList<string> PinnedCertificateSpki { get; init; } = Array.Empty<string>();
 
+    /// <summary>Prefer native gRPC for ordinary feature adds.</summary>
+    public bool PreferGrpc { get; init; } = true;
+
+    /// <summary>Optional alternate HTTP/2 port for a loopback development server.</summary>
+    public Uri? GrpcDevelopmentBaseAddress { get; init; }
+
     /// <summary>The server base address.</summary>
     public Uri BaseUri => new(ServerBaseUrl);
 
@@ -59,21 +65,31 @@ public sealed record AppSettings
         using var document = JsonDocument.Parse(stream);
         var root = document.RootElement;
         var server = root.GetProperty("server");
+        var serverBaseUrl = server.GetProperty("baseUrl").GetString()!;
 
         var settings = new AppSettings
         {
-            ServerBaseUrl = server.GetProperty("baseUrl").GetString()!,
+            ServerBaseUrl = serverBaseUrl,
             ServiceId = server.GetProperty("serviceId").GetString()!,
             LayerId = server.GetProperty("layerId").GetInt32(),
             FormId = server.TryGetProperty("formId", out var form) ? form.GetString() ?? "field_site" : "field_site",
             DemoApiKey = ReadApiKey(root), // null in source — no credential ships in the binary
             PinnedCertificateSpki = ReadPins(server),
+            PreferGrpc = ReadPreferGrpc(server),
+#if DEBUG
+            GrpcDevelopmentBaseAddress = ReadGrpcDevelopmentAddress(server, new Uri(serverBaseUrl, UriKind.Absolute)),
+#endif
         };
 
         // Fail fast on a cleartext endpoint to a non-loopback host (no credential leak).
         EndpointSecurity.EnsureSecureTransport(settings.BaseUri);
         return ApplyLocalOverride(settings);
     }
+
+    private static bool ReadPreferGrpc(JsonElement server, bool defaultValue = true) =>
+        server.TryGetProperty("preferGrpc", out var preference)
+            && preference.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? preference.GetBoolean() : defaultValue;
 
     private static IReadOnlyList<string> ReadPins(JsonElement server)
     {
@@ -95,6 +111,18 @@ public sealed record AppSettings
             && key.ValueKind == JsonValueKind.String
             ? key.GetString()
             : null;
+
+#if DEBUG
+    private static Uri? ReadGrpcDevelopmentAddress(JsonElement server, Uri endpoint) =>
+        server.TryGetProperty("grpcDevelopmentBaseUrl", out var value)
+            && value.ValueKind == JsonValueKind.String
+            && Uri.TryCreate(value.GetString(), UriKind.Absolute, out var address)
+            && endpoint.Scheme == Uri.UriSchemeHttp && address.Scheme == Uri.UriSchemeHttp
+            && EndpointSecurity.IsDevelopmentLoopback(address)
+            && string.Equals(endpoint.Host, address.Host, StringComparison.OrdinalIgnoreCase)
+            && address.PathAndQuery == "/" && address.Fragment.Length == 0 && address.UserInfo.Length == 0
+            ? address : null;
+#endif
 
     /// <summary>
     /// Overlays an optional, gitignored <c>appsettings.local.json</c> from the app
@@ -121,9 +149,12 @@ public sealed record AppSettings
                     return settings;
                 }
 
+                var grpcDevelopmentAddress = ReadGrpcDevelopmentAddress(server, endpoint);
                 settings = settings with
                 {
                     ServerBaseUrl = endpoint.AbsoluteUri,
+                    PreferGrpc = ReadPreferGrpc(server, grpcDevelopmentAddress is not null || settings.PreferGrpc),
+                    GrpcDevelopmentBaseAddress = grpcDevelopmentAddress,
                     FormId = server.TryGetProperty("formId", out var id) ? id.GetString() ?? settings.FormId : settings.FormId,
                 };
             }

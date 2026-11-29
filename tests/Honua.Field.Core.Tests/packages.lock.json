@@ -88,19 +88,6 @@
         "resolved": "5.2.0",
         "contentHash": "a13mo/J44o2WcOwMEpr0SmTOf1ljnygNwyeh35BMfnSQEHakQu5Ts8ySyTcbZu2k8sGNYorgKve4XSkRo/JueA=="
       },
-      "Honua.Sdk.Grpc": {
-        "type": "Transitive",
-        "resolved": "5.2.0",
-        "contentHash": "4okbFTrfnHcGdwvN9YIK1gD1IDHoOfqQS6BELLcsRdElsWbtOmdcJP24yrjJkhpnfdrVj2cMXkuZsKxN8SUMYQ==",
-        "dependencies": {
-          "Geospatial.Grpc": "1.5.0",
-          "Google.Protobuf": "3.36.2",
-          "Grpc.Net.Client": "2.76.0",
-          "Honua.Sdk.Abstractions": "5.2.0",
-          "Honua.Sdk.Geometry": "5.2.0",
-          "Honua.Sdk.Processes": "5.2.0"
-        }
-      },
       "Honua.Sdk.Offline": {
         "type": "Transitive",
         "resolved": "5.2.0",
@@ -434,6 +421,7 @@
           "Honua.Sdk.Field": "[5.2.0, )",
           "Honua.Sdk.GeoServices": "[5.2.0, )",
           "Honua.Sdk.Geometry": "[5.2.0, )",
+          "Honua.Sdk.Grpc": "[5.2.0, )",
           "Microsoft.Data.Sqlite.Core": "[11.0.0, )",
           "SQLitePCLRaw.bundle_e_sqlcipher": "[2.1.11, )",
           "SkiaSharp": "[4.156.1, )"
@@ -521,6 +509,20 @@
           "Honua.Sdk.Geometry": "5.2.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
+        }
+      },
+      "Honua.Sdk.Grpc": {
+        "type": "CentralTransitive",
+        "requested": "[5.2.0, )",
+        "resolved": "5.2.0",
+        "contentHash": "4okbFTrfnHcGdwvN9YIK1gD1IDHoOfqQS6BELLcsRdElsWbtOmdcJP24yrjJkhpnfdrVj2cMXkuZsKxN8SUMYQ==",
+        "dependencies": {
+          "Geospatial.Grpc": "1.5.0",
+          "Google.Protobuf": "3.36.2",
+          "Grpc.Net.Client": "2.76.0",
+          "Honua.Sdk.Abstractions": "5.2.0",
+          "Honua.Sdk.Geometry": "5.2.0",
+          "Honua.Sdk.Processes": "5.2.0"
         }
       },
       "Microsoft.Data.Sqlite.Core": {

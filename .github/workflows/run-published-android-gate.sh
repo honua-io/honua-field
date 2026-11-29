@@ -194,7 +194,7 @@ fi
 if "$workspace/scripts/e2e/seed-feature-sync.sh" "$candidate" "$container" postgres honua &&
     Licensing__DevGrantEdition=Pro "$HONUA_E2E_RESTART_SERVER_COMMAND"; then
     if ! prepare_candidate_check 822x1782 320 ||
-        ! python3 "$workspace/scripts/e2e/check-downloaded-geometry.py" "\
+        ! python3 "$workspace/scripts/e2e/check-downloaded-geometry.py" \
             "$serial" "$report_root/downloaded-snap" "$working_dir/admin-key"; then
         fail_gate "Installed Android downloaded feature snapping failed"
     fi

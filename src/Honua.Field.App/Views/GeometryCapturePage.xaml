@@ -35,9 +35,15 @@
                 <Label x:Name="StatusLabel" />
                 <Label x:Name="MoveHint" Text="Drag a vertex to move it." IsVisible="False" />
                 <Label x:Name="OfflineAreaStatus" IsVisible="False" />
-                <Button x:Name="GpsButton" AutomationId="GeometryGps" Text="Add GPS vertex"
-                        Clicked="OnGpsCapture" />
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
+                    <Button x:Name="GpsButton" AutomationId="GeometryGps" Text="Add GPS vertex"
+                            Clicked="OnGpsCapture" />
+                    <Button Grid.Column="1" x:Name="SnapButton" AutomationId="GeometrySnap" Text="Enable snapping"
+                            SemanticProperties.Hint="Use positions from saved inspections"
+                            Clicked="OnToggleSnap" />
+                </Grid>
                 <Label x:Name="GpsStatus" AutomationId="GeometryGpsStatus" IsVisible="False" />
+                <Label x:Name="SnapStatus" AutomationId="GeometrySnapStatus" IsVisible="False" />
                 <Grid ColumnDefinitions="*,*,*" ColumnSpacing="4">
                     <Button Text="Undo" Clicked="OnUndo" />
                     <Button Grid.Column="1" Text="Clear" Clicked="OnClear" />

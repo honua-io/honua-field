@@ -117,6 +117,29 @@ public class MapCaptureViewModelTests
     }
 
     [Fact]
+    public void Drag_snaps_and_undo_restores_original_vertex_while_gps_keeps_measured_position()
+    {
+        var vm = new MapCaptureViewModel(CapturedGeometryType.Line) { SnapEnabled = true };
+        var saved = new FieldGeoPoint(0, 0);
+        var original = new FieldGeoPoint(0.001, 0);
+        var measured = new FieldGeoPoint(0.00002, 0, 3);
+        vm.SetSnapTargets([new SnapTarget([saved])]);
+        vm.AddVertex(original);
+
+        var snap = vm.MoveVertex(0, measured);
+
+        Assert.Equal(SnapKind.Vertex, snap.Kind);
+        Assert.Equal(saved, Assert.Single(vm.Vertices));
+        vm.UndoCommand.Execute(null);
+        Assert.Same(original, Assert.Single(vm.Vertices));
+
+        vm.AddAveragedVertex([measured]);
+
+        Assert.Equal(measured.Latitude, vm.Vertices[1].Latitude, 6);
+        Assert.Equal(measured.AccuracyMeters, vm.Vertices[1].AccuracyMeters);
+    }
+
+    [Fact]
     public void SnapEnabled_raises_property_changed()
     {
         var vm = new MapCaptureViewModel(CapturedGeometryType.Point);

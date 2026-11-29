@@ -122,6 +122,9 @@ fi
 run_flow resume-draft
 "${adb[@]}" shell am force-stop "$app"
 run_flow verify-outbox
+if [[ ${HONUA_E2E_VERIFY_SAVED_SNAP:-0} == 1 ]]; then
+    python3 "$script_dir/check-adaptive-geometry.py" "$serial" "${HONUA_E2E_REPORT_DIR:-$working_dir}" --saved-snap-only
+fi
 
 list_media > "$working_dir/after"
 mapfile -t new_media < <(LC_ALL=C comm -13 "$working_dir/before" "$working_dir/after")

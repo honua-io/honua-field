@@ -47,6 +47,13 @@ public sealed class AuthHeaderHandler : DelegatingHandler
         sessions.Current is { } session ? Fingerprint("account", session.UserId)
             : sessions.FallbackApiKey is { Length: > 0 } key ? Fingerprint("key", key) : AnonymousPrincipal;
 
+    /// <summary>Captures the identified local account or development credential, if one is configured.</summary>
+    public static string? CaptureIdentifiedReplayPrincipal(IAuthSessionStore sessions)
+    {
+        var principal = CaptureReplayPrincipal(sessions);
+        return principal == AnonymousPrincipal ? null : principal;
+    }
+
     internal static void BindReplayClient(HttpClient client, string principal)
     {
         client.DefaultRequestHeaders.Remove(ReplayPrincipalHeader);

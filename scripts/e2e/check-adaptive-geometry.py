@@ -61,6 +61,7 @@ def layout(device, directory, name, size, *, landscape, side_by_side, count):
             "zoomOut": node_bounds(root, "Zoom out", "−"),
             "zoomIn": node_bounds(root, "Zoom in", "+"),
             "offlineArea": node_bounds(root, "Check offline area", "Download area"),
+            "snap": node_bounds(root, "GeometrySnap", "Enable snapping"),
             "undo": node_bounds(root, "Undo"),
             "clear": node_bounds(root, "Clear"),
             "done": node_bounds(root, "Done"),
@@ -93,7 +94,7 @@ def layout(device, directory, name, size, *, landscape, side_by_side, count):
     return result
 
 
-def captured_polygon(device):
+def captured_geometry(device, geometry_type):
     device.tap("Done")
 
     def read(root):
@@ -101,16 +102,21 @@ def captured_polygon(device):
             value = node.get("text", "")
             if value.startswith("{"):
                 geometry = json.loads(value)
-                if geometry.get("type") == "Polygon":
+                if geometry.get("type") == geometry_type:
                     return geometry
         return None
 
-    geometry = device.screen(read, "captured Polygon GeoJSON")
+    geometry = device.screen(read, f"captured {geometry_type} GeoJSON")
+    device.tap("OK")
+    return geometry
+
+
+def captured_polygon(device):
+    geometry = captured_geometry(device, "Polygon")
     rings = geometry["coordinates"]
     check(len(rings) == 1 and len(rings[0]) == 4 and rings[0][0] == rings[0][-1]
           and len({tuple(point) for point in rings[0]}) == 3,
           "Captured geometry did not contain three distinct vertices and a closing coordinate")
-    device.tap("OK")
     return geometry
 
 
@@ -268,13 +274,65 @@ def run(device, directory, serial):
         check(not failures, "Could not restore Android settings. See adaptive-geometry.json")
 
 
+def check_saved_snap(device, directory):
+    """Use the published journey's persisted GPS point while its endpoint is offline."""
+    report = {"target": [-157.81, 21.31]}
+    try:
+        device.tap("Geometry")
+
+        def zoom_button(root):
+            return node_bounds(root, "Zoom in", "+")
+
+        left, top, right, bottom = device.screen(zoom_button, "Zoom in")
+        # Start at zoom 12 and zoom to 18. A small physical-pixel offset at
+        # this zoom is within the 5 m snap radius at the fixture latitude.
+        for _ in range(6):
+            device.shell("input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+
+        def tap_near_center():
+            left, top, right, bottom = device.screen(
+                lambda root: node_bounds(root, "Geometry drawing area", "GeometryCanvas"), "Geometry canvas")
+            device.shell("input", "tap", str((left + right) // 2 + 8), str((top + bottom) // 2))
+
+        tap_near_center()
+        device.element("Point: 1 vertex(es) ✓")
+        report["withoutSnapping"] = captured_geometry(device, "Point")["coordinates"]
+        check(any(not math.isclose(actual, expected, rel_tol=0, abs_tol=1e-6)
+                  for actual, expected in zip(report["withoutSnapping"], report["target"], strict=True)),
+              "Unsnapped tap did not resolve away from the target")
+        device.tap("Undo")
+        device.element("Point: 0 vertex(es)")
+        device.tap("Enable snapping")
+        device.element("Disable snapping")
+        tap_near_center()
+        device.element("Snapped to a saved inspection point.")
+        snapshot(device, directory, "offline-saved-point-snap")
+        report["withSnapping"] = captured_geometry(device, "Point")["coordinates"]
+        check(all(math.isclose(actual, expected, rel_tol=0, abs_tol=1e-6)
+                  for actual, expected in zip(report["withSnapping"], report["target"], strict=True)),
+              "Captured point did not match the saved inspection location")
+        device.tap("Undo")
+        device.element("Point: 0 vertex(es)")
+        report["passed"] = True
+    except (RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        report.update(passed=False, error=str(error))
+        raise
+    finally:
+        (directory / "offline-saved-point-snap.json").write_text(json.dumps(report, indent=2) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("serial")
     parser.add_argument("artifacts", type=Path)
+    parser.add_argument("--saved-snap-only", action="store_true", help="Check the offline published journey’s saved GPS point")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    run(Android(os.environ.get("ADB", "adb"), args.serial), args.artifacts, args.serial)
+    device = Android(os.environ.get("ADB", "adb"), args.serial)
+    if args.saved_snap_only:
+        check_saved_snap(device, args.artifacts)
+    else:
+        run(device, args.artifacts, args.serial)
 
 
 if __name__ == "__main__":

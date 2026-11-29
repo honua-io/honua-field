@@ -46,6 +46,11 @@ class NativeUploadFault:
         self._server = grpc.server(ThreadPoolExecutor(max_workers=4))
         service = feature_service_pb2.DESCRIPTOR.services_by_name["FeatureService"]
 
+        observed = {
+            "ApplyEdits", "ApplyServiceEdits", "BeginAttachmentUpload", "UploadAttachmentChunk",
+            "CommitAttachmentUpload", "AbortAttachmentUpload", "UploadAttachment", "DeleteAttachment",
+        }
+
         def relay(method):
             request_type = GetMessageClass(method.input_type)
             response_type = GetMessageClass(method.output_type)
@@ -58,17 +63,18 @@ class NativeUploadFault:
                     response = upstream(request, timeout=30, metadata=metadata)
                 except grpc.RpcError as error:
                     context.abort(error.code(), error.details())
-                if self._record(method.name, request_type.FromString(request), response_type.FromString(response)):
-                    context.abort(grpc.StatusCode.UNAVAILABLE, "Android fixture withheld the accepted reply")
+                if method.name in observed:
+                    withheld = self._record(method.name, request_type.FromString(request),
+                                            response_type.FromString(response))
+                    if withheld:
+                        context.abort(grpc.StatusCode.UNAVAILABLE, "Android fixture withheld the accepted reply")
                 return response
 
             return grpc.unary_unary_rpc_method_handler(invoke)
 
-        operations = ("ApplyEdits", "BeginAttachmentUpload", "UploadAttachmentChunk",
-                      "CommitAttachmentUpload", "ListAttachments", "GetAttachmentUrl")
-        self._server.add_generic_rpc_handlers((grpc.method_handlers_generic_handler(
-            service.full_name, {name: relay(service.methods_by_name[name]) for name in operations}
-        ),))
+        handlers = {method.name: relay(method) for method in service.methods
+                    if not method.client_streaming and not method.server_streaming}
+        self._server.add_generic_rpc_handlers((grpc.method_handlers_generic_handler(service.full_name, handlers),))
         self.port = self._server.add_insecure_port("127.0.0.1:0")
         self._server.start()
 
@@ -100,9 +106,6 @@ class NativeUploadFault:
                     len(begins) == 2 and session == begins[0]["session"] and attachment.attachment_id > 0
                     and not any(item["operation"] == operation for item in self._events)
                 )
-            elif operation == "ListAttachments":
-                event.update(objectId=request.parent.object_id,
-                             attachmentIds=[item.attachment_id for item in response.attachments])
             self._events.append(event)
         return event["withheld"]
 

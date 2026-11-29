@@ -26,6 +26,8 @@ class NativeUploadFaultTests(unittest.TestCase):
         def handle(operation, request, context):
             if dict(context.invocation_metadata()).get("x-api-key") != "fixture-key":
                 context.abort(grpc.StatusCode.PERMISSION_DENIED, "Missing fixture key")
+            if operation == "DescribeLayer":
+                return {}
             if operation == "ApplyEdits":
                 return {"add_results": [{"object_id": 7, "success": True}]}
             if operation == "BeginAttachmentUpload":
@@ -44,7 +46,7 @@ class NativeUploadFaultTests(unittest.TestCase):
         server = grpc.server(ThreadPoolExecutor(max_workers=2))
         handlers = {}
         for name in ("ApplyEdits", "BeginAttachmentUpload", "UploadAttachmentChunk",
-                     "CommitAttachmentUpload", "ListAttachments"):
+                     "CommitAttachmentUpload", "ListAttachments", "DescribeLayer"):
             descriptor = SERVICE.methods_by_name[name]
             request_type = GetMessageClass(descriptor.input_type)
             response_type = GetMessageClass(descriptor.output_type)
@@ -77,6 +79,7 @@ class NativeUploadFaultTests(unittest.TestCase):
 
         upload = {"size_bytes": len(photo), "sha256": attachment["sha256"], "parent": {"object_id": 7}}
         with grpc.insecure_channel(f"127.0.0.1:{proxy.port}") as before:
+            call(before, "DescribeLayer")
             call(before, "ApplyEdits")
             self.assertEqual(0, call(before, "BeginAttachmentUpload", upload=upload).session.next_offset_bytes)
             send(before, 0, photo[:4])

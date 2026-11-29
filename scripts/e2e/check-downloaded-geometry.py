@@ -154,6 +154,7 @@ def main():
     finally:
         device.adb("reverse", "--remove-all")
         (args.artifacts / "downloaded-snap.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(json.dumps(report))
 
 
 if __name__ == "__main__":

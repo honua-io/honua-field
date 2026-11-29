@@ -399,7 +399,9 @@ public partial class GeometryCapturePage : ContentPage
             ShowSnapStatus(result.Kind switch
             {
                 SnapKind.Edge => "Snapped to a downloaded feature edge.",
-                SnapKind.Vertex when _savedSnapTargets.Any(target => target.Vertices[0] == result.Point) =>
+                SnapKind.Vertex when _savedSnapTargets.Any(target =>
+                    target.Vertices[0].Latitude == result.Point.Latitude &&
+                    target.Vertices[0].Longitude == result.Point.Longitude) =>
                     "Snapped to a saved inspection point.",
                 SnapKind.Vertex => "Snapped to a downloaded feature vertex.",
                 _ => _hasDownloadedSnapTargets ? "No snap target within 5 m." : "No saved inspection point within 5 m.",

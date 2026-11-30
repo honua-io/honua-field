@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Honua.Field.Core.Enterprise;
+using Honua.Field.Core.Sync;
 
 namespace Honua.Field.Presentation.Auth;
 
@@ -16,21 +17,29 @@ namespace Honua.Field.Presentation.Auth;
 /// </summary>
 public sealed class ServerCredentialVerifier
 {
-    /// <summary>Default GeoServices REST token endpoint path.</summary>
-    public const string DefaultTokenEndpoint = "/sharing/rest/generateToken";
+    /// <summary>Default deployment-relative GeoServices REST token endpoint path.</summary>
+    public const string DefaultTokenEndpoint = "sharing/rest/generateToken";
 
     private readonly HttpClient _http;
-    private readonly string _tokenEndpoint;
+    private readonly Uri _tokenEndpoint;
+    private readonly bool _verifyAccount;
 
     /// <summary>Creates the verifier.</summary>
     /// <param name="http">HTTP client pointed at the server (base address set).</param>
     /// <param name="tokenEndpoint">The token-issuing endpoint path.</param>
-    public ServerCredentialVerifier(HttpClient http, string tokenEndpoint = DefaultTokenEndpoint)
+    /// <param name="verifyAccount">Resolve the canonical bearer account for the Android push pilot.</param>
+    public ServerCredentialVerifier(HttpClient http, string tokenEndpoint = DefaultTokenEndpoint, bool verifyAccount = false)
     {
         _http = http ?? throw new ArgumentNullException(nameof(http));
         ArgumentException.ThrowIfNullOrWhiteSpace(tokenEndpoint);
-        _tokenEndpoint = tokenEndpoint;
+        _tokenEndpoint = ResolveTokenEndpoint(http, tokenEndpoint);
+        _verifyAccount = verifyAccount;
     }
+
+    internal static Uri ResolveTokenEndpoint(HttpClient http, string tokenEndpoint) =>
+        tokenEndpoint == DefaultTokenEndpoint && http.BaseAddress is { } deployment
+            ? new Uri(EndpointSecurity.DeploymentBaseAddress(deployment), tokenEndpoint)
+            : new Uri(tokenEndpoint, UriKind.RelativeOrAbsolute);
 
     /// <summary>A <see cref="CredentialVerifier"/> over this verifier — pass to a <see cref="LoginViewModel"/>.</summary>
     public async Task<AuthSession?> VerifyAsync(string username, string password, CancellationToken cancellationToken)
@@ -48,8 +57,21 @@ public sealed class ServerCredentialVerifier
         });
 
         using var response = await _http.PostAsync(_tokenEndpoint, form, cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        return ParseTokenResponse(username, body);
+        var session = ParseTokenResponse(username, body);
+        if (session is null || !_verifyAccount)
+        {
+            return session;
+        }
+
+        var profile = await FieldServerActorProfile.ResolveAsync(_http, session.AccessToken, cancellationToken)
+            .ConfigureAwait(false);
+        return session with { VerifiedAccountId = profile?.PersonalActorId };
     }
 
     /// <summary>

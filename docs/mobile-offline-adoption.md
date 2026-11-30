@@ -247,9 +247,13 @@ reads across a cold restart of the installed Android app. The Android published-
 the pilot-enabled candidate against the unchanged historical APK.
 
 The pilot restores the saved authenticated session after encrypted storage opens.
-Use the canonical service ID from server metadata and the authenticated user ID
-that matches the server's task assignee handle. Assignment snapshots and pending commands are separated by server, service and user. Offline
-reads use the stored snapshot. Startup, resume, connectivity and identity changes
+Use the canonical service ID from server metadata. Field obtains the task
+assignee handle from the bearer-authenticated Honua `GET api/v1/auth/session`
+endpoint relative to the configured deployment. New sessions require a server
+that returns a canonical `actorId` to open or sync an assigned-work partition.
+Existing sessions keep their verified offline partition for the configured server.
+Assignment snapshots and pending commands are separated by server, service and
+user. Offline reads use the stored snapshot. Startup, resume, connectivity and identity changes
 trigger replay and a fresh paginated download when online. An account switch
 cancels the previous sync. Replays retain the original command IDs and expected
 versions, and persist receipts or terminal conflict evidence in the account's

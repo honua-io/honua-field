@@ -25,7 +25,7 @@ def main(directory, inspection):
     header = segment(b'{"alg":"HS256","typ":"JWT"}')
     claims = segment(json.dumps({
         "iss": "https://fixture.invalid", "aud": "honua-fixture", "sub": username,
-        "roles": ["editor"], "nbf": now - 10, "exp": now + 1800,
+        "roles": ["editor"], "amr": ["mfa"], "nbf": now - 10, "exp": now + 1800,
     }).encode())
     signature = segment(hmac.digest((directory / "signing").read_bytes().strip(),
                                     header + b"." + claims, hashlib.sha256))
@@ -42,7 +42,7 @@ def main(directory, inspection):
     }).encode(), {"Content-Type": "application/x-www-form-urlencoded"})["token"]
     task_id = str(uuid4())
     if inspection:
-        with urlopen(Request(base + "/sharing/rest/community/self?f=json",
+        with urlopen(Request(base + "/api/v1/auth/session",
                              headers={"Authorization": "Bearer " + token}),
                      context=context, timeout=20) as response:
             actor = json.load(response)["actorId"]

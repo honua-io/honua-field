@@ -432,9 +432,13 @@ public sealed class AssignedWorkPilotTests
             HttpResponseMessage Serve(HttpRequestMessage request)
             {
                 if (IsIdentity(request))
+                {
+                    Assert.Equal("/deploy/field/api/v1/auth/session", request.RequestUri!.PathAndQuery);
+                    Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
                     return request.Headers.Authorization?.Parameter == "worker"
                         ? Identity("worker")
-                        : Ok(new { username = "worker" });
+                        : new HttpResponseMessage(HttpStatusCode.NotFound);
+                }
                 taskReads++;
                 Assert.Equal("worker", request.Headers.Authorization?.Parameter);
                 Assert.Contains("assignee=canonical-worker", request.RequestUri!.Query);
@@ -443,7 +447,7 @@ public sealed class AssignedWorkPilotTests
 
             var pilot = new AssignedWorkPilot(sessions, manager, _ => Task.FromResult(records),
                 () => new HttpClient(new TaskHandler(request => Task.FromResult(Serve(request)))),
-                new Uri("https://tasks.test"), "assets");
+                new Uri("https://tasks.test/deploy/field/"), "assets");
             await manager.SignInAsync(Session("worker"));
             await pilot.SynchronizeAsync(online: true);
             Assert.Equal(task.TaskId, Assert.Single((await pilot.ReadAsync("worker")).Tasks).TaskId);
@@ -465,7 +469,7 @@ public sealed class AssignedWorkPilotTests
     }
 
     private static bool IsIdentity(HttpRequestMessage request) =>
-        request.RequestUri!.AbsolutePath.EndsWith("/sharing/rest/community/self", StringComparison.Ordinal);
+        request.RequestUri!.AbsolutePath.EndsWith("/api/v1/auth/session", StringComparison.Ordinal);
 
     private static HttpResponseMessage Identity(string? account) => Ok(new { actorId = "canonical-" + account });
 

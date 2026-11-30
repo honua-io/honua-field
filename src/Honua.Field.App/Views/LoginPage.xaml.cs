@@ -29,11 +29,18 @@ public partial class LoginPage : ContentPage
         _manager = manager ?? throw new ArgumentNullException(nameof(manager));
         ArgumentNullException.ThrowIfNull(httpClientFactory);
         InitializeComponent();
+#if HONUA_ANDROID_FCM
+        PushEnrollmentButton.IsVisible = true;
+#endif
 
         // Exchange credentials for a short-lived bearer token at the server's token
         // endpoint; the AuthHeaderHandler then presents that token (not the password).
         var http = httpClientFactory.CreateClient(MauiProgram.TokenHttpClient);
+#if HONUA_ANDROID_FCM
+        var verifier = new ServerCredentialVerifier(http, verifyAccount: true);
+#else
         var verifier = new ServerCredentialVerifier(http);
+#endif
 
         _viewModel = new LoginViewModel(verifier.VerifyAsync);
         _viewModel.Authenticated += OnAuthenticated;
@@ -78,5 +85,48 @@ public partial class LoginPage : ContentPage
             _viewModel.NotifySessionExpired();
             SignedInLabel.Text = string.Empty;
         });
+    }
+
+    private async void OnCopyPushToken(object? sender, EventArgs e)
+    {
+#if HONUA_ANDROID_FCM
+        PushEnrollmentButton.IsEnabled = false;
+        try
+        {
+            var sessions = IPlatformApplication.Current!.Services.GetRequiredService<IAuthSessionStore>();
+            var session = sessions.Current;
+            if (session is null || string.IsNullOrWhiteSpace(session.VerifiedAccountId) || session.IsExpired(DateTimeOffset.UtcNow))
+            {
+                await DisplayAlertAsync("Field updates", "Sign in with a verified server account to enroll this device.", "OK");
+                return;
+            }
+
+            if (OperatingSystem.IsAndroidVersionAtLeast(33) &&
+                await Permissions.RequestAsync<Permissions.PostNotifications>() != PermissionStatus.Granted)
+            {
+                await DisplayAlertAsync("Field updates", "Allow notifications in Android settings to receive Field updates.", "OK");
+                return;
+            }
+
+            var token = await PushRegistration.GetTokenAsync();
+            if (!ReferenceEquals(session, sessions.Current) || session.IsExpired(DateTimeOffset.UtcNow))
+            {
+                return;
+            }
+
+            await Clipboard.Default.SetTextAsync(token);
+            await DisplayAlertAsync("Field updates", $"Registration token copied. Share it privately with your push administrator for account {session.VerifiedAccountId}.", "OK");
+        }
+        catch (Exception)
+        {
+            await DisplayAlertAsync("Field updates", "Registration is unavailable. Check your connection and Google Play services, then try again.", "OK");
+        }
+        finally
+        {
+            PushEnrollmentButton.IsEnabled = true;
+        }
+#else
+        await Task.CompletedTask;
+#endif
     }
 }

@@ -4,7 +4,9 @@
 Use a disposable, unlocked Android emulator without Field installed. Trust the
 fixture CA on the emulator before running. The script temporarily routes the
 APK endpoint through a local TLS observer using the fixture certificate and
-private key. Seed exactly one task assigned to the named non-admin worker.
+private key. Build the APK with its server URL ending in /deployment/ and point
+--url at the fixture's unprefixed upstream. Seed exactly one task assigned to
+the named non-admin worker.
 
 Pass a mode-0600 JSON credentials file with username and password properties.
 Use a short-lived test JWT for password. The script leaves the APK installed
@@ -36,6 +38,10 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_ope
 ANDROID = runpy.run_path(str(Path(__file__).with_name("run-installed-android-upgrade.py")))
 Android = ANDROID["Android"]
 PACKAGE = ANDROID["PACKAGE"]
+DEPLOYMENT_PREFIX = "/deployment"
+PROFILE_ROUTE = "/api/v1/auth/session"
+TASKS_ROUTE = "/api/v1/tasks"
+TOKEN_ROUTE = "/sharing/rest/generateToken"
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -53,6 +59,16 @@ def has_assignment(body, args):
     )
 
 
+def has_named_profile(body, args):
+    personal_actor = body.get("personalActorId")
+    return (
+        body.get("actorId") == args.assignee
+        and isinstance(personal_actor, str)
+        and bool(personal_actor.strip())
+        and personal_actor != args.assignee
+    )
+
+
 def readback(args, username, password):
     context = ssl.create_default_context(cafile=str(args.ca))
     base = args.url.rstrip("/")
@@ -61,17 +77,17 @@ def readback(args, username, password):
         with urlopen(Request(base + route, data, headers or {}), context=context, timeout=15) as response:
             return json.load(response)
 
-    token = request("/sharing/rest/generateToken", urlencode({
+    token = request(TOKEN_ROUTE, urlencode({
         "username": username, "password": password, "client": "requestip", "f": "json",
     }).encode()).get("token")
     if not token:
         raise RuntimeError("Fixture worker failed token exchange")
     headers = {"Authorization": f"Bearer {token}"}
-    profile = request("/sharing/rest/community/self?f=json", headers=headers)
-    if profile.get("username") != username or profile.get("actorId") != args.assignee:
-        raise RuntimeError("Fixture returned an unexpected account")
+    profile = request(PROFILE_ROUTE, headers=headers)
+    if not has_named_profile(profile, args):
+        raise RuntimeError("Bridged worker did not resolve to its existing task actor and an individual push actor")
     query = urlencode({"serviceId": args.service, "assignee": args.assignee})
-    if not has_assignment(request("/api/v1/tasks?" + query, headers=headers), args):
+    if not has_assignment(request(TASKS_ROUTE + "?" + query, headers=headers), args):
         raise RuntimeError("Fixture worker did not read exactly the expected assignment")
 
 
@@ -121,11 +137,10 @@ class Observer:
                 with observer.lock:
                     phase = observer.phase
                 path = urlsplit(self.path)
-                if path.path not in {
-                    "/sharing/rest/generateToken", "/sharing/rest/community/self", "/api/v1/tasks",
-                }:
+                if path.path not in {DEPLOYMENT_PREFIX + route for route in (PROFILE_ROUTE, TASKS_ROUTE, TOKEN_ROUTE)}:
                     self.send_error(404)
                     return
+                upstream_route = path.path.removeprefix(DEPLOYMENT_PREFIX)
                 headers = {name: self.headers[name] for name in ("Authorization", "Content-Type")
                            if name in self.headers}
                 try:
@@ -134,7 +149,10 @@ class Observer:
                         self.send_error(413)
                         return
                     data = self.rfile.read(size) if self.command == "POST" else None
-                    request = Request(args.url.rstrip("/") + self.path, data, headers, method=self.command)
+                    upstream_target = args.url.rstrip("/") + upstream_route
+                    if path.query:
+                        upstream_target += "?" + path.query
+                    request = Request(upstream_target, data, headers, method=self.command)
                     try:
                         response = opener.open(request, timeout=15)
                     except HTTPError as error:
@@ -159,7 +177,7 @@ class Observer:
 
     def observe(self, path, body, authorization, args, phase):
         with self.lock:
-            if path.path == "/sharing/rest/generateToken":
+            if path.path == DEPLOYMENT_PREFIX + TOKEN_ROUTE:
                 if isinstance(body.get("token"), str) and body["token"]:
                     self.exchange_count += 1
                     self.bearer_digest = hashlib.sha256(("Bearer " + body["token"]).encode()).digest()
@@ -167,8 +185,8 @@ class Observer:
                     self.exchange_denied = True
                 return
             same_bearer = self.bearer_digest == hashlib.sha256(authorization.encode()).digest()
-            if path.path == "/sharing/rest/community/self":
-                self.verified_profile = same_bearer and body.get("actorId") == args.assignee
+            if path.path == DEPLOYMENT_PREFIX + PROFILE_ROUTE:
+                self.verified_profile = same_bearer and has_named_profile(body, args)
             elif same_bearer and self.verified_profile and has_assignment(body, args):
                 query = parse_qs(path.query)
                 if query.get("serviceId") == [args.service] and query.get("assignee") == [args.assignee]:
@@ -284,6 +302,7 @@ def run(args):
             "coldRelaunch": True,
             "accountSignedInLabelChecks": 2,
             "workerAssignmentReadbacks": 2,
+            "verifiedNamedActorAtDeploymentPrefix": observer.verified_profile,
             "taskId": args.task,
         }, indent=2) + "\n")
     finally:

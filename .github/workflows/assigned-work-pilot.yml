@@ -59,7 +59,7 @@ jobs:
           original="$(mktemp)"
           cp "$settings" "$original"
           trap 'mv "$original" "$settings"' EXIT
-          jq '.server |= (.baseUrl = "https://127.0.0.1:5191"
+          jq '.server |= (.baseUrl = "https://127.0.0.1:5191/deployment/"
             | .serviceId = "svc-field-inspections-feature"
             | .layerId = 68950
             | .formId = "field_runtime_inspection")' "$original" > "$settings"
@@ -80,7 +80,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: honua-io/honua-server
-          ref: 91fbdee76924225b22ae432249999d8d4e98ae9e
+          ref: 9def7b9ba2d9c271b059a36dc7d53000c45c7630
           path: server-candidate
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0

@@ -50,6 +50,9 @@ public sealed record AuthSession
     /// </summary>
     public IReadOnlySet<string> Roles { get; init; } = new HashSet<string>(StringComparer.Ordinal);
 
+    /// <summary>Canonical account identifier resolved using the server-issued bearer credential.</summary>
+    public string? VerifiedAccountId { get; init; }
+
     internal string? AssignedWorkActorId { get; init; }
 
     internal string? AssignedWorkServer { get; init; }

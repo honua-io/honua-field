@@ -34,6 +34,29 @@ public class AuthSessionSerializerTests
     }
 
     [Fact]
+    public void Old_push_proof_does_not_replace_native_actor_or_discard_assigned_work_scope()
+    {
+        var original = Sample() with
+        {
+            VerifiedAccountId = "pilot-actor",
+            AssignedWorkActorId = "assigned-worker",
+            AssignedWorkServer = "https://field.example",
+        };
+
+        var json = AuthSessionSerializer.Serialize(original);
+        Assert.Equal("pilot-actor", AuthSessionSerializer.TryDeserialize(json)?.VerifiedAccountId);
+
+        var restored = AuthSessionSerializer.TryDeserialize(json.Replace(
+            "\"verifiedActor\"", "\"verifiedAccount\"", StringComparison.Ordinal));
+
+        Assert.NotNull(restored);
+        Assert.Null(restored.VerifiedAccountId);
+        Assert.Equal(original.AssignedWorkActorId, restored.AssignedWorkActorId);
+        Assert.Equal(original.AssignedWorkServer, restored.AssignedWorkServer);
+        Assert.Equal(original.UserId, restored.UserId);
+    }
+
+    [Fact]
     public void Round_trips_a_minimal_session_without_optional_fields()
     {
         var minimal = new AuthSession

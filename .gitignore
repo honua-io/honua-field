@@ -48,3 +48,6 @@ coverage*.json
 # Python bytecode
 __pycache__/
 *.py[cod]
+
+# Local Firebase Android client configuration
+google-services.json

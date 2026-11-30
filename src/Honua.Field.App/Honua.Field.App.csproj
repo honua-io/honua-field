@@ -94,6 +94,23 @@
 		<PackageReference Include="Honua.Mobile.Maui" />
 	</ItemGroup>
 
+	<PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android' and '$(FieldFirebaseConfig)' != ''">
+		<DefineConstants>$(DefineConstants);HONUA_ANDROID_FCM</DefineConstants>
+	</PropertyGroup>
+
+	<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android' and '$(FieldFirebaseConfig)' != ''">
+		<!-- Match the Fragment and Tracing versions resolved by Firebase for Android. -->
+		<PackageReference Include="Xamarin.AndroidX.Fragment.Ktx" />
+		<PackageReference Include="Xamarin.AndroidX.Tracing.Tracing.Ktx" />
+		<PackageReference Include="Xamarin.Firebase.Messaging" />
+		<GoogleServicesJson Include="$(FieldFirebaseConfig)" />
+	</ItemGroup>
+
+	<Target Name="ValidateFieldFirebaseConfig" BeforeTargets="PrepareForBuild"
+	        Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android' and '$(FieldFirebaseConfig)' != '' and !Exists('$(FieldFirebaseConfig)')">
+		<Error Text="FieldFirebaseConfig must point to the Firebase Android client configuration for io.honua.collect." />
+	</Target>
+
 	<ItemGroup Condition="'$([MSBuild]::GetTargetPlatformIdentifier($(TargetFramework)))' == 'ios'">
 		<!-- Keep SQLCipher as the iOS SQLite implementation. The Mobile dependency also
 		     brings in a plain SQLite archive whose exported symbols collide with SQLCipher. -->

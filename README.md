@@ -269,6 +269,7 @@ Repo docs:
 | Doc | What it covers |
 | --- | --- |
 | [Self-hosting guide](docs/self-hosting.md) | Point Field at a self-hosted Honua server (config surface, auth, quickstart). |
+| [Android push pilot](docs/android-push.md) | Configure Firebase, enroll a pilot phone and verify notification delivery and tap routing. |
 | [GeoServices compatibility matrix](docs/geoservices-compatibility.md) | Supported GeoServices REST behavior, marked honestly with evidence links. |
 | [Capability ownership and offline adoption](docs/mobile-offline-adoption.md) | Where XLSForm, sync and capture changes belong, what still needs to move, and how to verify a device upgrade. |
 | [Data residency & self-host posture](docs/data-residency-and-self-host.md) | Where records live and how the connection is secured. |

@@ -28,6 +28,31 @@ public class ServerCredentialVerifierTests
         return (new ServerCredentialVerifier(http), handler);
     }
 
+    [Theory]
+    [InlineData("https://server.example", null, "/sharing/rest/generateToken")]
+    [InlineData("https://server.example/", null, "/sharing/rest/generateToken")]
+    [InlineData("https://server.example/edge/honua", null, "/edge/honua/sharing/rest/generateToken")]
+    [InlineData("https://server.example/edge/honua/", null, "/edge/honua/sharing/rest/generateToken")]
+    [InlineData("https://server.example/edge/honua/", "/custom/token", "/custom/token")]
+    [InlineData("https://server.example/edge/honua/", "/sharing/rest/generateToken", "/sharing/rest/generateToken")]
+    public async Task Uses_the_deployment_prefix_for_the_default_exchange(string baseAddress, string? tokenEndpoint, string expectedPath)
+    {
+        var handler = new StubHandler(HttpStatusCode.OK, """{"token":"valid-token"}""");
+        using var http = new HttpClient(handler) { BaseAddress = new Uri(baseAddress) };
+        var client = tokenEndpoint is null ? new ServerCredentialVerifier(http) : new ServerCredentialVerifier(http, tokenEndpoint);
+
+        Assert.NotNull(await client.VerifyAsync("crew-1", "secret-key", CancellationToken.None));
+        Assert.Equal(expectedPath, handler.Last!.RequestUri!.AbsolutePath);
+    }
+
+    [Fact]
+    public async Task Rejects_a_token_body_on_a_failed_exchange()
+    {
+        var (client, _) = Build(HttpStatusCode.Unauthorized, """{"token":"unexpected-token"}""");
+
+        Assert.Null(await client.VerifyAsync("crew-1", "secret-key", CancellationToken.None));
+    }
+
     [Fact]
     public async Task Exchanges_credentials_for_a_bearer_token_at_generateToken()
     {
@@ -47,6 +72,44 @@ public class ServerCredentialVerifierTests
         Assert.Contains("username=crew-1", handler.LastBody);
         Assert.Contains("password=secret-key", handler.LastBody);
         Assert.Contains("client=ip", handler.LastBody);
+    }
+
+    private sealed class PilotIdentityHandler(HttpStatusCode profileStatus, string profileBody) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"token":"pilot-bearer"}""") });
+            }
+
+            Assert.Equal("/edge/honua/api/v1/auth/session", request.RequestUri!.PathAndQuery);
+            Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+            Assert.Equal("pilot-bearer", request.Headers.Authorization?.Parameter);
+            return Task.FromResult(new HttpResponseMessage(profileStatus) { Content = new StringContent(profileBody) });
+        }
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, """{"actorId":"task-account","personalActorId":"server-account"}""", "server-account")]
+    [InlineData(HttpStatusCode.Unauthorized, """{"actorId":"task-account","personalActorId":"operator-entered-alias"}""", null)]
+    [InlineData(HttpStatusCode.OK, """{"id":"task-account","personalActorId":"operator-entered-alias"}""", null)]
+    [InlineData(HttpStatusCode.OK, """{"actorId":"shared-admin"}""", null)]
+    [InlineData(HttpStatusCode.OK, """{"actorId":"task-account","personalActorId":true}""", null)]
+    [InlineData(HttpStatusCode.OK, """{"actorId":"task-account","personalActorId":" "}""", null)]
+    [InlineData(HttpStatusCode.OK, """{"actorId":"missing-eligibility"}""", null)]
+    [InlineData(HttpStatusCode.NotFound, "", null)]
+    [InlineData(HttpStatusCode.OK, "invalid JSON", null)]
+    public async Task PilotUsesOnlyCanonicalBearerIdentity(HttpStatusCode status, string body, string? expectedAccount)
+    {
+        using var http = new HttpClient(new PilotIdentityHandler(status, body)) { BaseAddress = new Uri("https://server.example/edge/honua") };
+        var verifier = new ServerCredentialVerifier(http, verifyAccount: true);
+
+        var session = await verifier.VerifyAsync("operator-entered-alias", "password", CancellationToken.None);
+
+        Assert.NotNull(session);
+        Assert.Equal("operator-entered-alias", session.UserId);
+        Assert.Equal(expectedAccount, session.VerifiedAccountId);
     }
 
     [Fact]

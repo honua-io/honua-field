@@ -84,6 +84,25 @@ class OrdinaryScopeTransportTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "received a write attempt"):
                 harness["verify_blocked"](evidence, 2)
 
+    def test_waits_for_partial_final_write_even_after_oracle_count_is_met(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "server.log"
+            write = request("POST", "/geospatial.v1.FeatureService/ApplyEdits",
+                            host=original, protocol="HTTP/2") + "\n"
+            split = write.index(" responded ")
+            log.write_text(request("GET", query, user_agent=agent) + "\n" + write[:split])
+            wait = harness["await_fixture_transport"]
+
+            def finish_write(_):
+                with log.open("a") as output:
+                    output.write(write[split:])
+
+            with patch.object(wait.__globals__["time"], "sleep", side_effect=finish_write) as sleep:
+                evidence = wait(log, 0, agent, alternate, 1)
+                sleep.assert_called_once()
+            with self.assertRaisesRegex(RuntimeError, "received a write attempt"):
+                harness["verify_blocked"](evidence, 1)
+
     def test_missing_reads_fail_after_polling_deadline(self):
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory) / "server.log"

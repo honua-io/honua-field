@@ -42,7 +42,9 @@ public class AuthTransportTests
         Assert.False((await submission.UploadForReplayAsync(http)).Success);
         Assert.Null(inner.Last);
 
-        sessions.Set(Session("refreshed-token"));
+        // A queued edit captured before Firebase was configured still replays after
+        // sign-in resolves the canonical server subject for the same local account.
+        sessions.Set(Session("refreshed-token") with { VerifiedAccountId = "canonical-u1" });
         await submission.UploadForReplayAsync(http);
         Assert.NotNull(inner.Last);
         Assert.Equal("refreshed-token", inner.Last.Headers.Authorization?.Parameter);

@@ -85,8 +85,16 @@ public sealed class MapCaptureViewModel : ObservableObject
     /// <summary>Number of GPS samples collected in the current averaging run.</summary>
     public int AveragingSampleCount => _averaging?.SampleCount ?? 0;
 
-    /// <summary>Whether the geometry has enough vertices to be valid.</summary>
+    /// <summary>Whether the captured geometry is ready to export.</summary>
     public bool IsComplete => _session.IsComplete;
+
+    /// <summary>The warning shown when the polygon cannot be exported.</summary>
+    public string? TopologyWarning => _session.TopologyIssue switch
+    {
+        PolygonTopologyIssue.SelfIntersection => "Polygon edges cross. Move a vertex or undo the last edit.",
+        PolygonTopologyIssue.InvalidRing => "The polygon ring is invalid. Move a vertex or undo the last edit.",
+        _ => null,
+    };
 
     /// <summary>Reverts the most recent vertex edit.</summary>
     public ICommand UndoCommand { get; }
@@ -275,6 +283,7 @@ public sealed class MapCaptureViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(IsComplete));
+        OnPropertyChanged(nameof(TopologyWarning));
         (UndoCommand as RelayCommand)?.RaiseCanExecuteChanged();
         (ClearCommand as RelayCommand)?.RaiseCanExecuteChanged();
     }

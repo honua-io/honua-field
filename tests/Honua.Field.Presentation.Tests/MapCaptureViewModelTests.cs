@@ -17,7 +17,7 @@ public class MapCaptureViewModelTests
     {
         var vm = new MapCaptureViewModel(type);
         var second = new FieldGeoPoint(1, 2);
-        var third = new FieldGeoPoint(3, 4);
+        var third = new FieldGeoPoint(3, 5);
         var moved = new FieldGeoPoint(7, 8);
         var first = new FieldGeoPoint(5, 6, 3);
         vm.AddVertex(first);
@@ -50,6 +50,35 @@ public class MapCaptureViewModelTests
 
         vm.UndoCommand.Execute(null);
         Assert.Equal(new[] { first, second }, vm.Vertices);
+    }
+
+    [Fact]
+    public void Polygon_warning_appears_for_crossing_edit_and_clears_after_undo()
+    {
+        var vm = new MapCaptureViewModel(CapturedGeometryType.Polygon);
+        vm.AddVertex(new FieldGeoPoint(0, 0));
+        vm.AddVertex(new FieldGeoPoint(0, 2));
+        Assert.Null(vm.TopologyWarning);
+        vm.AddVertex(new FieldGeoPoint(2, 2));
+        vm.AddVertex(new FieldGeoPoint(2, 0));
+        Assert.True(vm.IsComplete);
+        var changes = new List<string?>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MapCaptureViewModel.TopologyWarning))
+            {
+                changes.Add(vm.TopologyWarning);
+            }
+        };
+
+        vm.MoveVertex(0, new FieldGeoPoint(1, 3));
+        Assert.False(vm.IsComplete);
+        Assert.Equal("Polygon edges cross. Move a vertex or undo the last edit.", vm.TopologyWarning);
+
+        vm.UndoCommand.Execute(null);
+        Assert.True(vm.IsComplete);
+        Assert.Null(vm.TopologyWarning);
+        Assert.Equal(new string?[] { "Polygon edges cross. Move a vertex or undo the last edit.", null }, changes);
     }
 
     [Fact]

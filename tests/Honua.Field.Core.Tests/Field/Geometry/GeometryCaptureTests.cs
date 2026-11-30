@@ -66,6 +66,7 @@ public class GeometryCaptureTests
         session.AddVertex(new FieldGeoPoint(0, 0));
         session.AddVertex(new FieldGeoPoint(0, 1));
         Assert.False(session.IsComplete);
+        Assert.Null(session.TopologyIssue);
         Assert.Throws<InvalidOperationException>(() => session.ToGeoJson());
 
         session.AddVertex(new FieldGeoPoint(1, 1));
@@ -93,6 +94,60 @@ public class GeometryCaptureTests
 
         Assert.Contains("Polygon", (string)record.Values["boundary"]!);
         Assert.NotNull(record.Location); // first vertex seeded for mapping
+    }
+
+    [Theory]
+    [InlineData(0, 2)]
+    [InlineData(179, -179)]
+    public void Polygon_detects_a_crossing_on_the_closing_edge(double west, double east)
+    {
+        var session = new GeometryCaptureSession(CapturedGeometryType.Polygon);
+        session.AddVertex(new FieldGeoPoint(0, west));
+        session.AddVertex(new FieldGeoPoint(0, east));
+        session.AddVertex(new FieldGeoPoint(2, west));
+        session.AddVertex(new FieldGeoPoint(2, east));
+
+        Assert.Equal(PolygonTopologyIssue.SelfIntersection, session.TopologyIssue);
+        Assert.False(session.IsComplete);
+        Assert.Throws<InvalidOperationException>(() => session.ToGeoJson());
+    }
+
+    [Fact]
+    public void Valid_dateline_polygon_preserves_captured_longitudes()
+    {
+        var session = new GeometryCaptureSession(CapturedGeometryType.Polygon);
+        session.AddVertex(new FieldGeoPoint(0, 179));
+        session.AddVertex(new FieldGeoPoint(0, -179));
+        session.AddVertex(new FieldGeoPoint(2, -179));
+        session.AddVertex(new FieldGeoPoint(2, 179));
+
+        Assert.True(session.IsComplete);
+        using var doc = JsonDocument.Parse(session.ToGeoJson());
+        var ring = doc.RootElement.GetProperty("coordinates")[0];
+        Assert.Equal(new[] { 179d, -179d, -179d, 179d, 179d }, ring.EnumerateArray().Select(vertex => vertex[0].GetDouble()));
+    }
+
+    [Fact]
+    public void Crossing_edit_leaves_existing_record_intact_and_undo_restores_export()
+    {
+        var session = new GeometryCaptureSession(CapturedGeometryType.Polygon);
+        session.AddVertex(new FieldGeoPoint(0, 0));
+        session.AddVertex(new FieldGeoPoint(0, 2));
+        session.AddVertex(new FieldGeoPoint(2, 2));
+        session.AddVertex(new FieldGeoPoint(2, 0));
+        var originalLocation = new FieldGeoPoint(10, 10);
+        var record = new FieldRecord { RecordId = "r", FormId = "f", Location = originalLocation };
+        session.ApplyTo(record, "boundary");
+        var original = Assert.IsType<string>(record.Values["boundary"]);
+
+        session.MoveVertex(0, new FieldGeoPoint(1, 3));
+
+        Assert.Equal(PolygonTopologyIssue.SelfIntersection, session.TopologyIssue);
+        Assert.Throws<InvalidOperationException>(() => session.ApplyTo(record, "boundary"));
+        Assert.Equal(original, record.Values["boundary"]);
+        Assert.Same(originalLocation, record.Location);
+        Assert.True(session.Undo());
+        Assert.Equal(original, session.ToGeoJson());
     }
 
     [Fact]

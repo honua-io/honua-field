@@ -142,7 +142,7 @@ qualification remain open. [Android readback](docs/verification/e2e/background-o
 | G4 | Embedded 2D map rendering surface (OSM tiles, no API key) | 🧱✅ | field |
 | G5 | External high-accuracy GNSS receivers (Bluetooth) | 🧱 Core assembles NMEA GGA, GST and RMC fixes. Bluetooth transport, capture UI and a surveyed control-point test remain open. [Receiver gate](https://github.com/honua-io/honua-field/issues/36) | mobile (transport), field (capture) |
 | G6 | On-device AR scene anchoring (physical device) | 🧩 | field |
-| G7 | Snap-to-feature / topology assist | 🧱✅ The Geometry editor snaps to saved inspection points and downloaded vertices and edges offline. Installed Android phone and tablet checks cover restart, drag, Undo and exported coordinates. [Device checks](https://github.com/honua-io/honua-field/pull/237) · [Topology assistance and other capture screens](https://github.com/honua-io/honua-field/issues/223) | field (Geometry UI and cache), sdk (spatial snapping) |
+| G7 | Snap-to-feature / topology assist | The offline Geometry editor snaps to saved inspection points and downloaded vertices and edges. A self-crossing polygon stays editable and must be corrected before export. [Phone and tablet checks](docs/verification/e2e/README.md#published-xlsform-android-gate) · [Remaining capture entry points](https://github.com/honua-io/honua-field/issues/223) | field (capture UI and cache), sdk (shared geometry stack) |
 
 ## 3. Forms & authoring
 

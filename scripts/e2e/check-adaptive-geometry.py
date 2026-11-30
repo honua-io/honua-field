@@ -3,7 +3,8 @@
 
 Run with the device serial and an artifact directory. The check uses screen
 size/density overrides to exercise a phone and tablet, draws a polygon through
-touch input, moves vertices, and compares captured GeoJSON after resizing, rotation, and undo.
+touch input, moves vertices, and compares captured GeoJSON after resizing,
+rotation, and undo. It also checks offline polygon topology on both layouts.
 Use a dedicated emulator. Existing app data is kept, but the geometry page is
 reopened to begin with an empty canvas. ADB can override the adb executable.
 """
@@ -16,6 +17,7 @@ import re
 import runpy
 import struct
 import subprocess
+import time
 from pathlib import Path
 
 helper = runpy.run_path(str(Path(__file__).with_name("run-installed-android-upgrade.py")))
@@ -29,7 +31,7 @@ def check(condition, message):
         raise RuntimeError(message)
 
 
-def node_bounds(root, *labels):
+def visible_node(root, *labels):
     for node in root.iter("node"):
         if node.get("package") != PACKAGE:
             continue
@@ -37,8 +39,13 @@ def node_bounds(root, *labels):
         if any(label in (node.get("text"), node.get("content-desc"), resource) for label in labels):
             bounds = Android.bounds(node)
             if len(bounds) == 4 and bounds[2] > bounds[0] and bounds[3] > bounds[1]:
-                return bounds
+                return node
     return None
+
+
+def node_bounds(root, *labels):
+    node = visible_node(root, *labels)
+    return Android.bounds(node) if node is not None else None
 
 
 def snapshot(device, directory, name):
@@ -115,16 +122,16 @@ def captured_geometry(device, geometry_type):
     return geometry
 
 
-def captured_polygon(device):
+def captured_polygon(device, distinct=3):
     geometry = captured_geometry(device, "Polygon")
     rings = geometry["coordinates"]
-    check(len(rings) == 1 and len(rings[0]) == 4 and rings[0][0] == rings[0][-1]
-          and len({tuple(point) for point in rings[0]}) == 3,
-          "Captured geometry did not contain three distinct vertices and a closing coordinate")
+    check(len(rings) == 1 and len(rings[0]) == distinct + 1 and rings[0][0] == rings[0][-1]
+          and len({tuple(point) for point in rings[0]}) == distinct,
+          f"Captured geometry did not contain {distinct} distinct vertices and a closing coordinate")
     return geometry
 
 
-def move_polygon_vertex(device, viewport, polygon, index, offset):
+def polygon_screen_point(viewport, coordinate):
     # Match the initial map view without using screenshots or basemap tiles.
     # Neither adding a vertex nor resizing changes the geographic centre.
     world = 256 * 2**12
@@ -138,9 +145,14 @@ def move_polygon_vertex(device, viewport, polygon, index, offset):
     density = 240 / 160
     origin_x = (left + right) / 2 - center_x * density
     origin_y = (top + bottom) / 2 - center_y * density
+    x, y = project(*coordinate)
+    return round(x * density + origin_x), round(y * density + origin_y)
+
+
+def move_polygon_vertex(device, viewport, polygon, index, offset):
+    left, top, right, bottom = viewport
     ring = polygon["coordinates"][0]
-    x, y = project(*ring[index])
-    sx, sy = round(x * density + origin_x), round(y * density + origin_y)
+    sx, sy = polygon_screen_point(viewport, ring[index])
     dx, dy = offset
     ex, ey = sx + dx, sy + dy
     check(left < sx < right and top < sy < bottom and left < ex < right and top < ey < bottom,
@@ -150,13 +162,97 @@ def move_polygon_vertex(device, viewport, polygon, index, offset):
     moved = result["coordinates"][0]
     check(all(moved[i] == ring[i] for i in range(len(ring) - 1) if i != index),
           "Dragging a polygon vertex changed a different vertex")
-    actual_x, actual_y = project(*moved[index])
     # Android can report an ACTION_UP coordinate or the preceding move sample.
-    actual = (round(actual_x * density + origin_x), round(actual_y * density + origin_y))
+    actual = polygon_screen_point(viewport, moved[index])
     check(abs(actual[0] - ex) <= 8 and abs(actual[1] - ey) <= 8,
           f"Dragged polygon vertex {index} from {(sx, sy)} toward {(ex, ey)} reached {actual}. "
           f"Canvas {viewport}, original {ring[index]}, captured {moved[index]}")
     return result
+
+
+def radio_settings(device):
+    return {key: device.shell("settings", "get", "global", key)
+            for key in ("airplane_mode_on", "wifi_on", "mobile_data")}
+
+
+def wait_offline(device):
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        radios = radio_settings(device)
+        connectivity = device.shell("dumpsys", "connectivity")
+        if (radios["airplane_mode_on"] == "1" and radios["wifi_on"] == "0"
+                and radios["mobile_data"] in {"0", "null"}
+                and re.search(r"^\s*Active default network:\s*none\s*$", connectivity, re.I | re.M)):
+            return radios
+        time.sleep(1)
+    raise RuntimeError("Android still has a default network or an enabled radio")
+
+
+def geometry_topology_state(device, *, invalid):
+    warning = "Polygon edges cross. Move a vertex or undo the last edit."
+
+    def read(root):
+        if node_bounds(root, "Geometry captured"):
+            raise RuntimeError("Done opened a preview for a crossing polygon")
+        warning_node = visible_node(root, "GeometryTopologyWarning", warning)
+        if invalid:
+            if warning_node is None or warning not in (warning_node.get("text"), warning_node.get("content-desc")):
+                return None
+        elif warning_node is not None:
+            return None
+        done = visible_node(root, "GeometryDone", "Done")
+        if done is not None and done.get("enabled") == ("false" if invalid else "true"):
+            return Android.bounds(done)
+        return None
+
+    return device.screen(read, "crossing warning and disabled Done" if invalid else "enabled Done without a warning")
+
+
+def check_polygon_topology(device, directory, report):
+    device.tap("Clear")
+    device.element("Polygon: 0 vertex(es)")
+    for name, size, expanded in (("phone", PHONE, False), ("tablet", TABLET, True)):
+        device.shell("wm", "size", f"{size[0]}x{size[1]}")
+        result = report[name] = {"offlineAtStart": wait_offline(device)}
+        viewport = layout(device, directory, f"{name}-topology-empty", size,
+                          landscape=False, side_by_side=expanded, count=0)["map"]
+        left, top, right, bottom = viewport
+
+        def point(x, y):
+            return round(left + x * (right - left)), round(top + y * (bottom - top))
+
+        # A clockwise rectangle has an opposite edge the dragged corner can
+        # cross. A triangle cannot produce a proper self-intersection.
+        for count, fractions in enumerate(((0.30, 0.28), (0.70, 0.28), (0.70, 0.62), (0.30, 0.62)), start=1):
+            device.shell("input", "tap", *map(str, point(*fractions)))
+            device.element(f"Polygon: {count} vertex(es)" + (" ✓" if count >= 3 else ""))
+        viewport = layout(device, directory, f"{name}-topology-valid", size,
+                          landscape=False, side_by_side=expanded, count=4)["map"]
+        geometry_topology_state(device, invalid=False)
+        original = result["original"] = captured_polygon(device, distinct=4)
+        left, top, right, bottom = viewport
+        screen_ring = [polygon_screen_point(viewport, coordinate) for coordinate in original["coordinates"][0]]
+        start = screen_ring[0]
+        opposite_right, opposite_left = screen_ring[2:4]
+        end = ((opposite_right[0] + opposite_left[0]) // 2,
+               max(opposite_right[1], opposite_left[1]) + round((bottom - top) * 0.17))
+        result["drag"] = {"start": start, "end": end, "map": viewport}
+        check(all(left < x < right and top < y < bottom for x, y in (start, end)),
+              f"{name}: topology drag leaves the canvas")
+        device.shell("input", "swipe", *map(str, (*start, *end)), "550")
+        done = geometry_topology_state(device, invalid=True)
+        result["disabledDoneBounds"] = done
+        snapshot(device, directory, f"{name}-topology-crossing")
+        device.shell("input", "tap", str((done[0] + done[2]) // 2), str((done[1] + done[3]) // 2))
+        geometry_topology_state(device, invalid=True)
+        device.tap("Undo")
+        geometry_topology_state(device, invalid=False)
+        snapshot(device, directory, f"{name}-topology-undo")
+        restored = result["restored"] = captured_polygon(device, distinct=4)
+        check(restored == original, f"{name}: Undo did not restore the exact pre-drag GeoJSON")
+        result["offlineAtEnd"] = wait_offline(device)
+        device.tap("Clear")
+        device.element("Polygon: 0 vertex(es)")
 
 
 def read_override(device, command):
@@ -190,6 +286,7 @@ def run(device, directory, serial):
     rotation_settings = {key: device.shell("settings", "get", "system", key) for key in
                          ("accelerometer_rotation", "user_rotation")}
     report = {"serial": serial, "layouts": {}, "home": {}}
+    prior_radios = None
     try:
         device.shell("settings", "put", "system", "accelerometer_rotation", "0")
         device.shell("settings", "put", "system", "user_rotation", "0")
@@ -254,6 +351,12 @@ def run(device, directory, serial):
         device.tap("Undo")
         report["layouts"]["phone-undo-add"] = layout(
             device, directory, "phone-undo-add", PHONE, landscape=False, side_by_side=False, count=2)
+        prior_radios = radio_settings(device)
+        device.shell("cmd", "connectivity", "airplane-mode", "enable")
+        device.shell("svc", "wifi", "disable")
+        device.shell("svc", "data", "disable")
+        report["topology"] = {}
+        check_polygon_topology(device, directory, report["topology"])
         report["passed"] = True
     except (RuntimeError, ValueError, subprocess.SubprocessError) as error:
         report["passed"] = False
@@ -267,6 +370,13 @@ def run(device, directory, serial):
             value = rotation_settings[key]
             commands.append(("settings", "delete", "system", key) if value == "null"
                             else ("settings", "put", "system", key, value))
+        if prior_radios:
+            commands.extend((
+                ("cmd", "connectivity", "airplane-mode",
+                 "enable" if prior_radios["airplane_mode_on"] == "1" else "disable"),
+                ("svc", "wifi", "enable" if prior_radios["wifi_on"] in {"1", "2"} else "disable"),
+                ("svc", "data", "enable" if prior_radios["mobile_data"] == "1" else "disable"),
+            ))
         commands.append(("rm", "-f", device.xml_path))
         for command in commands:
             try:

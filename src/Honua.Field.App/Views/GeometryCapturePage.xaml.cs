@@ -556,6 +556,12 @@ public partial class GeometryCapturePage : ContentPage
     private async void OnDone(object? sender, EventArgs e)
     {
         StopGpsCapture();
+        if (_vm.TopologyWarning is not null)
+        {
+            UpdateStatus();
+            return;
+        }
+
         if (!_vm.IsComplete)
         {
             StatusLabel.Text = $"{_vm.GeometryType} needs more vertices.";
@@ -743,6 +749,16 @@ public partial class GeometryCapturePage : ContentPage
     private void UpdateStatus()
     {
         MoveHint.IsVisible = _vm.GeometryType != CapturedGeometryType.Point;
+        var warning = _vm.TopologyWarning;
+        var warningChanged = !string.Equals(TopologyWarningLabel.Text, warning, StringComparison.Ordinal);
+        TopologyWarningLabel.Text = warning;
+        TopologyWarningLabel.IsVisible = warning is not null;
+        DoneButton.IsEnabled = warning is null;
+        if (warningChanged && warning is not null)
+        {
+            SemanticScreenReader.Default.Announce(warning);
+        }
+
         StatusLabel.Text = $"{_vm.GeometryType}: {_vm.Vertices.Count} vertex(es){(_vm.IsComplete ? " ✓" : string.Empty)}";
     }
 }

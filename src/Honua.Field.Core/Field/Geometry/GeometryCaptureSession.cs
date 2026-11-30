@@ -4,6 +4,8 @@
 using System.Text;
 using System.Text.Json;
 using Honua.Sdk.Field.Records;
+using NetTopologySuite.Geometries;
+using NetTopologySuite.Operation.Valid;
 
 namespace Honua.Field.Core.Field.Geometry;
 
@@ -22,6 +24,16 @@ public enum CapturedGeometryType
     Polygon,
 }
 
+/// <summary>An issue that prevents an otherwise complete polygon sketch from being exported.</summary>
+public enum PolygonTopologyIssue
+{
+    /// <summary>The polygon boundary intersects itself.</summary>
+    SelfIntersection,
+
+    /// <summary>The vertices do not form a valid polygon ring.</summary>
+    InvalidRing,
+}
+
 /// <summary>
 /// Stateful geometry capture for a record (BACKLOG G1/G2): tap-to-add a point,
 /// or build a line/polygon vertex by vertex with undo and vertex editing. GPS
@@ -32,6 +44,8 @@ public sealed class GeometryCaptureSession
 {
     /// <summary>Default snap tolerance, in metres, when snapping is enabled without an explicit tolerance.</summary>
     public const double DefaultSnapToleranceMeters = 5.0;
+
+    private static readonly GeometryFactory PolygonFactory = new();
 
     private readonly List<FieldGeoPoint> _vertices = [];
     private readonly Stack<(int Index, FieldGeoPoint? Previous)> _edits = new();
@@ -68,11 +82,14 @@ public sealed class GeometryCaptureSession
     /// <summary>Whether a captured edit can be undone.</summary>
     public bool CanUndo => _edits.Count > 0;
 
-    /// <summary>
-    /// Whether the geometry has enough vertices to be valid: 1 for a point, 2+
-    /// for a line, 3+ for a polygon.
-    /// </summary>
-    public bool IsComplete => Type switch
+    /// <summary>Whether the captured geometry is ready to export.</summary>
+    public bool IsComplete => HasEnoughVertices && TopologyIssue is null;
+
+    /// <summary>The current polygon topology issue, if there are enough vertices to validate.</summary>
+    public PolygonTopologyIssue? TopologyIssue =>
+        Type == CapturedGeometryType.Polygon && HasEnoughVertices ? ValidatePolygon() : null;
+
+    private bool HasEnoughVertices => Type switch
     {
         CapturedGeometryType.Point => _vertices.Count == 1,
         CapturedGeometryType.Line => _vertices.Count >= 2,
@@ -189,13 +206,63 @@ public sealed class GeometryCaptureSession
         _edits.Clear();
     }
 
+    private PolygonTopologyIssue? ValidatePolygon()
+    {
+        var coordinates = new Coordinate[_vertices.Count + 1];
+        var longitudeOffset = 0;
+        for (var index = 0; index < _vertices.Count; index++)
+        {
+            var vertex = _vertices[index];
+            if (vertex.Longitude is not (>= -180 and <= 180) || vertex.Latitude is not (>= -90 and <= 90))
+            {
+                return PolygonTopologyIssue.InvalidRing;
+            }
+
+            if (index > 0)
+            {
+                longitudeOffset += LongitudeOffset(vertex.Longitude - _vertices[index - 1].Longitude);
+            }
+
+            coordinates[index] = new Coordinate(vertex.Longitude + longitudeOffset, vertex.Latitude);
+        }
+
+        // Validate in a continuous longitude frame so short edges crossing the date line
+        // follow the same path as a local sketch. Export still uses the captured vertices.
+        longitudeOffset += LongitudeOffset(_vertices[0].Longitude - _vertices[^1].Longitude);
+        if (longitudeOffset != 0)
+        {
+            return PolygonTopologyIssue.InvalidRing;
+        }
+
+        coordinates[^1] = coordinates[0].Copy();
+        return new IsValidOp(PolygonFactory.CreatePolygon(coordinates)).ValidationError?.ErrorType switch
+        {
+            null => null,
+            TopologyValidationErrors.SelfIntersection or TopologyValidationErrors.RingSelfIntersection =>
+                PolygonTopologyIssue.SelfIntersection,
+            _ => PolygonTopologyIssue.InvalidRing,
+        };
+    }
+
+    private static int LongitudeOffset(double longitudeDelta) => longitudeDelta switch
+    {
+        > 180 => -360,
+        < -180 => 360,
+        _ => 0,
+    };
+
     /// <summary>Serializes the captured geometry as RFC 7946 GeoJSON.</summary>
     /// <returns>GeoJSON geometry text.</returns>
     public string ToGeoJson()
     {
-        if (!IsComplete)
+        if (!HasEnoughVertices)
         {
             throw new InvalidOperationException($"{Type} geometry is incomplete ({Count} vertex/vertices).");
+        }
+
+        if (TopologyIssue is { } issue)
+        {
+            throw new InvalidOperationException($"Polygon geometry has a topology issue: {issue}.");
         }
 
         var buffer = new MemoryStream();
@@ -251,13 +318,13 @@ public sealed class GeometryCaptureSession
         ArgumentNullException.ThrowIfNull(record);
         ArgumentException.ThrowIfNullOrWhiteSpace(fieldId);
 
-        if (!IsComplete)
-        {
-            throw new InvalidOperationException($"{Type} geometry is incomplete ({Count} vertex/vertices).");
-        }
-
         if (Type == CapturedGeometryType.Point)
         {
+            if (!HasEnoughVertices)
+            {
+                throw new InvalidOperationException($"{Type} geometry is incomplete ({Count} vertex/vertices).");
+            }
+
             record.Location = _vertices[0];
             return;
         }

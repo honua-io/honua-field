@@ -11,10 +11,8 @@ The .NET package table is verified against `Directory.Packages.props` and `src/*
 |---|---|---|---|
 | BouncyCastle.Cryptography | 2.7.0 | MIT | https://www.bouncycastle.org/stable/nuget/csharp/website |
 | Geospatial.Grpc | 1.5.0 | Apache-2.0 | https://github.com/honua-io/geospatial-grpc |
-| Honua.Mobile.Maui | 0.1.0-alpha.2 | Apache-2.0 | https://github.com/honua-io/honua-mobile |
 | Honua.Mobile.Offline | 0.1.0-alpha.2 | Apache-2.0 | https://github.com/honua-io/honua-mobile |
 | Honua.Mobile.Offline.Tasks | 0.1.0-alpha.2 | Apache-2.0 | https://github.com/honua-io/honua-mobile |
-| Honua.Mobile.Sdk | 0.1.0-alpha.2 | Apache-2.0 | https://github.com/honua-io/honua-mobile |
 | Honua.Sdk.Field | 5.2.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
 | Honua.Sdk.GeoServices | 5.2.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
 | Honua.Sdk.Geometry | 5.2.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |

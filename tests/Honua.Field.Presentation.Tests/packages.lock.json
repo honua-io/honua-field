@@ -67,6 +67,18 @@
           "Grpc.Core.Api": "2.76.0"
         }
       },
+      "Honua.Mobile.Sdk": {
+        "type": "Transitive",
+        "resolved": "0.1.0-alpha.2",
+        "contentHash": "W3sHmvDHfJ4VJNIyI2HdZUJ0xkqQAr83G6T8ypYBqTW7qiYPvR888xGtXAWqpZtcgixlxvEv4Rxgj/EHvPIQcA==",
+        "dependencies": {
+          "Honua.Sdk.Abstractions": "5.2.0",
+          "Honua.Sdk.GeoServices": "5.2.0",
+          "Honua.Sdk.Grpc": "5.2.0",
+          "Honua.Sdk.OgcFeatures": "5.2.0",
+          "Honua.Sdk.Scenes": "5.2.0"
+        }
+      },
       "Honua.Sdk.Abstractions": {
         "type": "Transitive",
         "resolved": "5.2.0",
@@ -396,7 +408,6 @@
           "BouncyCastle.Cryptography": "[2.7.0, )",
           "Geospatial.Grpc": "[1.5.0, )",
           "Honua.Mobile.Offline": "[0.1.0-alpha.2, )",
-          "Honua.Mobile.Sdk": "[0.1.0-alpha.2, )",
           "Honua.Sdk.Field": "[5.2.0, )",
           "Honua.Sdk.GeoServices": "[5.2.0, )",
           "Honua.Sdk.Geometry": "[5.2.0, )",
@@ -441,19 +452,6 @@
           "Honua.Sdk.Abstractions": "5.2.0",
           "Honua.Sdk.Offline": "5.2.0",
           "Microsoft.Data.Sqlite.Core": "10.0.10"
-        }
-      },
-      "Honua.Mobile.Sdk": {
-        "type": "CentralTransitive",
-        "requested": "[0.1.0-alpha.2, )",
-        "resolved": "0.1.0-alpha.2",
-        "contentHash": "W3sHmvDHfJ4VJNIyI2HdZUJ0xkqQAr83G6T8ypYBqTW7qiYPvR888xGtXAWqpZtcgixlxvEv4Rxgj/EHvPIQcA==",
-        "dependencies": {
-          "Honua.Sdk.Abstractions": "5.2.0",
-          "Honua.Sdk.GeoServices": "5.2.0",
-          "Honua.Sdk.Grpc": "5.2.0",
-          "Honua.Sdk.OgcFeatures": "5.2.0",
-          "Honua.Sdk.Scenes": "5.2.0"
         }
       },
       "Honua.Sdk.Field": {

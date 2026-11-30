@@ -25,7 +25,6 @@
     <PackageReference Include="Honua.Sdk.GeoServices" />
     <PackageReference Include="Honua.Sdk.Geometry" />
     <PackageReference Include="Honua.Sdk.Grpc" />
-    <PackageReference Include="Honua.Mobile.Sdk" />
     <PackageReference Include="Honua.Mobile.Offline" />
     <PackageReference Include="Honua.Mobile.Offline.Tasks" Condition="'$(EnableAssignedWorkPilot)' == 'true'" />
     <!-- The Mobile dependency graph requires this package; the public feed supplies the pinned version. -->

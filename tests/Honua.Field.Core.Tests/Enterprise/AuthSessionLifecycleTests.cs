@@ -37,6 +37,8 @@ public class AuthSessionLifecycleTests
 
         public int Loads { get; private set; }
 
+        public bool FailClear { get; set; }
+
         public Task<AuthSession?> LoadAsync(CancellationToken cancellationToken = default)
         {
             Loads++;
@@ -53,6 +55,10 @@ public class AuthSessionLifecycleTests
         public Task ClearAsync(CancellationToken cancellationToken = default)
         {
             Clears++;
+            if (FailClear)
+            {
+                throw new IOException("Secure clear failed.");
+            }
             Stored = null;
             return Task.CompletedTask;
         }
@@ -118,6 +124,21 @@ public class AuthSessionLifecycleTests
         Assert.Null(resumed);
         Assert.Null(store.Current);
         Assert.Equal(1, persistence.Clears); // stale token dropped, not presented
+    }
+
+    [Fact]
+    public async Task RestoreAsync_does_not_resurrect_account_after_failed_sign_out_clear()
+    {
+        var (manager, store, persistence, _) = Build();
+        await manager.SignInAsync(Session(TimeSpan.FromHours(1)));
+        persistence.FailClear = true;
+
+        await Assert.ThrowsAsync<IOException>(() => manager.SignOutAsync());
+
+        Assert.Null(store.Current);
+        Assert.NotNull(persistence.Stored);
+        Assert.Null(await manager.RestoreAsync());
+        Assert.Equal(0, persistence.Loads);
     }
 
     // --- sign in / out --------------------------------------------------------

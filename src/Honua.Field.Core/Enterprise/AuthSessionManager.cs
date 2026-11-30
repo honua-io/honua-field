@@ -75,6 +75,8 @@ public sealed class AuthSessionManager
     /// <summary>Raised when a session has expired and could not be refreshed.</summary>
     public event EventHandler? SessionExpired;
 
+    private bool _allowPersistedRestore = true;
+
     private DateTimeOffset Now => _clock.GetUtcNow();
 
     /// <summary>
@@ -94,7 +96,13 @@ public sealed class AuthSessionManager
                 return current.IsExpired(Now) ? null : current;
             }
 
+            if (!_allowPersistedRestore)
+            {
+                return null;
+            }
+
             var saved = await _persistence.LoadAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             if (saved is null)
             {
                 return null;
@@ -165,6 +173,9 @@ public sealed class AuthSessionManager
                 return false;
             }
 
+            // Once the process has explicitly changed accounts, a later restore must
+            // never revive an old copy even if secure persistence reported a failure.
+            _allowPersistedRestore = false;
             _store.Set(next);
             if (next is null)
             {

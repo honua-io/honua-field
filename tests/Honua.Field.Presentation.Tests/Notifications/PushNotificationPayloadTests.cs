@@ -27,6 +27,7 @@ public sealed class PushNotificationPayloadTests
         {
             ["kind"] = kind,
             ["accountId"] = "pilot-a",
+            ["serverBaseUrl"] = "https://pilot.example.test/",
             ["title"] = "Sensitive sender text",
             ["body"] = "Another person’s record details.",
             [entityKey] = id ?? "irrelevant"
@@ -34,6 +35,7 @@ public sealed class PushNotificationPayloadTests
 
         Assert.NotNull(payload);
         Assert.Equal("pilot-a", payload.AccountId);
+        Assert.Equal("https://pilot.example.test/", payload.ServerBaseUrl);
         Assert.Equal("Honua Field", payload.Notification.Title);
         Assert.Equal("Open Field to view an update.", payload.Notification.Body);
         Assert.Equal(new NotificationAction(target, id), PushNotificationRouter.Resolve(payload.Notification));
@@ -46,13 +48,23 @@ public sealed class PushNotificationPayloadTests
     [InlineData("Message", null)]
     public void InvalidPushIsDropped(string kind, string? accountId)
     {
-        var data = new Dictionary<string, string> { ["kind"] = kind };
+        var data = new Dictionary<string, string> { ["kind"] = kind, ["serverBaseUrl"] = "https://pilot.example.test/" };
         if (accountId is not null)
         {
             data["accountId"] = accountId;
         }
 
         Assert.Null(PushNotificationPayload.Parse(data));
+    }
+
+    [Theory]
+    [InlineData("https://pilot.example.test/field", true)]
+    [InlineData("https://pilot.example.test/", false)]
+    [InlineData("https://other.example.test/field", false)]
+    [InlineData("field", false)]
+    public void ServerMustMatchConfiguredEndpoint(string server, bool expected)
+    {
+        Assert.Equal(expected, PushNotificationPayload.IsForServer(server, new Uri("https://pilot.example.test/field")));
     }
 
     [Fact]

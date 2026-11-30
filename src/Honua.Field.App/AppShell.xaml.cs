@@ -48,7 +48,7 @@ public partial class AppShell : Shell
 				PushTapActivity.PendingAction = null;
 				try
 				{
-					await OpenPushAsync(pending.AccountId, pending.Action);
+					await OpenPushAsync(pending.AccountId, pending.ServerBaseUrl, pending.Action);
 				}
 				catch (Exception ex)
 				{
@@ -62,9 +62,15 @@ public partial class AppShell : Shell
 		}
 	}
 
-	private async Task OpenPushAsync(string accountId, NotificationAction action)
+	private async Task OpenPushAsync(string accountId, string server, NotificationAction action)
 	{
 		var services = IPlatformApplication.Current!.Services;
+		var settings = services.GetRequiredService<AppSettings>();
+		if (!PushNotificationPayload.IsForServer(server, settings.BaseUri))
+		{
+			return;
+		}
+
 		var sessions = services.GetRequiredService<IAuthSessionStore>();
 		if (sessions.Current is null)
 		{
@@ -88,7 +94,6 @@ public partial class AppShell : Shell
 
 		var book = services.GetRequiredService<RecordBook>();
 		await book.InitializeAsync();
-		var settings = services.GetRequiredService<AppSettings>();
 		var entry = book.All.FirstOrDefault(item => item.Record.RecordId == action.EntityId);
 		if (entry is null || !IsCurrentAccount())
 		{

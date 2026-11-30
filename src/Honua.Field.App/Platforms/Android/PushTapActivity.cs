@@ -13,7 +13,7 @@ namespace Honua.Field.App;
 [Activity(Exported = false, NoHistory = true, Theme = "@android:style/Theme.NoDisplay")]
 public sealed class PushTapActivity : Activity
 {
-    internal static (string AccountId, NotificationAction Action)? PendingAction { get; set; }
+    internal static (string AccountId, string ServerBaseUrl, NotificationAction Action)? PendingAction { get; set; }
     internal static event EventHandler? Tapped;
 
     protected override void OnCreate(Bundle? savedInstanceState)
@@ -24,9 +24,10 @@ public sealed class PushTapActivity : Activity
         if (savedInstanceState is null &&
             intent?.GetIntExtra(FieldFirebaseMessagingService.TargetExtra, -1) is int target &&
             Enum.IsDefined((NotificationTarget)target) &&
-            intent.GetStringExtra(FieldFirebaseMessagingService.AccountExtra) is { Length: > 0 } accountId)
+            intent.GetStringExtra(FieldFirebaseMessagingService.AccountExtra) is { Length: > 0 } accountId &&
+            intent.GetStringExtra(FieldFirebaseMessagingService.ServerExtra) is { Length: > 0 } server)
         {
-            PendingAction = (accountId, new NotificationAction((NotificationTarget)target,
+            PendingAction = (accountId, server, new NotificationAction((NotificationTarget)target,
                 intent.GetStringExtra(FieldFirebaseMessagingService.EntityExtra)));
             using var launcher = new Intent(this, typeof(MainActivity));
             launcher.AddFlags(ActivityFlags.ClearTop | ActivityFlags.SingleTop);

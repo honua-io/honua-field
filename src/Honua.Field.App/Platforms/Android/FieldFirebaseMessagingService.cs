@@ -6,6 +6,7 @@ using Android.App;
 using Android.Content;
 using Android.OS;
 using Firebase.Messaging;
+using Honua.Field.App.Services;
 using Honua.Field.Core.Enterprise;
 using Microsoft.Extensions.DependencyInjection;
 using Honua.Field.Core.Notifications;
@@ -22,9 +23,10 @@ public sealed class FieldFirebaseMessagingService : FirebaseMessagingService
     internal const string TargetExtra = "target";
     internal const string EntityExtra = "entity";
     internal const string AccountExtra = "account";
+    internal const string ServerExtra = "server";
     private const string ChannelId = "field_updates";
 
-    public override async void OnMessageReceived(RemoteMessage message)
+    public override void OnMessageReceived(RemoteMessage message)
     {
         try
         {
@@ -37,7 +39,8 @@ public sealed class FieldFirebaseMessagingService : FirebaseMessagingService
 
             var messageId = message.MessageId;
             var services = IPlatformApplication.Current?.Services;
-            if (services is null)
+            if (services is null ||
+                !PushNotificationPayload.IsForServer(payload.ServerBaseUrl, services.GetRequiredService<AppSettings>().BaseUri))
             {
                 return;
             }
@@ -45,7 +48,11 @@ public sealed class FieldFirebaseMessagingService : FirebaseMessagingService
             var sessions = services.GetRequiredService<IAuthSessionStore>();
             if (sessions.Current is null)
             {
-                await services.GetRequiredService<AuthSessionManager>().RestoreAsync();
+                // Firebase owns this worker callback. Complete the bounded secure-store
+                // read before returning so Android can keep the service alive.
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                services.GetRequiredService<AuthSessionManager>().RestoreAsync(timeout.Token)
+                    .WaitAsync(timeout.Token).GetAwaiter().GetResult();
             }
             if (PushNotificationPayload.IsForAccount(payload.AccountId, sessions.Current, DateTimeOffset.UtcNow))
             {
@@ -65,6 +72,7 @@ public sealed class FieldFirebaseMessagingService : FirebaseMessagingService
         intent.PutExtra(TargetExtra, (int)action.Target);
         intent.PutExtra(EntityExtra, action.EntityId);
         intent.PutExtra(AccountExtra, payload.AccountId);
+        intent.PutExtra(ServerExtra, payload.ServerBaseUrl);
 
         // A distinct URI prevents Android from reusing the tap intent for another notification.
         var messageId = receivedMessageId ?? Guid.NewGuid().ToString("N");

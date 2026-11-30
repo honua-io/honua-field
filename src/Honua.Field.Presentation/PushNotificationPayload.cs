@@ -9,12 +9,12 @@ using Honua.Field.Core.Sync;
 namespace Honua.Field.Presentation;
 
 /// <summary>Decodes the data fields used by Field push senders.</summary>
-public sealed record PushNotificationPayload(string AccountId, PushNotification Notification)
+public sealed record PushNotificationPayload(string AccountId, string ServerBaseUrl, PushNotification Notification)
 {
     /// <summary>Decodes a message, or returns null for an unrecognized or incomplete payload.</summary>
     public static PushNotificationPayload? Parse(IDictionary<string, string> data)
     {
-        var kind = data.GetValueOrDefault("kind") switch
+        var kind = GetValueOrDefault(data, "kind") switch
         {
             "NewAssignment" => PushNotificationKind.NewAssignment,
             "AssignmentUpdated" => PushNotificationKind.AssignmentUpdated,
@@ -23,21 +23,29 @@ public sealed record PushNotificationPayload(string AccountId, PushNotification 
             "Message" => PushNotificationKind.Message,
             _ => (PushNotificationKind?)null,
         };
-        var accountId = data.GetValueOrDefault("accountId");
-        if (kind is null || string.IsNullOrWhiteSpace(accountId))
+        var accountId = GetValueOrDefault(data, "accountId");
+        var server = GetValueOrDefault(data, "serverBaseUrl");
+        if (kind is null || string.IsNullOrWhiteSpace(accountId) ||
+            !Uri.TryCreate(server, UriKind.Absolute, out var serverUri) ||
+            serverUri.Scheme is not ("https" or "http"))
         {
             return null;
         }
 
-        return new PushNotificationPayload(accountId, new PushNotification
+        return new PushNotificationPayload(accountId, serverUri.AbsoluteUri, new PushNotification
         {
             Kind = kind.Value,
             Title = "Honua Field",
             Body = "Open Field to view an update.",
-            AssignmentId = data.GetValueOrDefault("assignmentId"),
-            RecordId = data.GetValueOrDefault("recordId")
+            AssignmentId = GetValueOrDefault(data, "assignmentId"),
+            RecordId = GetValueOrDefault(data, "recordId")
         });
     }
+
+    /// <summary>Checks whether the message targets the configured Field endpoint.</summary>
+    public static bool IsForServer(string server, Uri configuredServer) =>
+        Uri.TryCreate(server, UriKind.Absolute, out var target) &&
+        StringComparer.Ordinal.Equals(target.AbsoluteUri, configuredServer.AbsoluteUri);
 
     /// <summary>Checks whether the intended account has a live session.</summary>
     public static bool IsForAccount(string accountId, AuthSession? session, DateTimeOffset now) =>
@@ -69,6 +77,6 @@ public sealed record PushNotificationPayload(string AccountId, PushNotification 
             Uri.TryCreate(server, UriKind.Absolute, out var original) && original == baseUri;
     }
 
-    private static string? GetValueOrDefault(this IDictionary<string, string> data, string key) =>
+    private static string? GetValueOrDefault(IDictionary<string, string> data, string key) =>
         data.TryGetValue(key, out var value) ? value : null;
 }

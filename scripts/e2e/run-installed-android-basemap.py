@@ -214,10 +214,14 @@ def main():
     args = parser.parse_args()
     args.report.mkdir(parents=True, exist_ok=True)
     device = Android(args.adb, args.serial)
+    if device.shell("getprop", "ro.kernel.qemu") != "1":
+        raise RuntimeError("Use a disposable Android emulator")
     if device.shell("pm", "list", "packages", PACKAGE):
         raise RuntimeError("Use a fresh Android emulator without Field installed")
     device.shell("input", "keyevent", "KEYCODE_WAKEUP")
     device.shell("wm", "dismiss-keyguard")
+    # The fixture starts activities directly, so Launcher need not remain active.
+    device.shell("am", "force-stop", "com.google.android.apps.nexuslauncher")
     evidence = {
         "profile": args.profile,
         "model": device.shell("getprop", "ro.product.model"),

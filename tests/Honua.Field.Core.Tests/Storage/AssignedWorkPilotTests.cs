@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-#if HONUA_ASSIGNED_WORK_PILOT
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -507,4 +506,3 @@ public sealed class AssignedWorkPilotTests
         }
     }
 }
-#endif

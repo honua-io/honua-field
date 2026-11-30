@@ -253,7 +253,6 @@ public static class MauiProgram
 				return handler;
 			});
 
-#if HONUA_ASSIGNED_WORK_PILOT
 		const string assignedWorkHttpClient = "honua-assigned-work";
 		builder.Services.AddHttpClient(assignedWorkHttpClient, client => client.Timeout = ServerRequestTimeout)
 			.ConfigurePrimaryHttpMessageHandler(() =>
@@ -274,7 +273,6 @@ public static class MauiProgram
 			() => sp.GetRequiredService<IHttpClientFactory>().CreateClient(assignedWorkHttpClient),
 			settings.BaseUri,
 			settings.ServiceId));
-#endif
 
 		// Unauthenticated clients for third-party endpoints (still pooled by the factory).
 		void ConfigureTileClient(HttpClient client)

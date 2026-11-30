@@ -3,33 +3,24 @@
 
 using System.Diagnostics;
 using Honua.Field.App.Services;
-#if HONUA_ASSIGNED_WORK_PILOT
 using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Storage;
-#endif
 
 namespace Honua.Field.App;
 
 public partial class App : Application
 {
 	private readonly LazyRecordStore _records;
-
-#if HONUA_ASSIGNED_WORK_PILOT
 	private readonly AuthSessionManager _auth;
 	private readonly IAuthSessionStore _sessions;
-	private readonly AssignedWorkPilot _assignedWork;
+	private readonly AssignedWorkPilot? _assignedWork;
 
-	public App(LazyRecordStore records, AuthSessionManager auth, IAuthSessionStore sessions, AssignedWorkPilot assignedWork)
-#else
-	public App(LazyRecordStore records)
-#endif
+	public App(LazyRecordStore records, AuthSessionManager auth, IAuthSessionStore sessions, AssignedWorkPilot? assignedWork = null)
 	{
 		_records = records;
-#if HONUA_ASSIGNED_WORK_PILOT
 		_auth = auth;
 		_sessions = sessions;
 		_assignedWork = assignedWork;
-#endif
 		InitializeComponent();
 
 		// Safety net for fire-and-forget event handlers (async void) and background
@@ -84,27 +75,30 @@ public partial class App : Application
 				return;
 			}
 
-#if HONUA_ASSIGNED_WORK_PILOT
-			try
+			if (_assignedWork is not null)
 			{
-				if (_sessions.Current is null)
+				try
 				{
-					await _auth.RestoreAsync();
+					if (_sessions.Current is null)
+					{
+						await _auth.RestoreAsync();
+					}
+				}
+				catch (Exception ex)
+				{
+					Debug.WriteLine($"[Restore assigned-work session] {ex.GetType().Name}");
 				}
 			}
-			catch (Exception ex)
-			{
-				Debug.WriteLine($"[Restore assigned-work session] {ex.GetType().Name}");
-			}
-#endif
+
 			window.Page = new AppShell();
-#if HONUA_ASSIGNED_WORK_PILOT
-			ConnectAssignedWork(window);
-#endif
+			if (_assignedWork is { } assignedWork)
+			{
+				ConnectAssignedWork(window, assignedWork);
+			}
 		}
 	}
-#if HONUA_ASSIGNED_WORK_PILOT
-	private void ConnectAssignedWork(Window window)
+
+	private void ConnectAssignedWork(Window window, AssignedWorkPilot assignedWork)
 	{
 		var lifecycle = new CancellationTokenSource();
 		var token = lifecycle.Token;
@@ -118,7 +112,7 @@ public partial class App : Application
 		{
 			try
 			{
-				await _assignedWork.SynchronizeAsync(Connectivity.Current.NetworkAccess == NetworkAccess.Internet, token);
+				await assignedWork.SynchronizeAsync(Connectivity.Current.NetworkAccess == NetworkAccess.Internet, token);
 			}
 			catch (OperationCanceledException)
 			{
@@ -140,6 +134,5 @@ public partial class App : Application
 			lifecycle.Dispose();
 		}
 	}
-#endif
 
 }

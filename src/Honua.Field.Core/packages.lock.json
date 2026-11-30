@@ -30,6 +30,16 @@
           "Microsoft.Data.Sqlite.Core": "10.0.10"
         }
       },
+      "Honua.Mobile.Offline.Tasks": {
+        "type": "Direct",
+        "requested": "[0.1.0-alpha.2, )",
+        "resolved": "0.1.0-alpha.2",
+        "contentHash": "FdFNQMiooc88+njGGHhhix1feEjBjYzrWadYq27y2jzsTxv6rfxHVM7orz2dDrqxkuC7AxsDUgiFxqJV5ZKl7w==",
+        "dependencies": {
+          "Honua.Mobile.Offline": "0.1.0-alpha.2",
+          "Honua.Sdk.Field": "5.2.0"
+        }
+      },
       "Honua.Sdk.Field": {
         "type": "Direct",
         "requested": "[5.2.0, )",

@@ -408,6 +408,7 @@
           "BouncyCastle.Cryptography": "[2.7.0, )",
           "Geospatial.Grpc": "[1.5.0, )",
           "Honua.Mobile.Offline": "[0.1.0-alpha.2, )",
+          "Honua.Mobile.Offline.Tasks": "[0.1.0-alpha.2, )",
           "Honua.Sdk.Field": "[5.2.0, )",
           "Honua.Sdk.GeoServices": "[5.2.0, )",
           "Honua.Sdk.Geometry": "[5.2.0, )",
@@ -452,6 +453,16 @@
           "Honua.Sdk.Abstractions": "5.2.0",
           "Honua.Sdk.Offline": "5.2.0",
           "Microsoft.Data.Sqlite.Core": "10.0.10"
+        }
+      },
+      "Honua.Mobile.Offline.Tasks": {
+        "type": "CentralTransitive",
+        "requested": "[0.1.0-alpha.2, )",
+        "resolved": "0.1.0-alpha.2",
+        "contentHash": "FdFNQMiooc88+njGGHhhix1feEjBjYzrWadYq27y2jzsTxv6rfxHVM7orz2dDrqxkuC7AxsDUgiFxqJV5ZKl7w==",
+        "dependencies": {
+          "Honua.Mobile.Offline": "0.1.0-alpha.2",
+          "Honua.Sdk.Field": "5.2.0"
         }
       },
       "Honua.Sdk.Field": {

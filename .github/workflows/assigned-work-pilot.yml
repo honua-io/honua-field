@@ -33,15 +33,15 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-      - name: Build and test against the opt-in package graph
+      - name: Build and test against the locked package graph
         env:
           MSBuildEnableWorkloadResolver: 'false'
         run: |
           set -euo pipefail
           for suite in Core Presentation; do
             project="tests/Honua.Field.$suite.Tests/Honua.Field.$suite.Tests.csproj"
-            dotnet restore "$project" --locked-mode -p:EnableAssignedWorkPilot=true
-            dotnet test "$project" -p:EnableAssignedWorkPilot=true --no-restore
+            dotnet restore "$project" --locked-mode
+            dotnet test "$project" --no-restore
           done
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
@@ -52,7 +52,7 @@ jobs:
           set -euo pipefail
           project="src/Honua.Field.App/Honua.Field.App.csproj"
           dotnet workload install maui-android
-          dotnet build "$project" -f net11.0-android -p:EnableAssignedWorkPilot=true \
+          dotnet build "$project" -f net11.0-android \
             -t:InstallAndroidDependencies -p:AcceptAndroidSDKLicenses=True
           # Embed the isolated HTTPS fixture in this optional APK only.
           settings="src/Honua.Field.App/Resources/Raw/appsettings.json"
@@ -63,7 +63,7 @@ jobs:
             | .serviceId = "svc-field-inspections-feature"
             | .layerId = 68950
             | .formId = "field_runtime_inspection")' "$original" > "$settings"
-          dotnet build "$project" -f net11.0-android -p:EnableAssignedWorkPilot=true \
+          dotnet build "$project" -f net11.0-android \
             -c Release -t:SignAndroidPackage -p:AndroidPackageFormats=apk -p:AndroidKeyStore=false
           mapfile -d '' apks < <(find src/Honua.Field.App/bin/Release/net11.0-android -type f -name '*-Signed.apk' -print0)
           test "${#apks[@]}" -eq 1

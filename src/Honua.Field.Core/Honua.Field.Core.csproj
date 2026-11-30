@@ -26,7 +26,7 @@
     <PackageReference Include="Honua.Sdk.Geometry" />
     <PackageReference Include="Honua.Sdk.Grpc" />
     <PackageReference Include="Honua.Mobile.Offline" />
-    <PackageReference Include="Honua.Mobile.Offline.Tasks" Condition="'$(EnableAssignedWorkPilot)' == 'true'" />
+    <PackageReference Include="Honua.Mobile.Offline.Tasks" />
     <!-- The Mobile dependency graph requires this package; the public feed supplies the pinned version. -->
     <PackageReference Include="Geospatial.Grpc" />
     <!-- SQLCipher-capable SQLite: the .Core package + the e_sqlcipher batteries

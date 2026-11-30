@@ -1,0 +1,48 @@
+{
+  "deviceFarmSessionId": "3cf15e13-0fb0-43ed-951e-e825bd8bbfaf",
+  "device": "Google Pixel 8",
+  "androidVersion": "15",
+  "fieldRevision": "7a73dc79148379807d217861d69cef006242050d",
+  "apkSha256": "75188d89941524683bbfb342b6c4dd03b753a0fa45a46d09cd00328bc37c1988",
+  "serverRevision": "ea127fc0916f2bce70596deb7e4f11784ce9f7d1",
+  "offline": {
+    "airplaneMode": true,
+    "wifiEnabled": false,
+    "ipRoutePresent": false,
+    "pendingOutboxCount": 1,
+    "matchingServerFeatureCount": 0,
+    "locationProvenance": "Android location API returned a fix. Genuine GNSS was not verified."
+  },
+  "replay": {
+    "processAbsentBeforeReconnect": true,
+    "foregroundPackageAtReadback": "com.android.settings",
+    "worker": "io.honua.collect.OutboxWorker",
+    "featureId": 1,
+    "geometryMatchedDeviceLocation": true,
+    "attachments": [
+      {
+        "id": 1,
+        "contentType": "image/jpeg",
+        "size": 22369,
+        "sha256": "473e911c2aff97b229ac0456d023d5061161521225866955a555276bd4940d37",
+        "matchedPrivateFileBytes": true
+      },
+      {
+        "id": 2,
+        "contentType": "image/png",
+        "size": 6769,
+        "sha256": "a1c8a087f851a636ed20ca2f4235377dbd8c58d60b4edf371eb6ecd814be0757",
+        "matchedPrivateFileBytes": true
+      }
+    ],
+    "nativeHttp2Requests": {
+      "ApplyEdits": 1,
+      "BeginAttachmentUpload": 2,
+      "UploadAttachmentChunk": 2,
+      "CommitAttachmentUpload": 2
+    },
+    "appGeoServicesRequests": 0,
+    "sentCountAfterReopen": 1,
+    "readbackUnchangedAfterReopen": true
+  }
+}

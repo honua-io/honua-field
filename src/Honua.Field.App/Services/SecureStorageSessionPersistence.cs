@@ -60,8 +60,14 @@ public sealed class SecureStorageSessionPersistence : ISessionPersistence
     {
         // Invalidate the saved session before attempting removal. A failed remove
         // must not revive the signed-out account when a push starts a new process.
-        await SecureStorage.Default.SetAsync(KeyName, "signed-out").ConfigureAwait(false);
-        SecureStorage.Default.Remove(KeyName);
+        try
+        {
+            await SecureStorage.Default.SetAsync(KeyName, "signed-out").ConfigureAwait(false);
+        }
+        finally
+        {
+            SecureStorage.Default.Remove(KeyName);
+        }
     }
 #else
     /// <inheritdoc />

@@ -1,6 +1,9 @@
 """Regression tests for installed Android system dialog recovery."""
 from pathlib import Path
 import runpy
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import call, Mock, patch
 import xml.etree.ElementTree as ET
@@ -64,6 +67,26 @@ class AndroidSystemDialogTests(unittest.TestCase):
                      hierarchy("System UI isn't responding", action="")):
             self.assertFalse(self.device.recover_system_anr(root))
         self.device.shell.assert_not_called()
+
+
+class AndroidBasemapPreparationTests(unittest.TestCase):
+    def test_rejects_a_physical_device_before_preparation_without_explicit_serial(self):
+        basemap_script = Path(__file__).with_name("run-installed-android-basemap.py")
+        with patch.dict(sys.modules, {"PIL": SimpleNamespace(Image=None)}):
+            basemap_main = runpy.run_path(str(basemap_script))["main"]
+
+        for value in ("0", ""):
+            with self.subTest(value=value), TemporaryDirectory() as report:
+                device = Mock()
+                device.shell.return_value = value
+                android = Mock(return_value=device)
+                args = [str(basemap_script), "--adb", "adb", "--previous", "old.apk",
+                        "--candidate", "new.apk", "--report", report, "--profile", "pixel_c"]
+                with patch.object(sys, "argv", args), patch.dict(basemap_main.__globals__, Android=android):
+                    with self.assertRaisesRegex(RuntimeError, "Use a disposable Android emulator"):
+                        basemap_main()
+                android.assert_called_once_with("adb", "emulator-5554")
+                device.shell.assert_called_once_with("getprop", "ro.kernel.qemu")
 
 
 if __name__ == "__main__":

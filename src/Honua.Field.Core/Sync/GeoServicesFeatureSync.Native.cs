@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -17,6 +18,31 @@ namespace Honua.Field.Core.Sync;
 
 public sealed partial class GeoServicesFeatureSync
 {
+    private readonly ConcurrentDictionary<string, Lazy<NativeEndpoint>> _nativeEndpoints = new(StringComparer.Ordinal);
+    private int _nativeChannelCreations;
+    private int _disposed;
+
+    internal int CachedNativeChannelCount => _nativeEndpoints.Count;
+
+    internal int NativeChannelCreations => Volatile.Read(ref _nativeChannelCreations);
+
+    /// <summary>Disposes cached native gRPC channel wrappers without disposing injected HTTP clients.</summary>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        foreach (var key in _nativeEndpoints.Keys.ToArray())
+        {
+            if (_nativeEndpoints.TryRemove(key, out var lazy) && lazy.IsValueCreated)
+            {
+                lazy.Value.Dispose();
+            }
+        }
+    }
+
     private Uri? GetNativeAddress(GeoServicesTarget target)
     {
         if (_grpcHttp is null || !Uri.TryCreate(target.BaseUrl, UriKind.Absolute, out var address)
@@ -41,15 +67,78 @@ public sealed partial class GeoServicesFeatureSync
     private Uri RequireNativeAddress(GeoServicesTarget target) =>
         GetNativeAddress(target) ?? throw new InvalidOperationException("This target requires an HTTP/2 Honua server origin.");
 
-    private GrpcChannel OpenNativeChannel(Uri address) =>
-        GrpcChannel.ForAddress(address, new GrpcChannelOptions { HttpClient = _grpcHttp });
+    private static string NormalizeNativeOrigin(Uri address) =>
+        address.GetLeftPart(UriPartial.Authority);
 
-    private HonuaGrpcClient CreateNativeClient(GrpcChannel channel) =>
-        new(channel, new HonuaGrpcClientOptions
+    private HonuaGrpcClient GetNativeClient(Uri address) =>
+        GetNativeEndpoint(address).Client;
+
+    internal GrpcChannel GetOrCreateNativeChannel(Uri address) =>
+        GetNativeEndpoint(address).Channel;
+
+    private NativeEndpoint GetNativeEndpoint(Uri address)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        var origin = NormalizeNativeOrigin(address);
+        var lazy = _nativeEndpoints.GetOrAdd(
+            origin,
+            static (normalizedOrigin, self) => new Lazy<NativeEndpoint>(
+                () => self.CreateNativeEndpoint(new Uri(normalizedOrigin, UriKind.Absolute)),
+                LazyThreadSafetyMode.ExecutionAndPublication),
+            this);
+
+        NativeEndpoint endpoint;
+        try
         {
-            Timeout = _grpcHttp is { Timeout: var timeout } && timeout != Timeout.InfiniteTimeSpan
-                ? timeout : TimeSpan.FromSeconds(100),
-        });
+            endpoint = lazy.Value;
+        }
+        catch
+        {
+            _nativeEndpoints.TryRemove(new KeyValuePair<string, Lazy<NativeEndpoint>>(origin, lazy));
+            throw;
+        }
+
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            if (_nativeEndpoints.TryRemove(new KeyValuePair<string, Lazy<NativeEndpoint>>(origin, lazy)))
+            {
+                endpoint.Dispose();
+            }
+
+            throw new ObjectDisposedException(nameof(GeoServicesFeatureSync));
+        }
+
+        return endpoint;
+    }
+
+    private NativeEndpoint CreateNativeEndpoint(Uri normalizedAddress)
+    {
+        var channel = GrpcChannel.ForAddress(normalizedAddress, new GrpcChannelOptions { HttpClient = _grpcHttp });
+        try
+        {
+            var client = new HonuaGrpcClient(channel, new HonuaGrpcClientOptions
+            {
+                Timeout = _grpcHttp is { Timeout: var timeout } && timeout != Timeout.InfiniteTimeSpan
+                    ? timeout : TimeSpan.FromSeconds(100),
+            });
+            Interlocked.Increment(ref _nativeChannelCreations);
+            return new NativeEndpoint(channel, client);
+        }
+        catch
+        {
+            channel.Dispose();
+            throw;
+        }
+    }
+
+    private sealed record NativeEndpoint(GrpcChannel Channel, HonuaGrpcClient Client) : IDisposable
+    {
+        public void Dispose()
+        {
+            Client.Dispose();
+            Channel.Dispose();
+        }
+    }
 
     private static FeatureSyncResult NativeUnavailable(string message) =>
         new(false, null, message, Attempts: 0) { DefinitiveEditRejection = true, AddNotDispatched = true };
@@ -60,8 +149,7 @@ public sealed partial class GeoServicesFeatureSync
     private async Task<Native.LayerDescriptor> DescribeNativeLayerAsync(
         GeoServicesTarget target, CancellationToken cancellationToken)
     {
-        using var channel = OpenNativeChannel(RequireNativeAddress(target));
-        using var client = CreateNativeClient(channel);
+        var client = GetNativeClient(RequireNativeAddress(target));
         var response = await client.DescribeLayerAsync(new Native.DescribeLayerRequest
         {
             ServiceId = target.ServiceId,
@@ -98,7 +186,7 @@ public sealed partial class GeoServicesFeatureSync
 
             return FeatureQueryResult.Fail("The server did not stop paging after 10000 pages.");
         }
-        catch (InvalidOperationException ex)
+        catch (InvalidOperationException ex) when (ex is not ObjectDisposedException)
         {
             return FeatureQueryResult.Fail(ex.Message);
         }
@@ -107,8 +195,7 @@ public sealed partial class GeoServicesFeatureSync
     private async Task<InboxPage> QueryNativePageAsync(
         GeoServicesTarget target, int offset, int pageSize, string where, CancellationToken cancellationToken)
     {
-        using var channel = OpenNativeChannel(RequireNativeAddress(target));
-        using var client = CreateNativeClient(channel);
+        var client = GetNativeClient(RequireNativeAddress(target));
         try
         {
             var response = await client.QueryFeaturesAsync(new Native.QueryFeaturesRequest
@@ -219,8 +306,7 @@ public sealed partial class GeoServicesFeatureSync
             }
         }
 
-        using var channel = OpenNativeChannel(address);
-        using var client = CreateNativeClient(channel);
+        var client = GetNativeClient(address);
         try
         {
             var response = await client.ApplyEditsAsync(new Native.ApplyEditsRequest
@@ -266,8 +352,7 @@ public sealed partial class GeoServicesFeatureSync
             return null;
         }
 
-        using var channel = OpenNativeChannel(address);
-        using var client = CreateNativeClient(channel);
+        var client = GetNativeClient(address);
         var parent = AttachmentParent(photo.Target, objectId);
         Native.AttachmentDescriptor? match = null;
         var pageToken = string.Empty;
@@ -393,8 +478,7 @@ public sealed partial class GeoServicesFeatureSync
                 objectId.ToString(CultureInfo.InvariantCulture), name, mediaType, Convert.ToHexString(hash),
             }, MobileRecordJsonContext.Default.StringArray)));
 
-            using var channel = OpenNativeChannel(address);
-            using var client = CreateNativeClient(channel);
+            var client = GetNativeClient(address);
             var begin = await client.BeginAttachmentUploadAsync(new Native.BeginAttachmentUploadRequest
             {
                 Upload = new Native.AttachmentUpload
@@ -499,8 +583,7 @@ public sealed partial class GeoServicesFeatureSync
         try
         {
             using var deadline = UploadDeadline.Start(commit.SizeBytes, cancellationToken);
-            using var channel = OpenNativeChannel(address);
-            using var client = CreateNativeClient(channel);
+            var client = GetNativeClient(address);
             var result = await CommitNativeAttachmentAsync(client, commit.SessionId, photo.FileName,
                 commit.SizeBytes, photo.Sha256, deadline.Token).ConfigureAwait(false);
             return result.ObjectId;

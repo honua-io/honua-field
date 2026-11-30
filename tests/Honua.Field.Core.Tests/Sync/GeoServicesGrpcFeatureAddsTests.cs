@@ -884,6 +884,110 @@ public class GeoServicesGrpcFeatureAddsTests
         }
     }
 
+    [Fact]
+    public async Task Native_channel_is_reused_per_normalized_origin_across_rpcs_and_concurrent_calls()
+    {
+        using var wire = new EditWire(
+            (request, index) => Reply(new ApplyEditsResponse
+            {
+                AddResults =
+                {
+                    request.Adds.Select((feature, i) => new EditResult
+                    {
+                        Success = true,
+                        ObjectId = (index * 10) + i + 1,
+                        GlobalId = feature.GlobalId,
+                    }),
+                },
+                UpdateResults =
+                {
+                    request.Updates.Select(feature => new EditResult { Success = true, ObjectId = feature.Id }),
+                },
+            }),
+            nativeWkid: 4326,
+            query: _ => new QueryFeaturesResponse
+            {
+                ObjectIdFieldName = "objectid",
+                SpatialReference = new SpatialReference { Wkid = 4326 },
+                Features = { new Feature { Id = 77 } },
+            });
+        using var http = new HttpClient(wire);
+        using var sync = new GeoServicesFeatureSync(http, nativeOnly: true);
+
+        var canonical = new GeoServicesTarget("https://example.test", "svc", 3);
+        var upperDefaultPort = new GeoServicesTarget("HTTPS://EXAMPLE.TEST:443/", "svc", 3);
+        var secondOrigin = new GeoServicesTarget("https://other.test:8443", "svc", 3);
+
+        var submitted = await sync.SubmitAsync(Site("reuse-1"), canonical);
+        Assert.True(submitted.Success);
+        var updated = await sync.UpdateAsync(submitted.ObjectId!.Value, Site("reuse-1"), upperDefaultPort);
+        Assert.True(updated.Success);
+        var pulled = await sync.QueryAsync(upperDefaultPort);
+        Assert.True(pulled.Success);
+
+        Assert.Equal(1, sync.NativeChannelCreations);
+        Assert.Equal(1, sync.CachedNativeChannelCount);
+        Assert.Same(
+            sync.GetOrCreateNativeChannel(new Uri("https://example.test/")),
+            sync.GetOrCreateNativeChannel(new Uri("HTTPS://EXAMPLE.TEST:443/")));
+
+        var concurrent = await Task.WhenAll(
+            Enumerable.Range(0, 8).Select(i => sync.QueryPageAsync(canonical, i, 10)));
+        Assert.All(concurrent, page => Assert.Single(page.Records));
+        Assert.Equal(1, sync.NativeChannelCreations);
+        Assert.Equal(1, sync.CachedNativeChannelCount);
+
+        var otherPull = await sync.QueryAsync(secondOrigin);
+        Assert.True(otherPull.Success);
+        Assert.Equal(2, sync.NativeChannelCreations);
+        Assert.Equal(2, sync.CachedNativeChannelCount);
+        Assert.NotSame(
+            sync.GetOrCreateNativeChannel(new Uri("https://example.test/")),
+            sync.GetOrCreateNativeChannel(new Uri("https://other.test:8443/")));
+    }
+
+    [Fact]
+    public async Task Dispose_releases_cached_native_channels_without_disposing_injected_http_client()
+    {
+        using var wire = new EditWire(
+            (request, _) => Reply(new ApplyEditsResponse
+            {
+                AddResults =
+                {
+                    request.Adds.Select((feature, i) => new EditResult
+                    {
+                        Success = true,
+                        ObjectId = 500 + i,
+                        GlobalId = feature.GlobalId,
+                    }),
+                },
+            }),
+            nativeWkid: 4326,
+            query: _ => new QueryFeaturesResponse
+            {
+                ObjectIdFieldName = "objectid",
+                SpatialReference = new SpatialReference { Wkid = 4326 },
+                Features = { new Feature { Id = 88 } },
+            });
+        using var http = new HttpClient(wire);
+        var sync = new GeoServicesFeatureSync(http, nativeOnly: true);
+
+        var query = await sync.QueryAsync(Target);
+        Assert.True(query.Success);
+        Assert.Equal(1, sync.CachedNativeChannelCount);
+
+        sync.Dispose();
+        sync.Dispose(); // idempotent
+
+        Assert.Equal(0, sync.CachedNativeChannelCount);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => sync.QueryAsync(Target));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => sync.SubmitAsync(Site("after-dispose"), Target));
+
+        // Injected HttpClient remains usable because GrpcChannel does not own it.
+        using var probe = await http.GetAsync("https://example.test/rest/services/svc/FeatureServer/3");
+        Assert.Equal(HttpStatusCode.OK, probe.StatusCode);
+    }
+
     private static FieldRecord Site(string id) =>
         new() { RecordId = id, FormId = "f", Location = new FieldGeoPoint(21.30, -157.82) };
 

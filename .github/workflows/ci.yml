@@ -92,7 +92,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Verify upgrade identity
-        run: python3 scripts/check-upgrade-identity.py
+        run: |
+          python3 scripts/check-upgrade-identity.py
+          python3 scripts/test-check-upgrade-identity.py
 
       - name: Verify published submission fault proxy
         run: python3 scripts/e2e/test-lose-submission-receipt.py

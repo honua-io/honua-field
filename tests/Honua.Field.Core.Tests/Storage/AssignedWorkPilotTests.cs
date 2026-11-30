@@ -177,6 +177,7 @@ public sealed class AssignedWorkPilotTests
             var photo = new AssignedAttachmentReference("field-photo-1");
             var createBodies = new List<string>();
             var networkCalls = 0;
+            var submittedCommands = 0;
             var reassigned = false;
 
             async Task<HttpResponseMessage> Serve(HttpRequestMessage request)
@@ -190,6 +191,7 @@ public sealed class AssignedWorkPilotTests
 
                 Assert.Equal("worker", account);
                 Assert.Equal(HttpMethod.Post, request.Method);
+                submittedCommands++;
                 if (request.RequestUri!.AbsolutePath.EndsWith("/completion", StringComparison.Ordinal))
                 {
                     Assert.EndsWith($"/{inspection.TaskId}/completion", request.RequestUri.AbsolutePath);
@@ -260,6 +262,10 @@ public sealed class AssignedWorkPilotTests
             Assert.Equal(AssignedCommandStatus.Confirmed, created.Status);
             Assert.Equal(create.CommandId, created.Receipt?.CommandId);
             Assert.Equal("duplicate", created.Receipt?.Outcome);
+            Assert.Equal(create.TaskId, created.Receipt?.Task?.TaskId);
+            Assert.Equal(create.ServiceId, created.Receipt?.Task?.ServiceId);
+            Assert.Equal(create.ProfileId, created.Receipt?.Task?.ProfileId);
+            Assert.Equal(create.AssetId, created.Receipt?.Task?.AssetId);
             Assert.Equal(2, createBodies.Count);
             Assert.Equal(createBodies[0], createBodies[1]);
 
@@ -269,6 +275,9 @@ public sealed class AssignedWorkPilotTests
             Assert.Equal(completion.Notes, retained.Completion?.Notes);
             Assert.Equal("damaged", retained.Completion?.Answers?.GetProperty("condition").GetString());
             Assert.Equal(photo, Assert.Single(retained.Attachments));
+            var beforeRefresh = submittedCommands;
+            await pilot.SynchronizeAsync(online: true);
+            Assert.Equal(beforeRefresh, submittedCommands);
         }
         finally
         {

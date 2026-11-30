@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using Honua.Field.Core.Enterprise;
-using Honua.Field.Core.Forms;
 using Honua.Field.Core.Notifications;
 using Honua.Field.Core.Records;
 using Honua.Field.Core.Sync;
@@ -83,31 +82,22 @@ public sealed class PushNotificationPayloadTests
     }
 
     [Theory]
-    [InlineData("ordinary")]
-    [InlineData("submission")]
-    [InlineData("draft")]
-    [InlineData("legacy")]
-    public void RecordCanOpenOnlyForOriginalAccountAndServer(string recordType)
+    [InlineData("pilot-a", true)]
+    [InlineData("pilot-b", false)]
+    [InlineData(null, false)]
+    public void OnlyVerifiedOrdinaryCaptureCanOpenFromPush(string? storedOwner, bool canOpen)
     {
-        var baseUri = new Uri("https://pilot.example.test/");
-        var target = new GeoServicesTarget(baseUri.AbsoluteUri, "inspections", 1);
-        const string owner = "verified-account:pilot-a";
+        var target = new GeoServicesTarget("https://pilot.example.test/", "inspections", 1);
+        const string replayPrincipal = "account:original-alias";
         var entry = new FieldRecordEntry(new FieldRecord { FormId = "form", RecordId = "record" })
         {
-            OrdinaryReplayScope = recordType == "ordinary" ? new(target, owner) : null,
-            PublishedSubmission = recordType == "submission"
-                ? new PublishedFormSubmission("form", "{}", [], baseUri.AbsoluteUri) { ReplayPrincipal = owner }
-                : null,
-            PublishedDraft = recordType == "draft"
-                ? new PublishedFormDraft("form", "record", baseUri.AbsoluteUri, "{}", "{}") { ReplayPrincipal = owner }
-                : null,
+            OrdinaryReplayScope = new(target, replayPrincipal) { NotificationAccountId = storedOwner }
         };
-        var otherServer = new Uri("https://other.example.test/");
-        var otherTarget = new GeoServicesTarget(otherServer.AbsoluteUri, "inspections", 1);
 
-        Assert.Equal(recordType != "legacy", PushNotificationPayload.CanOpenRecord(entry, owner, baseUri, target, null));
-        Assert.False(PushNotificationPayload.CanOpenRecord(entry, null, baseUri, target, null));
-        Assert.False(PushNotificationPayload.CanOpenRecord(entry, "verified-account:pilot-b", baseUri, target, null));
-        Assert.False(PushNotificationPayload.CanOpenRecord(entry, owner, otherServer, otherTarget, null));
+        Assert.Equal(canOpen, PushNotificationPayload.CanOpenRecord(entry, "pilot-a", replayPrincipal, target, null));
+        Assert.False(PushNotificationPayload.CanOpenRecord(entry, "pilot-a", null, target, null));
+        Assert.False(PushNotificationPayload.CanOpenRecord(entry, "pilot-a", "account:other", target, null));
+        var otherTarget = new GeoServicesTarget("https://other.example.test/", "inspections", 1);
+        Assert.False(PushNotificationPayload.CanOpenRecord(entry, "pilot-a", replayPrincipal, otherTarget, null));
     }
 }

@@ -44,8 +44,7 @@ public sealed class AuthHeaderHandler : DelegatingHandler
 
     /// <summary>Captures the current account or development credential without storing the credential itself.</summary>
     public static string CaptureReplayPrincipal(IAuthSessionStore sessions) =>
-        sessions.Current is { VerifiedAccountId: { Length: > 0 } verified } ? Fingerprint("verified-account", verified)
-            : sessions.Current is { } session ? Fingerprint("account", session.UserId)
+        sessions.Current is { } session ? Fingerprint("account", session.UserId)
             : sessions.FallbackApiKey is { Length: > 0 } key ? Fingerprint("key", key) : AnonymousPrincipal;
 
     /// <summary>Captures the identified local account or development credential, if one is configured.</summary>

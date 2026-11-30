@@ -63,8 +63,23 @@ public partial class FormPage : ContentPage
     {
         var model = (FormPageViewModel)BindingContext;
         var book = _book ?? throw new InvalidOperationException("Ordinary inspections require an Outbox.");
+        var notificationAccount = sessions.Current is { } original && !original.IsExpired(DateTimeOffset.UtcNow)
+            ? original.VerifiedAccountId
+            : null;
+
+        OrdinaryReplayScope? CaptureScope(GeoServicesTarget captureTarget)
+        {
+            var current = sessions.Current;
+            var scope = OrdinaryReplayScope.Capture(captureTarget, sessions, nativeBaseUrl);
+            return scope is not null && notificationAccount is not null && current is not null
+                && !current.IsExpired(DateTimeOffset.UtcNow) && current.VerifiedAccountId == notificationAccount
+                && ReferenceEquals(current, sessions.Current)
+                ? scope with { NotificationAccountId = notificationAccount }
+                : scope;
+        }
+
         _captureChildScope = formId => relatedTarget?.Invoke(formId) is { } childTarget
-            ? OrdinaryReplayScope.Capture(childTarget, sessions, nativeBaseUrl)
+            ? CaptureScope(childTarget)
             : null;
         model.SubmitSucceeded += async (_, record) =>
         {
@@ -85,7 +100,7 @@ public partial class FormPage : ContentPage
                     record.Values.Remove(field.FieldId);
                 }
 
-                var replayScope = OrdinaryReplayScope.Capture(target, sessions, nativeBaseUrl);
+                var replayScope = CaptureScope(target);
                 var photos = new List<OrdinaryFeaturePhoto>();
                 foreach (var media in model.Session.VisibleFields.SelectMany(field => field.Media))
                 {

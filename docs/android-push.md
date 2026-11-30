@@ -21,7 +21,7 @@ Use FCM HTTP v1 to send a data-only message to the pilot token. Omit the FCM `no
 | `SyncCompleted` | | Sync |
 | `Message` | | Inbox |
 
-Inbox currently displays bundled demo assignments. A push does not fetch or select an assignment or modify workflow state. Field rechecks the session on tap. If a rejected record is absent, lacks verified ownership, or belongs to another account or server, Field skips navigation. Create pilot records after a verified sign-in. Existing records created under an unverified username retain their saved scope and are ineligible for push navigation. Use a dedicated pilot install if the device has pending username-scoped offline work.
+Inbox currently displays bundled demo assignments. A push does not fetch or select an assignment or modify workflow state. Field rechecks the session on tap. If a rejected record is absent, lacks verified ownership, or belongs to another account or server, Field skips navigation. Create ordinary pilot records after a verified sign-in. The rejection route requires an ordinary record whose capture metadata identifies that verified account. Published inspections and earlier captures continue to use their existing queue and sync behavior.
 
 ```json
 {

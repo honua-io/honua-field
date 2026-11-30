@@ -103,7 +103,7 @@ public partial class AppShell : Shell
 		var principal = AuthHeaderHandler.CaptureIdentifiedReplayPrincipal(sessions);
 		var target = settings.GetRelatedTarget(entry.Record.FormId) ?? settings.Target;
 		if (!ReferenceEquals(session, sessions.Current) ||
-			!PushNotificationPayload.CanOpenRecord(entry, principal, settings.BaseUri, target,
+			!PushNotificationPayload.CanOpenRecord(entry, accountId, principal, target,
 				settings.GrpcDevelopmentBaseAddress?.AbsoluteUri))
 		{
 			return;

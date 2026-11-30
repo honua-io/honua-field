@@ -10,6 +10,9 @@ namespace Honua.Field.Core.Records;
 /// <summary>The destination and verified local identity captured with an ordinary record.</summary>
 public sealed record OrdinaryReplayScope(GeoServicesTarget Target, string Principal, string? NativeBaseUrl = null)
 {
+    /// <summary>Server-confirmed account eligible to open this capture from a push notification.</summary>
+    public string? NotificationAccountId { get; init; }
+
     /// <summary>Captures the configured destination and identified account or development credential.</summary>
     public static OrdinaryReplayScope? Capture(GeoServicesTarget target, IAuthSessionStore sessions, string? nativeBaseUrl = null) =>
         AuthHeaderHandler.CaptureIdentifiedReplayPrincipal(sessions) is { } principal

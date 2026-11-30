@@ -53,31 +53,11 @@ public sealed record PushNotificationPayload(string AccountId, string ServerBase
     public static bool IsForAccount(string accountId, AuthSession? session, DateTimeOffset now) =>
         session is not null && !session.IsExpired(now) && StringComparer.Ordinal.Equals(accountId, session.VerifiedAccountId);
 
-    /// <summary>Checks whether a record can be opened without falling back to a legacy or anonymous owner.</summary>
-    public static bool CanOpenRecord(FieldRecordEntry entry, string? principal, Uri baseUri,
-        GeoServicesTarget target, string? nativeBaseUrl)
-    {
-        if (principal is null || !principal.StartsWith("verified-account:", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        if (entry.PublishedSubmission is { } submission)
-        {
-            return MatchesPublishedOwner(submission.ReplayPrincipal, submission.ServerBaseUrl);
-        }
-
-        if (entry.PublishedDraft is { } draft)
-        {
-            return MatchesPublishedOwner(draft.ReplayPrincipal, draft.ServerBaseUrl);
-        }
-
-        return entry.OrdinaryReplayScope is { } scope && scope.Matches(target, principal, nativeBaseUrl);
-
-        bool MatchesPublishedOwner(string? owner, string? server) =>
-            StringComparer.Ordinal.Equals(principal, owner) &&
-            Uri.TryCreate(server, UriKind.Absolute, out var original) && original == baseUri;
-    }
+    /// <summary>Checks the record’s original notification account and ordinary replay destination.</summary>
+    public static bool CanOpenRecord(FieldRecordEntry entry, string accountId, string? principal,
+        GeoServicesTarget target, string? nativeBaseUrl) =>
+        entry.OrdinaryReplayScope is { NotificationAccountId: { } owner } scope &&
+        StringComparer.Ordinal.Equals(accountId, owner) && scope.Matches(target, principal, nativeBaseUrl);
 
     private static string? GetValueOrDefault(IDictionary<string, string> data, string key) =>
         data.TryGetValue(key, out var value) ? value : null;

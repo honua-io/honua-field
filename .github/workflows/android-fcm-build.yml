@@ -1,0 +1,48 @@
+name: Android Firebase configuration build
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/android-fcm-build.yml
+      - scripts/e2e/fixtures/firebase-build-fixture.json
+      - src/**
+      - Directory.Build.*
+      - Directory.Packages.props
+      - NuGet.config
+      - global.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-fcm-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/field-dotnet
+        with:
+          global-json-file: global.json
+      - name: Build Firebase-configured Android APK with synthetic project metadata
+        env:
+          NUGET_PACKAGES: ${{ runner.temp }}/field-nuget-fcm
+        run: |
+          field_dotnet="$RUNNER_TEMP/field-dotnet/dotnet"
+          app=src/Honua.Field.App/Honua.Field.App.csproj
+          config="$RUNNER_TEMP/google-services.json"
+          cp scripts/e2e/fixtures/firebase-build-fixture.json "$config"
+          "$field_dotnet" workload install maui-android
+          "$field_dotnet" build "$app" -f net11.0-android -t:InstallAndroidDependencies \
+            -p:AcceptAndroidSDKLicenses=True -p:FieldFirebaseConfig="$config"
+          "$field_dotnet" build "$app" -f net11.0-android -c Debug -t:SignAndroidPackage \
+            -p:FieldFirebaseConfig="$config" -p:AndroidPackageFormats=apk -p:AndroidKeyStore=false \
+            -p:EmbedAssembliesIntoApk=true -p:RuntimeIdentifier=android-x64

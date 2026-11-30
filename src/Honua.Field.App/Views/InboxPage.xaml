@@ -21,14 +21,14 @@
             <Label Text="{Binding Header}" Padding="16,4" FontAttributes="Bold" />
 
             <Label Text="Open assignments" Padding="16,6,16,2" FontSize="13" TextColor="Gray" />
-            <CollectionView ItemsSource="{Binding OpenRows}"
+            <CollectionView x:Name="OpenAssignments" ItemsSource="{Binding OpenRows}"
                             SelectionMode="Single"
                             SelectionChanged="OnAssignmentSelected"
                             ItemTemplate="{StaticResource AssignmentItem}"
                             EmptyView="No open assignments." />
 
             <Label Text="Completed" Padding="16,10,16,2" FontSize="13" TextColor="Gray" />
-            <CollectionView ItemsSource="{Binding CompletedRows}"
+            <CollectionView x:Name="CompletedAssignments" ItemsSource="{Binding CompletedRows}"
                             ItemTemplate="{StaticResource AssignmentItem}"
                             EmptyView="Nothing completed yet." />
 

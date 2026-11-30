@@ -27,6 +27,11 @@
                     Command="{Binding LoginCommand}"
                     HorizontalOptions="Fill" />
 
+            <Button x:Name="PushEnrollmentButton"
+                    Text="Copy push registration token"
+                    IsVisible="False"
+                    Clicked="OnCopyPushToken" />
+
             <ActivityIndicator IsRunning="{Binding IsBusy}"
                                IsVisible="{Binding IsBusy}"
                                HorizontalOptions="Center" />

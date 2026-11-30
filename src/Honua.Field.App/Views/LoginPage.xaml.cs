@@ -29,6 +29,9 @@ public partial class LoginPage : ContentPage
         _manager = manager ?? throw new ArgumentNullException(nameof(manager));
         ArgumentNullException.ThrowIfNull(httpClientFactory);
         InitializeComponent();
+#if HONUA_ANDROID_FCM
+        PushEnrollmentButton.IsVisible = true;
+#endif
 
         // Exchange credentials for a short-lived bearer token at the server's token
         // endpoint; the AuthHeaderHandler then presents that token (not the password).
@@ -78,5 +81,35 @@ public partial class LoginPage : ContentPage
             _viewModel.NotifySessionExpired();
             SignedInLabel.Text = string.Empty;
         });
+    }
+
+    private async void OnCopyPushToken(object? sender, EventArgs e)
+    {
+#if HONUA_ANDROID_FCM
+        PushEnrollmentButton.IsEnabled = false;
+        try
+        {
+            if (OperatingSystem.IsAndroidVersionAtLeast(33) &&
+                await Permissions.RequestAsync<Permissions.PostNotifications>() != PermissionStatus.Granted)
+            {
+                await DisplayAlertAsync("Field updates", "Allow notifications in Android settings to receive Field updates.", "OK");
+                return;
+            }
+
+            var token = await PushRegistration.GetTokenAsync();
+            await Clipboard.Default.SetTextAsync(token);
+            await DisplayAlertAsync("Field updates", "Registration token copied. Share it only with your push administrator.", "OK");
+        }
+        catch (Exception)
+        {
+            await DisplayAlertAsync("Field updates", "Registration is unavailable. Check your connection and Google Play services, then try again.", "OK");
+        }
+        finally
+        {
+            PushEnrollmentButton.IsEnabled = true;
+        }
+#else
+        await Task.CompletedTask;
+#endif
     }
 }

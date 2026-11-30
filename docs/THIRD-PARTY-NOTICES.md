@@ -26,6 +26,7 @@ The .NET package table is verified against `Directory.Packages.props` and `src/*
 | Plugin.Maui.Audio | 4.0.0 | MIT | https://github.com/jfversluis/Plugin.Maui.Audio |
 | SkiaSharp | 4.156.1 | MIT | https://go.microsoft.com/fwlink/?linkid=868515 |
 | SQLitePCLRaw.bundle_e_sqlcipher | 2.1.11 | Apache-2.0 | https://github.com/ericsink/SQLitePCL.raw |
+| Xamarin.Firebase.Messaging (optional Android push) | 125.1.3 | MIT AND Apache-2.0 | https://github.com/dotnet/android-libraries |
 | Xamarin.AndroidX.Work.Runtime | 2.11.2.1 | MIT AND Apache-2.0 | https://github.com/dotnet/android-libraries |
 | ZXing.Net | 0.16.11 | Apache-2.0 | https://github.com/micjahn/ZXing.Net/ |
 <!-- nuget-table:end -->

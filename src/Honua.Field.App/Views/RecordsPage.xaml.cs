@@ -55,6 +55,18 @@ public partial class RecordsPage : ContentPage
         BindingContext = new RecordBoxViewModel(_book.All, _ordinaryReplay.CanReplay);
     }
 
+#if HONUA_ANDROID_FCM
+    internal async Task ShowRecordAsync(string id)
+    {
+        await _book.InitializeAsync();
+        if (_book.All.Any(entry => entry.Record.RecordId == id))
+        {
+            var history = new RecordHistoryViewModel(_historyStore, id);
+            await Navigation.PushAsync(new RecordHistoryPage(history));
+        }
+    }
+#endif
+
     private Task<bool> ConfirmLegacyOwnerAsync(string title, string action)
     {
         var account = _sessionStore.Current?.UserId ?? (string.IsNullOrEmpty(_sessionStore.FallbackApiKey)

@@ -54,10 +54,21 @@ public sealed class SecureStorageSessionPersistence : ISessionPersistence
         return SecureStorage.Default.SetAsync(KeyName, json);
     }
 
+#if HONUA_ANDROID_FCM
+    /// <inheritdoc />
+    public async Task ClearAsync(CancellationToken cancellationToken = default)
+    {
+        // Invalidate the saved session before attempting removal. A failed remove
+        // must not revive the signed-out account when a push starts a new process.
+        await SecureStorage.Default.SetAsync(KeyName, "signed-out").ConfigureAwait(false);
+        SecureStorage.Default.Remove(KeyName);
+    }
+#else
     /// <inheritdoc />
     public Task ClearAsync(CancellationToken cancellationToken = default)
     {
         SecureStorage.Default.Remove(KeyName);
         return Task.CompletedTask;
     }
+#endif
 }

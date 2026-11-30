@@ -29,5 +29,5 @@ jobs:
           npm install --prefix "$test_dir" --no-save --ignore-scripts playwright@1.65.0
           "$test_dir/node_modules/.bin/playwright" install --with-deps chromium
 
-      - name: Run offline request regression
-        run: NODE_PATH="$RUNNER_TEMP/today-playwright/node_modules" node docs/verification/today/request-regression.cjs
+      - name: Run offline inspection and request regression
+        run: NODE_PATH="$RUNNER_TEMP/today-playwright/node_modules" node docs/verification/today/prototype-regression.cjs

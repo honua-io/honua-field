@@ -33,7 +33,7 @@ Run from the repository root with Node.js and npm. Install Playwright and Chromi
 today_test_dir="$(mktemp -d)"
 npm install --prefix "$today_test_dir" --no-save playwright@1.65.0
 "$today_test_dir/node_modules/.bin/playwright" install chromium
-NODE_PATH="$today_test_dir/node_modules" node docs/verification/today/request-regression.cjs
+NODE_PATH="$today_test_dir/node_modules" node docs/verification/today/prototype-regression.cjs
 ```
 
-The regression runs both delivery scenarios at phone and tablet widths. It verifies draft and evidence persistence, a reload after a lost acknowledgement, receipt identity after reconnect and subsequent reload, and the absence of duplicate receipts. The runner serves the checked-in files to Chromium directly and uses simulated delivery.
+The regression runs the inspection walkthrough and both request delivery scenarios at phone and tablet widths. It checks priority and route order, asset history, draft recovery, receipt identity across reload and retry, and evidence retention when a task is reassigned. The same asset can receive a separate work request while its original inspection stays available for review. The runner serves the checked-in files to Chromium directly and uses simulated delivery.

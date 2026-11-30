@@ -2,7 +2,7 @@
 # Copyright (c) Honua Geo Inc.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Check source and optionally built artifacts against the installed app identity."""
+"""Check source and built artifacts for upgrade identity and Android camera visibility."""
 
 import argparse
 from pathlib import Path
@@ -62,12 +62,30 @@ def check_source():
             require(value in source, f"Upgrade value {value} missing from {path.relative_to(ROOT)}")
 
 
+def check_android_camera_visibility(aapt2, apk):
+    manifest = subprocess.check_output(
+        [aapt2, "dump", "xmltree", "--file", "AndroidManifest.xml", apk], text=True
+    )
+    # The merged manifest must expose the camera intent to Android's package manager.
+    queries = re.findall(r"^( +)E: queries \(line=\d+\)\n((?:\1 +[^\n]*\n)*)", manifest, re.M)
+    camera_intent = (
+        r"^ +E: intent \(line=\d+\)\n"
+        r" +E: action \(line=\d+\)\n"
+        r' +A: http://schemas\.android\.com/apk/res/android:name\([^)]*\)="android\.media\.action\.IMAGE_CAPTURE"'
+    )
+    require(
+        any(re.search(camera_intent, block, re.M) for _, block in queries),
+        "Built Android manifest lacks the IMAGE_CAPTURE package visibility query",
+    )
+
+
 def check_android(args):
     result = badging(args.aapt2, args.apk)
     package = re.search(r"^package: name='([^']+)' versionCode='(\d+)'", result, re.M)
     require(package and package[1] == APP_ID, "Built Android application ID changed")
     require(f"application-label:'{APP_TITLE}'" in result, "Built Android launcher title changed")
     require(f"launchable-activity: name='{ANDROID_LAUNCHER}'" in result, "Built Android launcher component changed")
+    check_android_camera_visibility(args.aapt2, args.apk)
     prior_version = LEGACY_VERSION
     if args.previous_apk:
         prior = re.search(

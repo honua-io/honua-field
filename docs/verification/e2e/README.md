@@ -107,6 +107,22 @@ The [background Outbox gate](../../../scripts/e2e/run-background-outbox-android.
 
 The `background-outbox/background-readback.json` artifact includes the recorded GPS point, media checksums and native Geo gRPC request counts. The gate checks for duplicate features and attachments after Field opens again.
 
+On a physical Google Pixel 8 running Android 15 in AWS Device Farm, the trunk Release APK reported camera capture was unavailable. The signed arm64 Debug APK with the Android camera intent visibility query opened Google Camera and saved a JPEG. The same offline inspection included a drawn PNG signature and a location returned by Android's native location API. Device Farm's controller held mock-location permission and the device denied provider inspection. Genuine GNSS remains unverified. [Physical device readback](background-outbox-android-physical.json)
+
+For the physical retest, install the Debug APK on a disposable device and configure the seeded Server and Android Outbox override as in the background Outbox gate. Use a unique site name, put the device in airplane mode, turn off Wi-Fi and check that `adb shell ip route` is empty. In Sample Inspection Demo, enter a site name and status, choose **Add photo → Take photo**, save a signature, capture location and submit. Check **Outbox 1** in Sync and query the fixture by site name to confirm zero matches. Extract Field's original JPEG and PNG from `files/media` with `adb exec-out run-as io.honua.collect cat <path>` for the byte comparison.
+
+Keep Settings visible and end the Field process with `adb shell am kill io.honua.collect`. On this run, that command left the process alive, so the Debug APK allowed Android's same-UID process signal. Check that `pidof io.honua.collect` returns no PID before turning airplane mode off and enabling Wi-Fi.
+
+```bash
+adb shell input keyevent KEYCODE_HOME
+adb shell am start -W -a android.settings.SETTINGS
+adb shell 'pid=$(pidof io.honua.collect); if [ -n "$pid" ]; then run-as io.honua.collect kill -9 "$pid"; fi'
+adb shell 'pidof io.honua.collect || true'
+adb shell 'cmd connectivity airplane-mode disable; svc wifi enable'
+```
+
+With Settings still visible, reuse the gate's `fixture_readback` to compare the stored geometry with the location shown in Field and both downloaded attachments with the saved device files. Use `verify_transport` against the fixture log from the capture start to check the exact native edit and upload counts. Open Field only after those checks, verify **Sent 1**, and repeat readback to check that the feature and attachment IDs and bytes stay the same.
+
 ### Switching servers with ordinary inspections queued
 
 The [Android replay scope gate](../../../scripts/e2e/run-ordinary-scope-android.py) captures a feature offline, restarts Field against a second reachable server address and attempts sync. It repeats the check with a photo inspection added to the queue. Both addresses serve the same fixture data and accept the same worker credential, so a misdirected write would succeed. The gate checks the server log for feature and attachment writes and independently queries the fixture for both captures.

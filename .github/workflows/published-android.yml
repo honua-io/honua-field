@@ -154,6 +154,7 @@ jobs:
           "$RUNNER_TEMP/field-native-upload-venv/bin/python" scripts/e2e/test-native-upload-fault.py
           "$RUNNER_TEMP/field-native-upload-venv/bin/python" scripts/e2e/test-run-ordinary-photo-android.py
           "$RUNNER_TEMP/field-native-upload-venv/bin/python" scripts/e2e/test-run-ordinary-scope-android.py
+          "$RUNNER_TEMP/field-native-upload-venv/bin/python" scripts/e2e/test-run-installed-android-upgrade.py
           printf 'HONUA_E2E_UPLOAD_PYTHON=%s/field-native-upload-venv/bin/python\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Enable emulator hardware acceleration
         run: sudo chmod a+rw /dev/kvm

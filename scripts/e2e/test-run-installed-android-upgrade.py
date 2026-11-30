@@ -64,3 +64,7 @@ class AndroidSystemDialogTests(unittest.TestCase):
                      hierarchy("System UI isn't responding", action="")):
             self.assertFalse(self.device.recover_system_anr(root))
         self.device.shell.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

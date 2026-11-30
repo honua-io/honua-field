@@ -1,49 +1,49 @@
 # Android push pilot
 
-Build Field with the Android client configuration for the Firebase project that will send pilot messages. Register the existing Android package `io.honua.collect` in that project, download its `google-services.json`, and keep it outside the checkout. Leave `FieldFirebaseConfig` unset to build Field without Firebase.
+Register the existing Android package `io.honua.collect` in the pilot Firebase project. Download its Android client configuration, `google-services.json`, and keep it outside the checkout. Leave `FieldFirebaseConfig` unset to build Field without Firebase.
 
 ```sh
 dotnet build src/Honua.Field.App/Honua.Field.App.csproj -f net11.0-android \
   -p:FieldFirebaseConfig=/absolute/path/to/google-services.json
 ```
 
-Use a phone with Google Play services. In Field, open **Account** and tap **Copy push registration token**. Allow notifications when Android asks. Transfer the copied token to the pilot operator over the approved private channel. The token identifies this installation. Keep the test device and token dedicated to the pilot, copy the current token again after reinstalling or clearing app data, and remove it from the operator's recipient list when the pilot ends. Field has no account-based token registration service. Restrict Firebase project sender access and keep service-account credentials on the sender.
+Use a phone with Google Play services. Sign in to the pilot account, open **Account**, and tap **Copy push registration token**. Allow notifications when Android asks. Transfer the token and the intended account mapping to the pilot operator through the approved private channel. The sender must use the account identifier from the Field sign-in session, preserving case. The token identifies the installation and can change. Copy it again after reinstalling or clearing app data, and remove it from the sender's recipient list at the end of the pilot. Field has no automatic enrollment or token rotation service. Restrict Firebase sender access and keep its credentials on the sender.
 
 ## Message contract
 
-Use FCM HTTP v1 to send a **data-only** message to the pilot device token. Each value in `data` is a string. Use a short, generic title and body suitable for a notification. Keep sensitive record data inside Field.
+Use FCM HTTP v1 to send a data-only message to the pilot token. Omit the FCM `notification` block so Android does not display a notification before Field checks the active account. Each `data` value is a string. `accountId` and `kind` are required. Field supplies generic notification text and discards messages for a different, expired, or missing session.
 
-| `kind` | Optional entity field | Opens |
+| `kind` | Entity field | Opens |
 | --- | --- | --- |
-| `NewAssignment` | `assignmentId` | Inbox, scrolling to a matching assignment when available |
-| `AssignmentUpdated` | `assignmentId` | Inbox, scrolling to a matching assignment when available |
-| `RecordRejected` | `recordId` | Locally available record history, or Records if the ID is absent locally |
+| `NewAssignment` | | Inbox |
+| `AssignmentUpdated` | | Inbox |
+| `RecordRejected` | `recordId` required for navigation | Read-only local edit history for an owned record on the current server |
 | `SyncCompleted` | | Sync |
 | `Message` | | Inbox |
 
-`kind` and `title` are required. `body` is optional. A missing or blank ID on an assignment or record event routes to Inbox. Field's demo Inbox only contains bundled assignments. Delivery does not fetch an assignment or change any workflow state.
+Inbox currently displays bundled demo assignments. A push does not fetch or select an assignment or modify workflow state. Field rechecks the session on tap. If a rejected record is absent, lacks saved ownership, or belongs to another account or server, Field skips navigation.
 
 ```json
 {
   "message": {
     "token": "<pilot registration token>",
     "data": {
-      "kind": "SyncCompleted",
-      "title": "Field sync complete",
-      "body": "Open Field to see sync status."
+      "accountId": "<Field account identifier>",
+      "kind": "SyncCompleted"
     }
   }
 }
 ```
 
-Use elevated Android priority only for time-sensitive, user-visible events. Messages can be delayed by Android battery policy or disabled by notification settings. Relaunch the app after force-stopping it before testing delivery.
+Set the Android message TTL to the event's useful delivery window. Use elevated priority only for time-sensitive, user-visible events. Android battery policy or notification settings can delay or suppress delivery. Relaunch Field after force-stopping it before testing.
 
 ## Verify on a device
 
-1. Build and install with the real pilot configuration. Open Field and register the test device as above.
-2. Send a sync event with Field open. Confirm Field posts a notification and opens Sync on tap.
-3. Repeat with Field in the background and after removing it from Recents. Confirm taps still open Sync.
-4. Send a message, an assignment event with a locally known ID, and a record-rejection event with a locally known ID. Verify Inbox, the matching assignment row, and record history respectively.
-5. Disable notifications and confirm new messages do not produce system notifications. Re-enable them from Android settings.
+1. Install the configured build and enroll a pilot device as above.
+2. Send a sync event to the signed-in account with Field open. Confirm Field shows a generic notification and opens Sync on tap.
+3. Repeat in the background and after removing Field from Recents. Confirm each tap opens Sync.
+4. Send a message and an assignment event. Confirm both open Inbox. Send a rejection referencing an owned local record and confirm it opens read-only history. Repeat with absent, ownerless, and other-account records and confirm no navigation.
+5. While signed in as account A, send an event for account B and confirm no notification appears. Leave an account A notification pending, switch to B, and confirm tapping it reveals no account A details. While viewing account A history opened via a push, switch accounts and confirm the previous history disappears.
+6. Disable notifications and confirm new pushes do not produce system notifications. Re-enable notifications from Android settings.
 
-CI uses synthetic project metadata to build the Firebase-enabled APK. An operator with a real Firebase project, target device, and sender authorization must complete the delivery check. See [Android FCM receive behavior](https://firebase.google.com/docs/cloud-messaging/android/receive-messages) and [HTTP v1 send requests](https://firebase.google.com/docs/cloud-messaging/send/v1-api).
+CI uses synthetic configuration to compile the Firebase-enabled APK. Live delivery requires a real Firebase project, an authorized sender, and an enrolled Play Services device. [Android FCM receive behavior](https://firebase.google.com/docs/cloud-messaging/android/receive-messages) · [HTTP v1 send requests](https://firebase.google.com/docs/cloud-messaging/send/v1-api)

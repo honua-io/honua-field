@@ -99,6 +99,9 @@
 	</PropertyGroup>
 
 	<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android' and '$(FieldFirebaseConfig)' != ''">
+		<!-- Match the Fragment and Tracing versions resolved by Firebase for Android. -->
+		<PackageReference Include="Xamarin.AndroidX.Fragment.Ktx" />
+		<PackageReference Include="Xamarin.AndroidX.Tracing.Tracing.Ktx" />
 		<PackageReference Include="Xamarin.Firebase.Messaging" />
 		<GoogleServicesJson Include="$(FieldFirebaseConfig)" />
 	</ItemGroup>

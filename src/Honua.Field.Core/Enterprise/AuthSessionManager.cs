@@ -89,6 +89,11 @@ public sealed class AuthSessionManager
         await _sessionWrites.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (_store.Current is { } current)
+            {
+                return current.IsExpired(Now) ? null : current;
+            }
+
             var saved = await _persistence.LoadAsync(cancellationToken).ConfigureAwait(false);
             if (saved is null)
             {

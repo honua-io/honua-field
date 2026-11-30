@@ -89,6 +89,14 @@ public partial class LoginPage : ContentPage
         PushEnrollmentButton.IsEnabled = false;
         try
         {
+            var sessions = IPlatformApplication.Current!.Services.GetRequiredService<IAuthSessionStore>();
+            var session = sessions.Current;
+            if (session is null || session.IsExpired(DateTimeOffset.UtcNow))
+            {
+                await DisplayAlertAsync("Field updates", "Sign in to enroll this device.", "OK");
+                return;
+            }
+
             if (OperatingSystem.IsAndroidVersionAtLeast(33) &&
                 await Permissions.RequestAsync<Permissions.PostNotifications>() != PermissionStatus.Granted)
             {
@@ -97,6 +105,11 @@ public partial class LoginPage : ContentPage
             }
 
             var token = await PushRegistration.GetTokenAsync();
+            if (!ReferenceEquals(session, sessions.Current) || session.IsExpired(DateTimeOffset.UtcNow))
+            {
+                return;
+            }
+
             await Clipboard.Default.SetTextAsync(token);
             await DisplayAlertAsync("Field updates", "Registration token copied. Share it only with your push administrator.", "OK");
         }

@@ -6,6 +6,8 @@ using Android.App;
 using Android.Content;
 using Android.OS;
 using Firebase.Messaging;
+using Honua.Field.Core.Enterprise;
+using Microsoft.Extensions.DependencyInjection;
 using Honua.Field.Core.Notifications;
 using Honua.Field.Presentation;
 
@@ -19,30 +21,59 @@ public sealed class FieldFirebaseMessagingService : FirebaseMessagingService
 {
     internal const string TargetExtra = "target";
     internal const string EntityExtra = "entity";
+    internal const string AccountExtra = "account";
     private const string ChannelId = "field_updates";
 
-    public override void OnMessageReceived(RemoteMessage message)
+    public override async void OnMessageReceived(RemoteMessage message)
     {
-        if (PushNotificationPayload.Parse(message.Data) is not { } payload ||
-            GetSystemService(NotificationService) is not NotificationManager manager ||
-            !manager.AreNotificationsEnabled())
+        try
         {
-            return;
-        }
+            if (PushNotificationPayload.Parse(message.Data) is not { } payload ||
+                GetSystemService(NotificationService) is not NotificationManager manager ||
+                !manager.AreNotificationsEnabled())
+            {
+                return;
+            }
 
-        var action = PushNotificationRouter.Resolve(payload);
+            var messageId = message.MessageId;
+            var services = IPlatformApplication.Current?.Services;
+            if (services is null)
+            {
+                return;
+            }
+
+            var sessions = services.GetRequiredService<IAuthSessionStore>();
+            if (sessions.Current is null)
+            {
+                await services.GetRequiredService<AuthSessionManager>().RestoreAsync();
+            }
+            if (PushNotificationPayload.IsForAccount(payload.AccountId, sessions.Current, DateTimeOffset.UtcNow))
+            {
+                PostNotification(messageId, payload, manager);
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[Receive push notification] {ex.GetType().Name}");
+        }
+    }
+
+    private void PostNotification(string? receivedMessageId, PushNotificationPayload payload, NotificationManager manager)
+    {
+        var action = PushNotificationRouter.Resolve(payload.Notification);
         using var intent = new Intent(this, typeof(PushTapActivity));
         intent.PutExtra(TargetExtra, (int)action.Target);
         intent.PutExtra(EntityExtra, action.EntityId);
+        intent.PutExtra(AccountExtra, payload.AccountId);
 
         // A distinct URI prevents Android from reusing the tap intent for another notification.
-        var messageId = message.MessageId ?? Guid.NewGuid().ToString("N");
+        var messageId = receivedMessageId ?? Guid.NewGuid().ToString("N");
         intent.SetData(global::Android.Net.Uri.FromParts("field-notification", messageId, null));
         using var tap = PendingIntent.GetActivity(this, 0, intent, PendingIntentFlags.Immutable);
         using var builder = CreateBuilder(manager);
         using var notification = builder.SetSmallIcon(Resource.Drawable.ic_field_notification)
-            .SetContentTitle(payload.Title)
-            .SetContentText(payload.Body)
+            .SetContentTitle(payload.Notification.Title)
+            .SetContentText(payload.Notification.Body)
             .SetContentIntent(tap)
             .SetVisibility(NotificationVisibility.Private)
             .SetAutoCancel(true)

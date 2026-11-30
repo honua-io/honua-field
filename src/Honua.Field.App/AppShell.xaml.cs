@@ -2,8 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #if HONUA_ANDROID_FCM
+using Honua.Field.App.Services;
 using Honua.Field.App.Views;
+using Honua.Field.Core.Enterprise;
+using Honua.Field.Core.History;
 using Honua.Field.Core.Notifications;
+using Honua.Field.Core.Storage;
+using Honua.Field.Presentation;
+using Honua.Field.Presentation.History;
+using Microsoft.Extensions.DependencyInjection;
 #endif
 
 namespace Honua.Field.App;
@@ -36,27 +43,16 @@ public partial class AppShell : Shell
 		_openingNotification = true;
 		try
 		{
-			while (PushTapActivity.PendingAction is { } action)
+			while (PushTapActivity.PendingAction is { } pending)
 			{
 				PushTapActivity.PendingAction = null;
-				var route = action.Target switch
+				try
 				{
-					NotificationTarget.Record => "//records",
-					NotificationTarget.SyncCenter => "//sync",
-					_ => "//inbox"
-				};
-				await GoToAsync(route);
-				if (action.EntityId is { } id)
+					await OpenPushAsync(pending.AccountId, pending.Action);
+				}
+				catch (Exception ex)
 				{
-					switch (CurrentPage)
-					{
-						case InboxPage inbox when action.Target == NotificationTarget.Assignment:
-							inbox.ShowAssignment(id);
-							break;
-						case RecordsPage records when action.Target == NotificationTarget.Record:
-							await records.ShowRecordAsync(id);
-							break;
-					}
+					System.Diagnostics.Debug.WriteLine($"[Open push notification] {ex.GetType().Name}");
 				}
 			}
 		}
@@ -64,6 +60,54 @@ public partial class AppShell : Shell
 		{
 			_openingNotification = false;
 		}
+	}
+
+	private async Task OpenPushAsync(string accountId, NotificationAction action)
+	{
+		var services = IPlatformApplication.Current!.Services;
+		var sessions = services.GetRequiredService<IAuthSessionStore>();
+		if (sessions.Current is null)
+		{
+			await services.GetRequiredService<AuthSessionManager>().RestoreAsync();
+		}
+
+		var session = sessions.Current;
+		bool IsCurrentAccount() =>
+			PushNotificationPayload.IsForAccount(accountId, sessions.Current, DateTimeOffset.UtcNow);
+
+		if (!IsCurrentAccount())
+		{
+			return;
+		}
+
+		if (action.Target != NotificationTarget.Record)
+		{
+			await GoToAsync(action.Target == NotificationTarget.SyncCenter ? "//sync" : "//inbox");
+			return;
+		}
+
+		var book = services.GetRequiredService<RecordBook>();
+		await book.InitializeAsync();
+		var settings = services.GetRequiredService<AppSettings>();
+		var entry = book.All.FirstOrDefault(item => item.Record.RecordId == action.EntityId);
+		if (entry is null || !IsCurrentAccount())
+		{
+			return;
+		}
+
+		var principal = AuthHeaderHandler.CaptureIdentifiedReplayPrincipal(sessions);
+		var target = settings.GetRelatedTarget(entry.Record.FormId) ?? settings.Target;
+		if (!ReferenceEquals(session, sessions.Current) ||
+			!PushNotificationPayload.CanOpenRecord(entry, principal, settings.BaseUri, target,
+				settings.GrpcDevelopmentBaseAddress?.AbsoluteUri))
+		{
+			return;
+		}
+
+		var history = new RecordHistoryViewModel(services.GetRequiredService<IRecordHistoryStore>(), entry.Record.RecordId);
+		var page = new RecordHistoryPage(history);
+		page.RestrictToPushAccount(sessions, IsCurrentAccount);
+		await Navigation.PushAsync(page);
 	}
 #endif
 }

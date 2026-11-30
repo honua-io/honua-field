@@ -62,20 +62,6 @@ public partial class InboxPage : ContentPage
         BindingContext = _viewModel;
     }
 
-#if HONUA_ANDROID_FCM
-    internal void ShowAssignment(string id)
-    {
-        if (_viewModel?.OpenRows.FirstOrDefault(row => row.AssignmentId == id) is { } open)
-        {
-            OpenAssignments.ScrollTo(open, position: ScrollToPosition.Center);
-        }
-        else if (_viewModel?.CompletedRows.FirstOrDefault(row => row.AssignmentId == id) is { } completed)
-        {
-            CompletedAssignments.ScrollTo(completed, position: ScrollToPosition.Center);
-        }
-    }
-#endif
-
     private void OnAssignmentSelected(object? sender, SelectionChangedEventArgs e)
     {
         if (e.CurrentSelection.FirstOrDefault() is AssignmentRowViewModel row)

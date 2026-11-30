@@ -1,7 +1,12 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using Honua.Field.Core.Enterprise;
+using Honua.Field.Core.Forms;
 using Honua.Field.Core.Notifications;
+using Honua.Field.Core.Records;
+using Honua.Field.Core.Sync;
+using Honua.Sdk.Field.Records;
 using Honua.Field.Presentation;
 
 namespace Honua.Field.Presentation.Tests.Notifications;
@@ -21,27 +26,74 @@ public sealed class PushNotificationPayloadTests
         var payload = PushNotificationPayload.Parse(new Dictionary<string, string>
         {
             ["kind"] = kind,
-            ["title"] = "Field update",
-            ["body"] = "Open Field for details.",
+            ["accountId"] = "pilot-a",
+            ["title"] = "Sensitive sender text",
+            ["body"] = "Another person’s record details.",
             [entityKey] = id ?? "irrelevant"
         });
 
         Assert.NotNull(payload);
-        Assert.Equal("Field update", payload.Title);
-        Assert.Equal("Open Field for details.", payload.Body);
-        Assert.Equal(new NotificationAction(target, id), PushNotificationRouter.Resolve(payload));
+        Assert.Equal("pilot-a", payload.AccountId);
+        Assert.Equal("Honua Field", payload.Notification.Title);
+        Assert.Equal("Open Field to view an update.", payload.Notification.Body);
+        Assert.Equal(new NotificationAction(target, id), PushNotificationRouter.Resolve(payload.Notification));
     }
 
     [Theory]
-    [InlineData("unknown", "Field update")]
-    [InlineData("0", "Field update")]
+    [InlineData("unknown", "pilot-a")]
+    [InlineData("0", "pilot-a")]
     [InlineData("Message", " ")]
-    public void InvalidPushIsDropped(string kind, string title)
+    [InlineData("Message", null)]
+    public void InvalidPushIsDropped(string kind, string? accountId)
     {
-        Assert.Null(PushNotificationPayload.Parse(new Dictionary<string, string>
+        var data = new Dictionary<string, string> { ["kind"] = kind };
+        if (accountId is not null)
         {
-            ["kind"] = kind,
-            ["title"] = title
-        }));
+            data["accountId"] = accountId;
+        }
+
+        Assert.Null(PushNotificationPayload.Parse(data));
+    }
+
+    [Fact]
+    public void CurrentAccountMustMatchAndBeUnexpired()
+    {
+        var now = new DateTimeOffset(2026, 10, 13, 12, 0, 0, TimeSpan.Zero);
+        var session = new AuthSession { UserId = "pilot-a", AccessToken = "test-token", ExpiresAtUtc = now.AddMinutes(1) };
+
+        Assert.True(PushNotificationPayload.IsForAccount("pilot-a", session, now));
+        Assert.False(PushNotificationPayload.IsForAccount("pilot-a", null, now));
+        Assert.False(PushNotificationPayload.IsForAccount("pilot-a", session with { UserId = "pilot-b" }, now));
+        Assert.False(PushNotificationPayload.IsForAccount("PILOT-A", session, now));
+        Assert.False(PushNotificationPayload.IsForAccount("pilot-a", session, session.ExpiresAtUtc));
+    }
+
+    [Theory]
+    [InlineData("ordinary")]
+    [InlineData("submission")]
+    [InlineData("draft")]
+    [InlineData("legacy")]
+    public void RecordCanOpenOnlyForOriginalAccountAndServer(string recordType)
+    {
+        var baseUri = new Uri("https://pilot.example.test/");
+        var target = new GeoServicesTarget(baseUri.AbsoluteUri, "inspections", 1);
+        const string owner = "account:pilot-a";
+        var entry = new FieldRecordEntry(new FieldRecord { FormId = "form", RecordId = "record" })
+        {
+            OrdinaryReplayScope = recordType == "ordinary" ? new(target, owner) : null,
+            PublishedSubmission = recordType == "submission"
+                ? new PublishedFormSubmission("form", "{}", [], baseUri.AbsoluteUri) { ReplayPrincipal = owner }
+                : null,
+            PublishedDraft = recordType == "draft"
+                ? new PublishedFormDraft("form", "record", baseUri.AbsoluteUri, "{}", "{}") { ReplayPrincipal = owner }
+                : null,
+        };
+        var otherServer = new Uri("https://other.example.test/");
+        var otherTarget = new GeoServicesTarget(otherServer.AbsoluteUri, "inspections", 1);
+
+        Assert.Equal(recordType != "legacy", PushNotificationPayload.CanOpenRecord(entry, owner, baseUri, target, null));
+        Assert.False(PushNotificationPayload.CanOpenRecord(entry, null, baseUri, target, null));
+        Assert.False(PushNotificationPayload.CanOpenRecord(entry, "account:pilot-b", baseUri, target, null));
+        Assert.False(PushNotificationPayload.CanOpenRecord(entry, owner, otherServer, otherTarget, null));
     }
 }

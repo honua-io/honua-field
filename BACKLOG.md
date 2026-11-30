@@ -108,17 +108,17 @@ creates a Deficiency row with its own validated fields), the live error summary,
 and Submit gated on validity. See `docs/verification/README.md` for the exact
 build/run commands.
 
-What still needs a physical device (not an emulator) is the **native hardware
-widget plumbing**: real camera/microphone capture, signature/sketch ink
-surfaces, the live map control, external GNSS (G5), sensors (I1–I3), AR (G6),
-and image compression (C8). The form/validation/visibility/repeat/sync logic is
-proven; these are device-sensor integrations.
+Since that emulator baseline, a physical Pixel 8 has captured a camera photo,
+ink signature and Android location offline, then synchronized the feature and
+both original files in the background. Physical iPhone tests also cover video,
+audio and annotated photos. Satellite fix provenance and external GNSS
+qualification remain open. [Android readback](docs/verification/e2e/background-outbox-android-physical.json) · [iPhone capture](https://github.com/honua-io/honua-field/issues/126#issuecomment-7236873292)
 
 > Note: enabling the emulator required granting `/dev/kvm` access (done via the
 > Docker daemon since the user isn't in the `kvm` group); this is a host
 > permission change that reverts on reboot.
 
-## 1. Data capture UX (biggest gap — SDK has field types + metadata, no widgets)
+## 1. Data capture UX
 
 | # | Item | Status | Owner |
 |---|---|---|---|
@@ -140,9 +140,9 @@ proven; these are device-sensor integrations.
 | G2 | Line/polygon drawing UI (vertex edit and undo, [Android phone and tablet](docs/verification/e2e/README.md#published-xlsform-android-gate)) | 🧱✅ | field |
 | G3 | GPS streaming/averaging for vertices | ✅ Device GPS point verified on an Android emulator with injected fixes. Physical receiver accuracy remains open. [Test procedure](docs/verification/e2e/README.md#published-xlsform-android-gate) | field + mobile |
 | G4 | Embedded 2D map rendering surface (OSM tiles, no API key) | 🧱✅ | field |
-| G5 | External high-accuracy GNSS receivers (Bluetooth) | ❌ | mobile |
+| G5 | External high-accuracy GNSS receivers (Bluetooth) | 🧱 Core assembles NMEA GGA, GST and RMC fixes. Bluetooth transport, capture UI and a surveyed control-point test remain open. [Receiver gate](https://github.com/honua-io/honua-field/issues/36) | mobile (transport), field (capture) |
 | G6 | On-device AR scene anchoring (physical device) | 🧩 | field |
-| G7 | Snap-to-feature / topology assist | 🧱✅ Offline snapping to saved inspection points in the Field Geometry editor ([installed Android verification](docs/verification/e2e/README.md#published-xlsform-android-gate)). Snapping to downloaded features and edges, and topology assistance, remain open in [#223](https://github.com/honua-io/honua-field/issues/223). | field (Geometry UI and cached records), sdk (spatial snapping) |
+| G7 | Snap-to-feature / topology assist | 🧱✅ The Geometry editor snaps to saved inspection points and downloaded vertices and edges offline. Installed Android phone and tablet checks cover restart, drag, Undo and exported coordinates. [Device checks](https://github.com/honua-io/honua-field/pull/237) · [Topology assistance and other capture screens](https://github.com/honua-io/honua-field/issues/223) | field (Geometry UI and cache), sdk (spatial snapping) |
 
 ## 3. Forms & authoring
 
@@ -159,10 +159,10 @@ proven; these are device-sensor integrations.
 
 | # | Item | Status | Owner |
 |---|---|---|---|
-| S1 | Manual conflict-review UI (ManualReview strategy is built, no UI) | 🧱 | field |
-| S2 | Selective / partial sync (per-layer; spatial extent in layer CRS, attribute where, date/age, explicit selection) | 🧱✅ | field |
-| S3 | Sync status center / per-record sync state UX | 🧱 | field |
-| S4 | Outbox / Sent / Drafts boxes | 🧱 | field |
+| S1 | Manual conflict-review UI | 🧱✅ Workers can compare fields and save their chosen values. The two-installed-client replica test remains open. [Review screen](docs/verification/followups/README.md) · [Replica gate](https://github.com/honua-io/honua-field/issues/4) | field |
+| S2 | Selective feature sync | 🧱 Core plans layer, spatial extent, attribute, age and explicit selection filters. Applying the plan to a worker’s device download remains open. [Sync scope](https://github.com/honua-io/honua-field/issues/4) | field |
+| S3 | Per-record sync status | 🧱✅ Records and Sync show queued, sent and rejected items. [Installed Android checks](docs/verification/e2e/README.md) | field |
+| S4 | Drafts / Outbox / Sent | 🧱✅ Workers can reopen drafts, recover queued inspections and inspect sent records. [Installed Android checks](docs/verification/e2e/README.md) | field |
 
 ## 5. Reporting & exports
 

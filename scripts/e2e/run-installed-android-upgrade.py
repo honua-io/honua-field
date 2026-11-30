@@ -23,11 +23,16 @@ from pathlib import Path
 
 PACKAGE = "io.honua.collect"
 OUTBOX_RECORD = re.compile(r"[0-9a-f]{32}")
+EMULATOR_ANR_TITLES = {
+    "Pixel Launcher isn't responding",
+    "System UI isn't responding",
+}
 
 
 class Android:
     def __init__(self, adb, serial):
         self.command = [adb, "-s", serial]
+        self.recovered_system_anr = False
         self.xml_path = f"/data/local/tmp/honua-upgrade-{uuid.uuid4().hex}.xml"
 
     def adb(self, *args):
@@ -81,6 +86,9 @@ class Android:
                     continue
                 root = ET.fromstring(self.adb("exec-out", "cat", self.xml_path))
                 failures["valid"] += 1
+                if self.recover_system_anr(root):
+                    time.sleep(1)
+                    continue
                 result = predicate(root)
                 if result is not None:
                     return result
@@ -93,6 +101,28 @@ class Android:
                     failures["adbError"] += 1
             time.sleep(0.5)
         raise RuntimeError(f"Screen never showed {description}. UI hierarchy attempts: {failures}")
+
+    def recover_system_anr(self, root):
+        # Require Android's ANR control and title in the same system window.
+        # Other dialogs, particularly a Field ANR, must still fail the gate.
+        system_nodes = [node for node in root.iter("node") if node.get("package") == "android"]
+        action = next((node for node in system_nodes if
+                       node.get("resource-id") == "android:id/aerr_wait"), None)
+        if action is None:
+            return False
+        title = next((node.get("text", "") for node in system_nodes if
+                      node.get("resource-id") == "android:id/alertTitle"), "")
+        if title not in EMULATOR_ANR_TITLES:
+            raise RuntimeError(f"Unexpected Android ANR: {title or 'unknown process'}")
+        if self.recovered_system_anr:
+            raise RuntimeError(f"Repeated Android emulator ANR: {title}")
+        if self.shell("getprop", "ro.kernel.qemu") != "1":
+            raise RuntimeError(f"Android ANR on a physical device: {title}")
+        left, top, right, bottom = self.bounds(action)
+        print(f"Waiting once for Android emulator system process: {title}", flush=True)
+        self.shell("input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+        self.recovered_system_anr = True
+        return True
 
     def element(self, text=None, *, kind=None):
         def find(root):

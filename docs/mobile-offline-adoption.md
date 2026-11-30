@@ -210,7 +210,20 @@ stay on the device and their record data can be exported as CSV or GeoJSON.
 Use the previous and candidate builds of `io.honua.collect` (the installed app is named Honua Field). Back up any existing field data and use a dedicated test account. Install the previous build, populate the baseline in step 1, and install the candidate over it with the app closed.
 
 - **Android.** Use `apksigner verify --print-certs` on both APKs and confirm the signer matches. Install the candidate with `adb -s "$ANDROID_SERIAL" install -r "$CANDIDATE_APK"`. Independently generated CI debug keys can differ. For a debug upgrade, build both APKs with the same keystore.
-- **iPhone.** Use device builds signed for the same team and app identifier and provisioned for the founder’s phone. On a paired development Mac, extract the candidate IPA with `ditto -x -k "$CANDIDATE_IPA" "$EXTRACT_DIR"` into a new directory. Install the extracted app with `xcrun devicectl device install app --device "$DEVICE" "$EXTRACT_DIR"/Payload/*.app`. Simulator IPAs run only on simulator targets.
+- **iPhone.** Use device builds signed for the same team and app identifier and provisioned for the founder’s phone. On a paired development Mac, run the preflight below, then extract the candidate IPA with `ditto -x -k "$CANDIDATE_IPA" "$EXTRACT_DIR"` into a new directory. Install the extracted app with `xcrun devicectl device install app --device "$DEVICE" "$EXTRACT_DIR"/Payload/*.app`. Simulator IPAs run only on simulator targets.
+
+Run the iPhone preflight on macOS with Python 3.11 or later and the two trusted
+developer-signed or ad hoc IPAs. Set `IPHONE_UDID` to the phone’s provisioning
+UDID, available in Xcode’s Devices and Simulators window. Keep it private.
+The report records both builds’ bundle and signing identities, versions and
+IPA hashes. Use the same IPAs for the on-device upgrade and attach the report
+to the completed journey record.
+
+```bash
+python3 scripts/check-upgrade-identity.py \
+  --previous-ipa "$PREVIOUS_IPA" --candidate-ipa "$CANDIDATE_IPA" \
+  --iphone-udid "$IPHONE_UDID" --iphone-report iphone-ipa-preflight.json
+```
 
 Complete steps 2–8 and record the previous and candidate versions, artifact digests, device model, OS, date and receipt IDs. Keep device serials and account credentials private. The [Device Farm smoke](verification/e2e/README.md#aws-device-farm-native-smoke) verifies Records and geometry on the chosen model. The [physical Android upgrade](verification/e2e/README.md#aws-physical-android-in-place-update) checks the installed version, app UID and queued record on one phone before and after updating.
 

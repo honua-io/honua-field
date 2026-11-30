@@ -49,6 +49,39 @@ public class ServerCredentialVerifierTests
         Assert.Contains("client=ip", handler.LastBody);
     }
 
+    private sealed class PilotIdentityHandler(HttpStatusCode profileStatus, string profileBody) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"token":"pilot-bearer"}""") });
+            }
+
+            Assert.Equal("/sharing/rest/community/self?f=json", request.RequestUri!.PathAndQuery);
+            Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+            Assert.Equal("pilot-bearer", request.Headers.Authorization?.Parameter);
+            return Task.FromResult(new HttpResponseMessage(profileStatus) { Content = new StringContent(profileBody) });
+        }
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, """{"id":"server-account"}""", "server-account")]
+    [InlineData(HttpStatusCode.Unauthorized, """{"id":"operator-entered-alias"}""", null)]
+    [InlineData(HttpStatusCode.OK, """{"username":"operator-entered-alias"}""", null)]
+    [InlineData(HttpStatusCode.OK, "invalid JSON", null)]
+    public async Task PilotUsesOnlyCanonicalBearerIdentity(HttpStatusCode status, string body, string? expectedAccount)
+    {
+        using var http = new HttpClient(new PilotIdentityHandler(status, body)) { BaseAddress = new Uri("https://server.example") };
+        var verifier = new ServerCredentialVerifier(http, verifyAccount: true);
+
+        var session = await verifier.VerifyAsync("operator-entered-alias", "password", CancellationToken.None);
+
+        Assert.NotNull(session);
+        Assert.Equal("operator-entered-alias", session.UserId);
+        Assert.Equal(expectedAccount, session.VerifiedAccountId);
+    }
+
     [Fact]
     public async Task An_error_response_returns_null()
     {

@@ -7,11 +7,11 @@ dotnet build src/Honua.Field.App/Honua.Field.App.csproj -f net11.0-android \
   -p:FieldFirebaseConfig=/absolute/path/to/google-services.json
 ```
 
-Use a phone with Google Play services. Sign in to the pilot account. A previous unscoped sign-in or a session saved for a different server requires signing in again. Open **Account**, and tap **Copy push registration token**. Allow notifications when Android asks. Transfer the token and the intended account mapping to the pilot operator through the approved private channel. The sender must use the account identifier from the Field sign-in session, preserving case. The token identifies the installation and can change. Copy it again after reinstalling or clearing app data, and remove it from the sender's recipient list at the end of the pilot. Field has no automatic enrollment or token rotation service. Restrict Firebase sender access and keep its credentials on the sender.
+Use a phone with Google Play services. Sign in to the pilot account. A previous unscoped sign-in or a session saved for a different server requires signing in again. Open **Account**, and tap **Copy push registration token**. Allow notifications when Android asks. Transfer the token and the intended account mapping to the pilot operator through the approved private channel. Use the case-sensitive canonical account identifier shown by Field after copying the token. Field gets it from the bearer-authenticated server profile at `/sharing/rest/community/self`. A server without a verified profile can still accept ordinary sign-ins, while push enrollment and delivery require a verified account. The token identifies the installation and can change. Copy it again after reinstalling or clearing app data, and remove it from the sender's recipient list at the end of the pilot. Field has no automatic enrollment or token rotation service. Restrict Firebase sender access and keep its credentials on the sender.
 
 ## Message contract
 
-Use FCM HTTP v1 to send a data-only message to the pilot token. Omit the FCM `notification` block so Android does not display a notification before Field checks the active account. Each `data` value is a string. `accountId`, `serverBaseUrl`, and `kind` are required. Use the exact configured Field server URL, including any path. Field supplies generic notification text and discards messages for a different server or a different, expired, or missing session.
+Use FCM HTTP v1 to send a data-only message to the pilot token. Omit the FCM `notification` block so Android does not display a notification before Field checks the active account. Each `data` value is a string. `accountId`, `serverBaseUrl`, and `kind` are required. Use the exact configured Field server URL, including any path. Field supplies generic notification text and discards messages for a different server or a different, unverified, expired, or missing session.
 
 | `kind` | Entity field | Opens |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ Use FCM HTTP v1 to send a data-only message to the pilot token. Omit the FCM `no
 | `SyncCompleted` | | Sync |
 | `Message` | | Inbox |
 
-Inbox currently displays bundled demo assignments. A push does not fetch or select an assignment or modify workflow state. Field rechecks the session on tap. If a rejected record is absent, lacks saved ownership, or belongs to another account or server, Field skips navigation.
+Inbox currently displays bundled demo assignments. A push does not fetch or select an assignment or modify workflow state. Field rechecks the session on tap. If a rejected record is absent, lacks verified ownership, or belongs to another account or server, Field skips navigation. Create pilot records after a verified sign-in. Existing records created under an unverified username retain their saved scope and are ineligible for push navigation. Use a dedicated pilot install if the device has pending username-scoped offline work.
 
 ```json
 {

@@ -25,9 +25,11 @@ public sealed record PushNotificationPayload(string AccountId, string ServerBase
         };
         var accountId = GetValueOrDefault(data, "accountId");
         var server = GetValueOrDefault(data, "serverBaseUrl");
+        var recordId = GetValueOrDefault(data, "recordId");
         if (kind is null || string.IsNullOrWhiteSpace(accountId) ||
             !Uri.TryCreate(server, UriKind.Absolute, out var serverUri) ||
-            serverUri.Scheme is not ("https" or "http"))
+            serverUri.Scheme is not ("https" or "http") ||
+            kind == PushNotificationKind.RecordRejected && string.IsNullOrWhiteSpace(recordId))
         {
             return null;
         }
@@ -38,7 +40,7 @@ public sealed record PushNotificationPayload(string AccountId, string ServerBase
             Title = "Honua Field",
             Body = "Open Field to view an update.",
             AssignmentId = GetValueOrDefault(data, "assignmentId"),
-            RecordId = GetValueOrDefault(data, "recordId")
+            RecordId = recordId
         });
     }
 
@@ -49,13 +51,13 @@ public sealed record PushNotificationPayload(string AccountId, string ServerBase
 
     /// <summary>Checks whether the intended account has a live session.</summary>
     public static bool IsForAccount(string accountId, AuthSession? session, DateTimeOffset now) =>
-        session is not null && !session.IsExpired(now) && StringComparer.Ordinal.Equals(accountId, session.UserId);
+        session is not null && !session.IsExpired(now) && StringComparer.Ordinal.Equals(accountId, session.VerifiedAccountId);
 
     /// <summary>Checks whether a record can be opened without falling back to a legacy or anonymous owner.</summary>
     public static bool CanOpenRecord(FieldRecordEntry entry, string? principal, Uri baseUri,
         GeoServicesTarget target, string? nativeBaseUrl)
     {
-        if (string.IsNullOrWhiteSpace(principal))
+        if (principal is null || !principal.StartsWith("verified-account:", StringComparison.Ordinal))
         {
             return false;
         }

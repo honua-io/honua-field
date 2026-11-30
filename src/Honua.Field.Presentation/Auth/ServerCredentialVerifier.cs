@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Net.Http.Headers;
 using System.Text.Json;
 using Honua.Field.Core.Enterprise;
 
@@ -21,15 +22,18 @@ public sealed class ServerCredentialVerifier
 
     private readonly HttpClient _http;
     private readonly string _tokenEndpoint;
+    private readonly bool _verifyAccount;
 
     /// <summary>Creates the verifier.</summary>
     /// <param name="http">HTTP client pointed at the server (base address set).</param>
     /// <param name="tokenEndpoint">The token-issuing endpoint path.</param>
-    public ServerCredentialVerifier(HttpClient http, string tokenEndpoint = DefaultTokenEndpoint)
+    /// <param name="verifyAccount">Resolve the canonical bearer account for the Android push pilot.</param>
+    public ServerCredentialVerifier(HttpClient http, string tokenEndpoint = DefaultTokenEndpoint, bool verifyAccount = false)
     {
         _http = http ?? throw new ArgumentNullException(nameof(http));
         ArgumentException.ThrowIfNullOrWhiteSpace(tokenEndpoint);
         _tokenEndpoint = tokenEndpoint;
+        _verifyAccount = verifyAccount;
     }
 
     /// <summary>A <see cref="CredentialVerifier"/> over this verifier — pass to a <see cref="LoginViewModel"/>.</summary>
@@ -49,7 +53,39 @@ public sealed class ServerCredentialVerifier
 
         using var response = await _http.PostAsync(_tokenEndpoint, form, cancellationToken).ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        return ParseTokenResponse(username, body);
+        var session = ParseTokenResponse(username, body);
+        if (session is null || !_verifyAccount || !response.IsSuccessStatusCode)
+        {
+            return session;
+        }
+
+        return session with { VerifiedAccountId = await ResolveAccountIdAsync(session.AccessToken, cancellationToken).ConfigureAwait(false) };
+    }
+
+    private async Task<string?> ResolveAccountIdAsync(string accessToken, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/sharing/rest/community/self?f=json");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+            return document.RootElement.ValueKind == JsonValueKind.Object &&
+                document.RootElement.TryGetProperty("id", out var id) &&
+                id.ValueKind == JsonValueKind.String &&
+                !string.IsNullOrWhiteSpace(id.GetString()) ? id.GetString() : null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException ||
+            ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     /// <summary>

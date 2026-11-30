@@ -36,7 +36,11 @@ public partial class LoginPage : ContentPage
         // Exchange credentials for a short-lived bearer token at the server's token
         // endpoint; the AuthHeaderHandler then presents that token (not the password).
         var http = httpClientFactory.CreateClient(MauiProgram.TokenHttpClient);
+#if HONUA_ANDROID_FCM
+        var verifier = new ServerCredentialVerifier(http, verifyAccount: true);
+#else
         var verifier = new ServerCredentialVerifier(http);
+#endif
 
         _viewModel = new LoginViewModel(verifier.VerifyAsync);
         _viewModel.Authenticated += OnAuthenticated;
@@ -91,9 +95,9 @@ public partial class LoginPage : ContentPage
         {
             var sessions = IPlatformApplication.Current!.Services.GetRequiredService<IAuthSessionStore>();
             var session = sessions.Current;
-            if (session is null || session.IsExpired(DateTimeOffset.UtcNow))
+            if (session is null || string.IsNullOrWhiteSpace(session.VerifiedAccountId) || session.IsExpired(DateTimeOffset.UtcNow))
             {
-                await DisplayAlertAsync("Field updates", "Sign in to enroll this device.", "OK");
+                await DisplayAlertAsync("Field updates", "Sign in with a verified server account to enroll this device.", "OK");
                 return;
             }
 
@@ -111,7 +115,7 @@ public partial class LoginPage : ContentPage
             }
 
             await Clipboard.Default.SetTextAsync(token);
-            await DisplayAlertAsync("Field updates", "Registration token copied. Share it only with your push administrator.", "OK");
+            await DisplayAlertAsync("Field updates", $"Registration token copied. Share it privately with your push administrator for account {session.VerifiedAccountId}.", "OK");
         }
         catch (Exception)
         {

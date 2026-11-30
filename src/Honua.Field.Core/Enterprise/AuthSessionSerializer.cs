@@ -25,7 +25,8 @@ public static class AuthSessionSerializer
         [property: JsonPropertyName("scopes")] string[]? Scopes,
         [property: JsonPropertyName("roles")] string[]? Roles,
         [property: JsonPropertyName("assignedWorkActor")] string? AssignedWorkActorId,
-        [property: JsonPropertyName("assignedWorkServer")] string? AssignedWorkServer);
+        [property: JsonPropertyName("assignedWorkServer")] string? AssignedWorkServer,
+        [property: JsonPropertyName("verifiedAccount")] string? VerifiedAccountId);
 
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -47,7 +48,8 @@ public static class AuthSessionSerializer
             session.Scopes.ToArray(),
             session.Roles.ToArray(),
             session.AssignedWorkActorId,
-            session.AssignedWorkServer);
+            session.AssignedWorkServer,
+            session.VerifiedAccountId);
         return JsonSerializer.Serialize(dto, Options);
     }
 
@@ -90,6 +92,7 @@ public static class AuthSessionSerializer
             Scopes = new HashSet<string>(dto.Scopes ?? Array.Empty<string>(), StringComparer.Ordinal),
             AssignedWorkActorId = dto.AssignedWorkActorId,
             AssignedWorkServer = dto.AssignedWorkServer,
+            VerifiedAccountId = dto.VerifiedAccountId,
             Roles = new HashSet<string>(dto.Roles ?? Array.Empty<string>(), StringComparer.Ordinal),
         };
     }

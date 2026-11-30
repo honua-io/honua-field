@@ -20,7 +20,6 @@ public sealed class PushNotificationPayloadTests
     [InlineData("SyncCompleted", "recordId", NotificationTarget.SyncCenter, null)]
     [InlineData("Message", "assignmentId", NotificationTarget.Inbox, null)]
     [InlineData("NewAssignment", "recordId", NotificationTarget.Inbox, null)]
-    [InlineData("RecordRejected", "assignmentId", NotificationTarget.Inbox, null)]
     public void ValidPushResolvesThroughCoreRouter(string kind, string entityKey, NotificationTarget target, string? id)
     {
         var payload = PushNotificationPayload.Parse(new Dictionary<string, string>
@@ -46,6 +45,7 @@ public sealed class PushNotificationPayloadTests
     [InlineData("0", "pilot-a")]
     [InlineData("Message", " ")]
     [InlineData("Message", null)]
+    [InlineData("RecordRejected", "pilot-a")]
     public void InvalidPushIsDropped(string kind, string? accountId)
     {
         var data = new Dictionary<string, string> { ["kind"] = kind, ["serverBaseUrl"] = "https://pilot.example.test/" };
@@ -71,12 +71,14 @@ public sealed class PushNotificationPayloadTests
     public void CurrentAccountMustMatchAndBeUnexpired()
     {
         var now = new DateTimeOffset(2026, 10, 13, 12, 0, 0, TimeSpan.Zero);
-        var session = new AuthSession { UserId = "pilot-a", AccessToken = "test-token", ExpiresAtUtc = now.AddMinutes(1) };
+        var session = new AuthSession { UserId = "typed-alias", VerifiedAccountId = "pilot-a", AccessToken = "test-token", ExpiresAtUtc = now.AddMinutes(1) };
 
         Assert.True(PushNotificationPayload.IsForAccount("pilot-a", session, now));
         Assert.False(PushNotificationPayload.IsForAccount("pilot-a", null, now));
-        Assert.False(PushNotificationPayload.IsForAccount("pilot-a", session with { UserId = "pilot-b" }, now));
+        Assert.False(PushNotificationPayload.IsForAccount("pilot-a", session with { VerifiedAccountId = "pilot-b" }, now));
         Assert.False(PushNotificationPayload.IsForAccount("PILOT-A", session, now));
+        Assert.False(PushNotificationPayload.IsForAccount("typed-alias", session, now));
+        Assert.False(PushNotificationPayload.IsForAccount("pilot-a", session with { UserId = "pilot-a", VerifiedAccountId = null }, now));
         Assert.False(PushNotificationPayload.IsForAccount("pilot-a", session, session.ExpiresAtUtc));
     }
 
@@ -89,7 +91,7 @@ public sealed class PushNotificationPayloadTests
     {
         var baseUri = new Uri("https://pilot.example.test/");
         var target = new GeoServicesTarget(baseUri.AbsoluteUri, "inspections", 1);
-        const string owner = "account:pilot-a";
+        const string owner = "verified-account:pilot-a";
         var entry = new FieldRecordEntry(new FieldRecord { FormId = "form", RecordId = "record" })
         {
             OrdinaryReplayScope = recordType == "ordinary" ? new(target, owner) : null,
@@ -105,7 +107,7 @@ public sealed class PushNotificationPayloadTests
 
         Assert.Equal(recordType != "legacy", PushNotificationPayload.CanOpenRecord(entry, owner, baseUri, target, null));
         Assert.False(PushNotificationPayload.CanOpenRecord(entry, null, baseUri, target, null));
-        Assert.False(PushNotificationPayload.CanOpenRecord(entry, "account:pilot-b", baseUri, target, null));
+        Assert.False(PushNotificationPayload.CanOpenRecord(entry, "verified-account:pilot-b", baseUri, target, null));
         Assert.False(PushNotificationPayload.CanOpenRecord(entry, owner, otherServer, otherTarget, null));
     }
 }

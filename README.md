@@ -18,10 +18,12 @@ native layer metadata. If it cannot confirm that CRS, it keeps the record
 locally for resolution. Published XLSForm submissions use the versioned Forms
 API. [Self-hosting guide](docs/self-hosting.md)
 
-On the geometry screen, drag an existing line or polygon vertex to move it.
-Use **Undo** to restore the vertex to its previous position. Choose **Add GPS vertex** to average three fresh
-location fixes with reported accuracy of 25 m or better. Use it for a point
-or for each vertex of a line or polygon.
+On the Geometry screen, drag a line or polygon vertex to move it. If a polygon
+crosses itself, Field shows a warning and blocks GeoJSON export, even offline.
+Drag a vertex or choose **Undo** to correct the outline, then choose **Done**
+to view its GeoJSON. To capture a point or vertex from the device, choose
+**Add GPS vertex** to average three fresh fixes with reported accuracy of
+25 m or better.
 
 ## Status
 
@@ -64,8 +66,8 @@ picture, kept current in [ROADMAP.md](ROADMAP.md) and [BACKLOG.md](BACKLOG.md):
   [Repeatable phone and tablet capability check](docs/verification/today/README.md#chromium-regression)
 - Open device gates include signed upgrades on the founder’s Android phone and
   iPhone, satellite GNSS and external receiver accuracy, and delivery of a
-  remote push to an installed app. Geometry work includes topology assistance
-  and snapping outside the Geometry editor. [Upgrade journey](docs/mobile-offline-adoption.md) · [Device integration](https://github.com/honua-io/honua-field/issues/35) · [Geometry](https://github.com/honua-io/honua-field/issues/2)
+  remote push to an installed app. Geometry work includes extending snapping to
+  other capture screens. [Upgrade journey](docs/mobile-offline-adoption.md) · [Device integration](https://github.com/honua-io/honua-field/issues/35) · [Geometry](https://github.com/honua-io/honua-field/issues/2)
 - Enterprise sign-in and Windows device verification remain open.
 
 ## Quick start

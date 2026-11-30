@@ -229,8 +229,8 @@ Build with `-p:EnableAssignedWorkPilot=true` to compile the assigned-work lifecy
 integration. The pilot restores the published Mobile 0.1.0-alpha.2 packages,
 including `Honua.Mobile.Offline.Tasks`, and `Honua.Sdk.Field` 5.2.0 from
 nuget.org. Default builds exclude the pilot and its task adapter. The hosted
-Assigned work pilot job tests the opt-in graph and verifies assignment behavior
-on an installed Android app. The Android published-form upgrade gate builds
+Assigned work pilot job tests the opt-in graph and verifies authenticated assignment
+reads across a cold restart of the installed Android app. The Android published-form upgrade gate builds
 the pilot-enabled candidate against the unchanged historical APK.
 
 The pilot restores the saved authenticated session after encrypted storage opens.
@@ -242,5 +242,21 @@ cancels the previous sync. Replays retain the original command IDs and expected
 versions, and persist receipts or terminal conflict evidence in the account's
 encrypted store.
 
-The host integration tests exercise the versioned packages and encrypted store
-with controlled HTTP responses. A pilot rollout also requires verification with a deployed server and installed app.
+Call `QueueCompletionWithAttachmentsAsync` with the inspection's task ID,
+expected version and local evidence references. A reassignment conflict keeps
+the original notes and references available for review. To report another problem
+at the same asset, call `QueueAssetRequestAsync` with a new task ID and command
+ID, the service and profile IDs, the asset ID and a title. The server uses the
+asset's location. Retrying uses the original request IDs. The request receipt
+confirms the asset-linked title. Inspection attachment references identify local
+evidence. A caller that queues either command while online can call
+`SynchronizeAsync(online: true)` to submit it immediately.
+
+The assigned-work job runs two additional checks. A controlled HTTP test
+reassigns an inspection while a separate request for its asset is pending and
+checks that switching workers keeps their queues separate. A host test runs
+the pilot against Honua Server, drops an accepted inspection receipt, reopens
+the encrypted store and compares the replayed receipt with the server's task.
+The job saves those receipts separately from the installed Android assignment
+readback. Worker-facing completion and asset-request controls still await the
+crew sessions specified in [Field #165](https://github.com/honua-io/honua-field/issues/165).

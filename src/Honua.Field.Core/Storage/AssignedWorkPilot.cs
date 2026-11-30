@@ -45,9 +45,24 @@ public sealed class AssignedWorkPilot(
     /// <summary>Persists a versioned completion for replay by the owning user.</summary>
     public Task QueueCompletionAsync(
         string accountSubject, Guid taskId, WorkTaskCompletionRequest request, CancellationToken ct = default) =>
+        QueueCompletionWithAttachmentsAsync(accountSubject, taskId, request, [], ct);
+
+    /// <summary>Retains local attachment references with the owning user's completion.</summary>
+    public Task QueueCompletionWithAttachmentsAsync(
+        string accountSubject, Guid taskId, WorkTaskCompletionRequest request,
+        IReadOnlyList<AssignedAttachmentReference> attachments, CancellationToken ct = default) =>
         UseAsync<object?>(accountSubject, async (work, token) =>
         {
-            await work.QueueCompletionAsync(taskId, request, token).ConfigureAwait(false);
+            await work.QueueCompletionWithAttachmentsAsync(taskId, request, attachments, token).ConfigureAwait(false);
+            return null;
+        }, ct);
+
+    /// <summary>Queues an independent request linked to an existing asset for replay by the owning user.</summary>
+    public Task QueueAssetRequestAsync(
+        string accountSubject, WorkTaskAssetRequest request, CancellationToken ct = default) =>
+        UseAsync<object?>(accountSubject, async (work, token) =>
+        {
+            await work.QueueAssetRequestAsync(request, token).ConfigureAwait(false);
             return null;
         }, ct);
 

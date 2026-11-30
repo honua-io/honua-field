@@ -154,6 +154,138 @@ public sealed class AssignedWorkPilotTests
     }
 
     [Fact]
+    public async Task Reopened_worker_session_keeps_reassigned_inspection_evidence_and_confirms_separate_asset_request()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var inspection = new WorkTask
+            {
+                TaskId = Guid.NewGuid(), ServiceId = "assets", Assignee = "canonical-worker", AssetId = "hydrant-123",
+                Type = "inspection", Status = "in_progress", Version = 2, Title = "Inspect hydrant"
+            };
+            var create = new WorkTaskAssetRequest
+            {
+                TaskId = Guid.NewGuid(), CommandId = Guid.NewGuid(), ServiceId = "assets",
+                ProfileId = Guid.NewGuid(), AssetId = "hydrant-123", Title = "Replace cap"
+            };
+            var completion = new WorkTaskCompletionRequest
+            {
+                CommandId = Guid.NewGuid(), ExpectedVersion = inspection.Version, Notes = "Cap is cracked",
+                Answers = JsonSerializer.SerializeToElement(new { condition = "damaged" })
+            };
+            var photo = new AssignedAttachmentReference("field-photo-1");
+            var createBodies = new List<string>();
+            var networkCalls = 0;
+            var submittedCommands = 0;
+            var reassigned = false;
+
+            async Task<HttpResponseMessage> Serve(HttpRequestMessage request)
+            {
+                networkCalls++;
+                var account = request.Headers.Authorization?.Parameter;
+                if (IsIdentity(request))
+                    return Identity(account);
+                if (request.Method == HttpMethod.Get)
+                    return Ok(new WorkTaskPage { Items = account == "worker" && !reassigned ? [inspection] : [] });
+
+                Assert.Equal("worker", account);
+                Assert.Equal(HttpMethod.Post, request.Method);
+                submittedCommands++;
+                if (request.RequestUri!.AbsolutePath.EndsWith("/completion", StringComparison.Ordinal))
+                {
+                    Assert.EndsWith($"/{inspection.TaskId}/completion", request.RequestUri.AbsolutePath);
+                    Assert.Contains(completion.Notes, await request.Content!.ReadAsStringAsync());
+                    var conflict = new HttpResponseMessage(HttpStatusCode.Conflict)
+                    {
+                        Content = JsonContent.Create(new { commandId = completion.CommandId, currentVersion = 3, reason = "version_conflict" })
+                    };
+                    conflict.Headers.Add("Honua-Command-Outcome", "conflict");
+                    reassigned = true;
+                    return conflict;
+                }
+
+                Assert.EndsWith("/tasks", request.RequestUri.AbsolutePath);
+                createBodies.Add(await request.Content!.ReadAsStringAsync());
+                if (createBodies.Count == 1)
+                    throw new HttpRequestException("Receipt lost after request creation.");
+
+                return Ok(new WorkTaskReceipt
+                {
+                    CommandId = create.CommandId, Outcome = "duplicate",
+                    Task = inspection with
+                    {
+                        TaskId = create.TaskId, Title = create.Title, ProfileId = create.ProfileId,
+                        Type = "request", Status = "unassigned", Assignee = null, Version = 1
+                    }
+                });
+            }
+
+            var persistence = new MemoryPersistence();
+            var path = Path.Combine(directory.FullName, "field.db");
+            async Task<(AssignedWorkPilot Pilot, AuthSessionManager Manager)> OpenAsync()
+            {
+                var sessions = new AuthSessionStore();
+                var manager = new AuthSessionManager(sessions, persistence);
+                await manager.RestoreAsync();
+                var records = await MobileRecordStore.OpenEncryptedAsync(path, "pilot-test-key");
+                return (new AssignedWorkPilot(sessions, manager, _ => Task.FromResult(records),
+                    () => new HttpClient(new TaskHandler(Serve)), new Uri("https://tasks.test"), "assets"), manager);
+            }
+
+            var (pilot, manager) = await OpenAsync();
+            await manager.SignInAsync(Session("worker"));
+            await pilot.SynchronizeAsync(online: true);
+            var beforeQueue = networkCalls;
+            await pilot.QueueAssetRequestAsync("worker", create);
+            await pilot.QueueCompletionWithAttachmentsAsync("worker", inspection.TaskId, completion, [photo]);
+            await pilot.SynchronizeAsync(online: false);
+            Assert.Equal(beforeQueue, networkCalls);
+            await Assert.ThrowsAsync<WorkTaskApiException>(() => pilot.SynchronizeAsync(online: true));
+
+            (pilot, manager) = await OpenAsync();
+            var queued = await pilot.ReadAsync("worker");
+            Assert.Equal(2, queued.Commands.Count);
+            Assert.All(queued.Commands, command => Assert.Equal(AssignedCommandStatus.Pending, command.Status));
+            await manager.SignInAsync(Session("other"));
+            await pilot.SynchronizeAsync(online: true);
+            Assert.Empty((await pilot.ReadAsync("other")).Commands);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => pilot.QueueAssetRequestAsync("worker", create));
+            Assert.Single(createBodies);
+
+            await manager.SignInAsync(Session("worker"));
+            await pilot.SynchronizeAsync(online: true);
+            (pilot, _) = await OpenAsync();
+            var snapshot = await pilot.ReadAsync("worker");
+            Assert.Empty(snapshot.Tasks);
+            var created = Assert.Single(snapshot.Commands, command => command.TaskId == create.TaskId);
+            Assert.Equal(AssignedCommandStatus.Confirmed, created.Status);
+            Assert.Equal(create.CommandId, created.Receipt?.CommandId);
+            Assert.Equal("duplicate", created.Receipt?.Outcome);
+            Assert.Equal(create.TaskId, created.Receipt?.Task?.TaskId);
+            Assert.Equal(create.ServiceId, created.Receipt?.Task?.ServiceId);
+            Assert.Equal(create.ProfileId, created.Receipt?.Task?.ProfileId);
+            Assert.Equal(create.AssetId, created.Receipt?.Task?.AssetId);
+            Assert.Equal(2, createBodies.Count);
+            Assert.Equal(createBodies[0], createBodies[1]);
+
+            var retained = Assert.Single(snapshot.Commands, command => command.TaskId == inspection.TaskId);
+            Assert.Equal(AssignedCommandStatus.Conflict, retained.Status);
+            Assert.Equal(3, retained.CurrentVersion);
+            Assert.Equal(completion.Notes, retained.Completion?.Notes);
+            Assert.Equal("damaged", retained.Completion?.Answers?.GetProperty("condition").GetString());
+            Assert.Equal(photo, Assert.Single(retained.Attachments));
+            var beforeRefresh = submittedCommands;
+            await pilot.SynchronizeAsync(online: true);
+            Assert.Equal(beforeRefresh, submittedCommands);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Reconnect_refreshes_the_owning_session_before_replaying_pending_work()
     {
         var directory = Directory.CreateTempSubdirectory();

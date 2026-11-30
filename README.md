@@ -72,7 +72,10 @@ dotnet test tests/Honua.Field.Core.Tests/Honua.Field.Core.Tests.csproj
 dotnet test tests/Honua.Field.Presentation.Tests/Honua.Field.Presentation.Tests.csproj
 ```
 
-See the [offline runtime guide](docs/mobile-offline-adoption.md#assigned-work-pilot) for the pilot build switch.
+The opt-in assigned-work pilot can queue a titled request against an asset and
+retain local photo references with a versioned inspection completion. Both use
+the signed-in worker's encrypted store for replay after reconnect. The Inbox
+demo does not expose these commands. [Pilot build switch and API guide](docs/mobile-offline-adoption.md#assigned-work-pilot)
 
 ### Run the app on an Android emulator
 

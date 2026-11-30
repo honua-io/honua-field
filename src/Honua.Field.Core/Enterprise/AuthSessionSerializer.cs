@@ -26,7 +26,7 @@ public static class AuthSessionSerializer
         [property: JsonPropertyName("roles")] string[]? Roles,
         [property: JsonPropertyName("assignedWorkActor")] string? AssignedWorkActorId,
         [property: JsonPropertyName("assignedWorkServer")] string? AssignedWorkServer,
-        [property: JsonPropertyName("verifiedAccount")] string? VerifiedAccountId);
+        [property: JsonPropertyName("verifiedActor")] string? VerifiedAccountId);
 
     private static readonly JsonSerializerOptions Options = new()
     {

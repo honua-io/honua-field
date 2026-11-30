@@ -3,7 +3,6 @@
 
 #if HONUA_ASSIGNED_WORK_PILOT
 using System.Net.Http.Headers;
-using System.Text.Json;
 using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Sync;
 using Honua.Mobile.Offline.Tasks;
@@ -193,14 +192,8 @@ public sealed class AssignedWorkPilot(
     private async Task<string?> ResolveActorAsync(AuthSession session, CancellationToken ct)
     {
         using var http = AuthorizedClient(session);
-        using var response = await http.GetAsync("sharing/rest/community/self?f=json", ct).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        await using var content = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        using var profile = await JsonDocument.ParseAsync(content, cancellationToken: ct).ConfigureAwait(false);
-        return profile.RootElement.ValueKind == JsonValueKind.Object
-            && profile.RootElement.TryGetProperty("actorId", out var actor)
-            && actor.ValueKind == JsonValueKind.String
-            && !string.IsNullOrWhiteSpace(actor.GetString()) ? actor.GetString() : null;
+        var profile = await FieldServerActorProfile.ResolveAsync(http, session.AccessToken, ct).ConfigureAwait(false);
+        return profile?.ActorId;
     }
 }
 #endif

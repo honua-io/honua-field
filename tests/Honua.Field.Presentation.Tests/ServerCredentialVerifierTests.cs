@@ -58,7 +58,7 @@ public class ServerCredentialVerifierTests
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"token":"pilot-bearer"}""") });
             }
 
-            Assert.Equal("/sharing/rest/community/self?f=json", request.RequestUri!.PathAndQuery);
+            Assert.Equal("/edge/honua/api/v1/auth/session", request.RequestUri!.PathAndQuery);
             Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
             Assert.Equal("pilot-bearer", request.Headers.Authorization?.Parameter);
             return Task.FromResult(new HttpResponseMessage(profileStatus) { Content = new StringContent(profileBody) });
@@ -66,13 +66,18 @@ public class ServerCredentialVerifierTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.OK, """{"id":"server-account"}""", "server-account")]
-    [InlineData(HttpStatusCode.Unauthorized, """{"id":"operator-entered-alias"}""", null)]
-    [InlineData(HttpStatusCode.OK, """{"username":"operator-entered-alias"}""", null)]
+    [InlineData(HttpStatusCode.OK, """{"actorId":"task-account","personalActorId":"server-account"}""", "server-account")]
+    [InlineData(HttpStatusCode.Unauthorized, """{"actorId":"task-account","personalActorId":"operator-entered-alias"}""", null)]
+    [InlineData(HttpStatusCode.OK, """{"id":"task-account","personalActorId":"operator-entered-alias"}""", null)]
+    [InlineData(HttpStatusCode.OK, """{"actorId":"shared-admin"}""", null)]
+    [InlineData(HttpStatusCode.OK, """{"actorId":"task-account","personalActorId":true}""", null)]
+    [InlineData(HttpStatusCode.OK, """{"actorId":"task-account","personalActorId":" "}""", null)]
+    [InlineData(HttpStatusCode.OK, """{"actorId":"missing-eligibility"}""", null)]
+    [InlineData(HttpStatusCode.NotFound, "", null)]
     [InlineData(HttpStatusCode.OK, "invalid JSON", null)]
     public async Task PilotUsesOnlyCanonicalBearerIdentity(HttpStatusCode status, string body, string? expectedAccount)
     {
-        using var http = new HttpClient(new PilotIdentityHandler(status, body)) { BaseAddress = new Uri("https://server.example") };
+        using var http = new HttpClient(new PilotIdentityHandler(status, body)) { BaseAddress = new Uri("https://server.example/edge/honua") };
         var verifier = new ServerCredentialVerifier(http, verifyAccount: true);
 
         var session = await verifier.VerifyAsync("operator-entered-alias", "password", CancellationToken.None);

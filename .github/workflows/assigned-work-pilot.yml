@@ -80,7 +80,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: honua-io/honua-server
-          ref: 0dbd34e8d8e17fc59975dc4014ea47fb82da1064
+          ref: 9def7b9ba2d9c271b059a36dc7d53000c45c7630
           path: server-candidate
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0

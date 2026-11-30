@@ -100,11 +100,8 @@ public sealed partial class GeoServicesFeatureSync
 
         if (Volatile.Read(ref _disposed) != 0)
         {
-            if (_nativeEndpoints.TryRemove(new KeyValuePair<string, Lazy<NativeEndpoint>>(origin, lazy)))
-            {
-                endpoint.Dispose();
-            }
-
+            _nativeEndpoints.TryRemove(new KeyValuePair<string, Lazy<NativeEndpoint>>(origin, lazy));
+            endpoint.Dispose();
             throw new ObjectDisposedException(nameof(GeoServicesFeatureSync));
         }
 
@@ -133,8 +130,15 @@ public sealed partial class GeoServicesFeatureSync
 
     private sealed record NativeEndpoint(GrpcChannel Channel, HonuaGrpcClient Client) : IDisposable
     {
+        private int _disposed;
+
         public void Dispose()
         {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+
             Client.Dispose();
             Channel.Dispose();
         }

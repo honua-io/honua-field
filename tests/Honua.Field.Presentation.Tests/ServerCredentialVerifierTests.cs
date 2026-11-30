@@ -28,6 +28,31 @@ public class ServerCredentialVerifierTests
         return (new ServerCredentialVerifier(http), handler);
     }
 
+    [Theory]
+    [InlineData("https://server.example", null, "/sharing/rest/generateToken")]
+    [InlineData("https://server.example/", null, "/sharing/rest/generateToken")]
+    [InlineData("https://server.example/edge/honua", null, "/edge/honua/sharing/rest/generateToken")]
+    [InlineData("https://server.example/edge/honua/", null, "/edge/honua/sharing/rest/generateToken")]
+    [InlineData("https://server.example/edge/honua/", "/custom/token", "/custom/token")]
+    [InlineData("https://server.example/edge/honua/", "/sharing/rest/generateToken", "/sharing/rest/generateToken")]
+    public async Task Uses_the_deployment_prefix_for_the_default_exchange(string baseAddress, string? tokenEndpoint, string expectedPath)
+    {
+        var handler = new StubHandler(HttpStatusCode.OK, """{"token":"valid-token"}""");
+        using var http = new HttpClient(handler) { BaseAddress = new Uri(baseAddress) };
+        var client = tokenEndpoint is null ? new ServerCredentialVerifier(http) : new ServerCredentialVerifier(http, tokenEndpoint);
+
+        Assert.NotNull(await client.VerifyAsync("crew-1", "secret-key", CancellationToken.None));
+        Assert.Equal(expectedPath, handler.Last!.RequestUri!.AbsolutePath);
+    }
+
+    [Fact]
+    public async Task Rejects_a_token_body_on_a_failed_exchange()
+    {
+        var (client, _) = Build(HttpStatusCode.Unauthorized, """{"token":"unexpected-token"}""");
+
+        Assert.Null(await client.VerifyAsync("crew-1", "secret-key", CancellationToken.None));
+    }
+
     [Fact]
     public async Task Exchanges_credentials_for_a_bearer_token_at_generateToken()
     {

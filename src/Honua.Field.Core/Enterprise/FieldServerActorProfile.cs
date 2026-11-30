@@ -17,12 +17,7 @@ public sealed record FieldServerActorProfile(string ActorId, string? PersonalAct
     {
         var server = http.BaseAddress ?? throw new InvalidOperationException("The Field server address is required.");
         EndpointSecurity.EnsureSecureTransport(server);
-        var endpoint = new UriBuilder(server)
-        {
-            Path = server.AbsolutePath.TrimEnd('/') + "/api/v1/auth/session",
-            Query = string.Empty,
-            Fragment = string.Empty,
-        }.Uri;
+        var endpoint = new Uri(EndpointSecurity.DeploymentBaseAddress(server), "api/v1/auth/session");
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
@@ -50,7 +45,7 @@ public sealed record FieldServerActorProfile(string ActorId, string? PersonalAct
                 : null;
             return new FieldServerActorProfile(actor.GetString()!, personalActorId);
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException ||
+        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException ||
             ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
             return null;

@@ -41,6 +41,7 @@ PACKAGE = ANDROID["PACKAGE"]
 DEPLOYMENT_PREFIX = "/deployment"
 PROFILE_ROUTE = "/api/v1/auth/session"
 TASKS_ROUTE = "/api/v1/tasks"
+TOKEN_ROUTE = "/sharing/rest/generateToken"
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -76,7 +77,7 @@ def readback(args, username, password):
         with urlopen(Request(base + route, data, headers or {}), context=context, timeout=15) as response:
             return json.load(response)
 
-    token = request("/sharing/rest/generateToken", urlencode({
+    token = request(TOKEN_ROUTE, urlencode({
         "username": username, "password": password, "client": "requestip", "f": "json",
     }).encode()).get("token")
     if not token:
@@ -136,12 +137,10 @@ class Observer:
                 with observer.lock:
                     phase = observer.phase
                 path = urlsplit(self.path)
-                upstream_route = path.path
-                if upstream_route in {DEPLOYMENT_PREFIX + PROFILE_ROUTE, DEPLOYMENT_PREFIX + TASKS_ROUTE}:
-                    upstream_route = upstream_route.removeprefix(DEPLOYMENT_PREFIX)
-                elif upstream_route not in {"/sharing/rest/generateToken", TASKS_ROUTE}:
+                if path.path not in {DEPLOYMENT_PREFIX + route for route in (PROFILE_ROUTE, TASKS_ROUTE, TOKEN_ROUTE)}:
                     self.send_error(404)
                     return
+                upstream_route = path.path.removeprefix(DEPLOYMENT_PREFIX)
                 headers = {name: self.headers[name] for name in ("Authorization", "Content-Type")
                            if name in self.headers}
                 try:
@@ -178,7 +177,7 @@ class Observer:
 
     def observe(self, path, body, authorization, args, phase):
         with self.lock:
-            if path.path == "/sharing/rest/generateToken":
+            if path.path == DEPLOYMENT_PREFIX + TOKEN_ROUTE:
                 if isinstance(body.get("token"), str) and body["token"]:
                     self.exchange_count += 1
                     self.bearer_digest = hashlib.sha256(("Bearer " + body["token"]).encode()).digest()

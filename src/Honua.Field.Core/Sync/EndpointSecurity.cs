@@ -34,6 +34,14 @@ public static class EndpointSecurity
             || IsDevelopmentLoopback(uri);
     }
 
+    /// <summary>Returns a directory base URI for deployment-relative requests.</summary>
+    public static Uri DeploymentBaseAddress(Uri uri) => new UriBuilder(uri)
+    {
+        Path = uri.AbsolutePath.TrimEnd('/') + "/",
+        Query = string.Empty,
+        Fragment = string.Empty,
+    }.Uri;
+
     /// <summary>Throws if the endpoint uses cleartext HTTP to a non-loopback host.</summary>
     /// <param name="uri">The endpoint to validate.</param>
     /// <exception cref="InvalidOperationException">The endpoint is insecure.</exception>

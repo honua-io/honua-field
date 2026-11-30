@@ -31,7 +31,7 @@ namespace Honua.Field.Presentation.Auth;
 public sealed class ServerTokenRefresher
 {
     private readonly HttpClient _http;
-    private readonly string _tokenEndpoint;
+    private readonly Uri _tokenEndpoint;
 
     /// <summary>Creates the refresher.</summary>
     /// <param name="http">HTTP client pointed at the server (base address set).</param>
@@ -40,7 +40,7 @@ public sealed class ServerTokenRefresher
     {
         _http = http ?? throw new ArgumentNullException(nameof(http));
         ArgumentException.ThrowIfNullOrWhiteSpace(tokenEndpoint);
-        _tokenEndpoint = tokenEndpoint;
+        _tokenEndpoint = ServerCredentialVerifier.ResolveTokenEndpoint(http, tokenEndpoint);
     }
 
     /// <summary>
@@ -72,6 +72,11 @@ public sealed class ServerTokenRefresher
         });
 
         using var response = await _http.PostAsync(_tokenEndpoint, form, cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         return ParseRefreshResponse(expiring, body);
     }

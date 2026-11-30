@@ -184,7 +184,7 @@ public sealed class AssignedWorkPilot(
     {
         EndpointSecurity.EnsureSecureTransport(server);
         var http = createClient();
-        http.BaseAddress = server;
+        http.BaseAddress = EndpointSecurity.DeploymentBaseAddress(server);
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
         return http;
     }

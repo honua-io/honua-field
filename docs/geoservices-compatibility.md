@@ -7,12 +7,9 @@ of `Honua.Field.Core`.
 > Legend: ✅ shipped & tested · 🟡 partial / core-done, device-binding or UI
 > pending · 🔭 planned · — not applicable / not offered.
 >
-> Honesty note: Field's `Honua.Field.Core` logic and
-> `Honua.Field.Presentation` (MVVM) layers are real and unit-tested. Several
-> **device "last-mile" bindings** (camera, GNSS, map surface) live in the
-> `Honua.Field.App` MAUI shell and are still being wired — those are marked 🟡
-> below and tracked in [#35](https://github.com/honua-io/honua-field/issues/35)
-> / [#36](https://github.com/honua-io/honua-field/issues/36).
+> The MAUI app has installed-device coverage for the map, camera, ink and
+> Android background outbox. External receiver transport and remote push
+> delivery have separate device gates. [Android verification](./verification/e2e/README.md) · [Receiver gate](https://github.com/honua-io/honua-field/issues/36)
 
 ## GeoServices REST feature services
 
@@ -55,12 +52,12 @@ unknown outcome, the outbox holds the record for verification.
 
 | Capability | Honua Field | Evidence |
 | --- | :---: | --- |
-| Point / line / polygon geometry capture | ✅ (logic) / 🟡 (map surface) | [`GeometryCaptureSession`](../src/Honua.Field.Core/Field/Geometry/GeometryCaptureSession.cs); 2D map widget is app-layer ([#35](https://github.com/honua-io/honua-field/issues/35)) |
+| Point / line / polygon geometry capture | ✅ | The installed Geometry editor supports vertex edits and Undo. Phone and tablet checks compare offline snapped vertices and edges with the server geometry. [Android checks](https://github.com/honua-io/honua-field/pull/237) |
 | RFC 7946 GeoJSON geometry output | ✅ | `GeometryCaptureSession` |
 | GPS averaging for higher-accuracy vertices | ✅ | [`GpsAverager`](../src/Honua.Field.Core/Field/Geometry/GpsAverager.cs) |
 | Live device GPS binding (real fixes) | ✅ | The MAUI geometry screen averages three fresh fixes with reported accuracy of 25 m or better. An installed Android emulator produced the expected GeoJSON point from an injected location. [Device check](./verification/e2e/README.md#published-xlsform-android-gate) |
-| High-accuracy external GNSS / RTK | 🔭 | planned ([#36](https://github.com/honua-io/honua-field/issues/36)) |
-| Photo / signature capture | ✅ (policy) / 🟡 (camera surface) | [`MediaCaptureField`](../src/Honua.Field.Core/Field/Capture/MediaCaptureField.cs) enforces count/type/size; camera binding is app-layer |
+| High-accuracy external GNSS / RTK | 🟡 | Core tests assemble NMEA fixes and check vertex accuracy. Transport, capture UI and a surveyed physical receiver test remain open. [Receiver gate](https://github.com/honua-io/honua-field/issues/36) |
+| Photo / signature capture | ✅ | A physical Pixel 8 captured a camera JPEG and an ink signature offline. The server returned both files byte for byte. [Physical readback](./verification/e2e/background-outbox-android-physical.json) |
 | Photo annotation/markup (non-destructive) | ✅ | [`PhotoAnnotationOverlay`](../src/Honua.Field.Core/Field/Annotation/PhotoAnnotationOverlay.cs) — original image never mutated |
 | Barcode / QR decode | ✅ | see [`docs/verification/followups/`](./verification/followups/) (`08-barcode-decoded.png`) |
 
@@ -74,10 +71,11 @@ unknown outcome, the outbox holds the record for verification.
 | Bidirectional sync (push + pull) | ✅ | `GeoServicesFeatureSync` (`SubmitAsync` + `QueryAsync`) |
 | Field-level conflict **detection** | ✅ | [`RecordConflictDetector`](../src/Honua.Field.Core/Sync/RecordConflictDetector.cs) — per-field diffs |
 | Field-level conflict **resolution** (merge) | ✅ | [`RecordConflict.Resolve`](../src/Honua.Field.Core/Sync/RecordConflict.cs) (per-field keep-local/keep-server) |
-| Conflict-review **UI** | 🟡 | The [review screen](../src/Honua.Field.App/Views/ConflictReviewPage.xaml.cs) persists the chosen local and server fields. The two-device replica workflow remains open. [Acceptance criteria](../ROADMAP.md) |
+| Conflict-review **UI** | ✅ | The [review screen](../src/Honua.Field.App/Views/ConflictReviewPage.xaml.cs) persists the chosen local and server fields. [Installed conflict example](./verification/followups/README.md) |
 | Post-sync editability (never lose an edit) | 🔭 | tracked in [#38](https://github.com/honua-io/honua-field/issues/38) |
-| Selective / partial sync | 🟡 | query `where`-clause filtering exists in `QueryAsync` |
-| Background sync (WorkManager / push) | 🔭 | app-layer, planned ([#35](https://github.com/honua-io/honua-field/issues/35)) |
+| Selective / partial sync | 🟡 | Core supports layer, extent, attribute, age and ID filters. The device feature download still needs to apply the selected plan. [SelectiveSyncPlan](../src/Honua.Field.Core/Sync/SelectiveSyncPlan.cs) |
+| Android background outbox | ✅ | WorkManager synchronized the inspection and original media after process death on a physical Pixel 8. [Device readback](./verification/e2e/background-outbox-android-physical.json) |
+| Remote push delivery | 🟡 | Delivery to an installed Field app remains an open device gate. [Acceptance criteria](https://github.com/honua-io/honua-field/issues/35) |
 
 ## Attachments & media upload
 
@@ -140,10 +138,9 @@ For import and export workflows, see the full
 
 To avoid overstating:
 
-- **External GNSS / RTK (🔭):** not implemented — a future capability,
-  planned in [#36](https://github.com/honua-io/honua-field/issues/36).
+- **External GNSS / RTK (🟡)** requires receiver transport, a capture screen and surveyed control-point evidence. [Receiver gate](https://github.com/honua-io/honua-field/issues/36)
 - **Layer-wide attachment search (🔭)** remains planned. Recovery reads the attachments belonging to the queued feature.
-- **Conflict-review UI (🟡):** Field can persist a reviewed merge from the Sync screen. Verifying concurrent offline edits on two installed clients remains open.
+- **Concurrent replica edits (🟡)** require a conflict and independent server readback using two installed clients. [Acceptance criteria](https://github.com/honua-io/honua-field/issues/4)
 - **Post-sync editability (🔭):** targeted ([#38](https://github.com/honua-io/honua-field/issues/38)) precisely
   because it is a planned capability — not yet shipped.
 - **Token refresh (🟡):** the lifecycle supports proactive refresh, but the
@@ -154,4 +151,4 @@ To avoid overstating:
 - **Bulk + templated PDF/Word reporting (🟡):** exporters and a per-record
   renderer exist; the finished bulk/report UX is tracked in
   [#39](https://github.com/honua-io/honua-field/issues/39).
-- **Background sync / push (🔭):** app-layer, planned ([#35](https://github.com/honua-io/honua-field/issues/35)).
+- **Remote push delivery (🟡)** requires an installed-device notification and tap-through check. [Device gate](https://github.com/honua-io/honua-field/issues/35)

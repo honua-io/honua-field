@@ -85,9 +85,16 @@ def fixture_requests(server_log, offset):
     with server_log.open("rb") as source:
         check(os.fstat(source.fileno()).st_size >= offset, "The fixture server log was truncated")
         source.seek(offset)
-        lines = source.read().decode("utf-8").splitlines()
+        snapshot = source.read()
+        # A live console write can expose part of its final line to this reader.
+        # Wait for the whole line so an incomplete write cannot count as evidence.
+        deadline = time.monotonic() + 5
+        while snapshot and not snapshot.endswith(b"\n"):
+            check(time.monotonic() < deadline, "Fixture server log ended with an incomplete line")
+            time.sleep(0.05)
+            snapshot += source.read()
 
-    for line in lines:
+    for line in snapshot.decode("utf-8").splitlines():
         if not REQUEST_LOG_PREFIX.match(line):
             continue
         request = REQUEST_LOG.fullmatch(line)

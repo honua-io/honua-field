@@ -137,7 +137,8 @@ def inspect_ipa(ipa, device_udid):
         else:
             identifier_allowed = app_identifier == allowed_identifier
         require(team and team in profile.get("TeamIdentifier", []), "Profile does not authorize signing team")
-        require(app_identifier.endswith("." + APP_ID) and identifier_allowed,
+        expected_identifiers = {f"{prefix}.{APP_ID}" for prefix in profile.get("ApplicationIdentifierPrefix", [])}
+        require(app_identifier in expected_identifiers and identifier_allowed,
                 "Profile does not authorize signed app identifier")
         require(profile["ExpirationDate"] > datetime.now(timezone.utc).replace(tzinfo=None), "Provisioning profile expired")
         require(device_udid.casefold() in {device.casefold() for device in profile.get("ProvisionedDevices", [])},

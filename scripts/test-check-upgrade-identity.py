@@ -36,6 +36,7 @@ class IphonePreflightTests(unittest.TestCase):
         self.args.candidate_ipa.write_bytes(b"candidate")
         self.candidate_team = "TESTTEAM"
         self.candidate_prefix = "TESTPREFIX"
+        self.candidate_signed_prefix_suffix = ""
         self.candidate_build = "5.0"
         self.candidate_platform = "iPhoneOS"
         self.candidate_devices = [DEVICE_UDID.upper()]
@@ -73,9 +74,10 @@ class IphonePreflightTests(unittest.TestCase):
         candidate = app.stem == "candidate"
         team = self.candidate_team if candidate else "TESTTEAM"
         prefix = self.candidate_prefix if candidate else "TESTPREFIX"
+        signed_prefix_suffix = self.candidate_signed_prefix_suffix if candidate else ""
         entitlements = {
             "com.apple.developer.team-identifier": team,
-            "application-identifier": f"{prefix}.{APP_ID}",
+            "application-identifier": f"{prefix}{signed_prefix_suffix}.{APP_ID}",
         }
         if command[0] == "codesign":
             return plistlib.dumps(entitlements)
@@ -84,6 +86,7 @@ class IphonePreflightTests(unittest.TestCase):
         return plistlib.dumps({
             "Entitlements": entitlements,
             "TeamIdentifier": [team],
+            "ApplicationIdentifierPrefix": [prefix],
             "DeveloperCertificates": self.candidate_certificates if candidate else [b"test-cert"],
             "ProvisionedDevices": self.candidate_devices if candidate else [DEVICE_UDID],
             "ExpirationDate": self.candidate_expiration if candidate else datetime(2099, 1, 1),
@@ -105,6 +108,7 @@ class IphonePreflightTests(unittest.TestCase):
             ("candidate_expiration", datetime(2000, 1, 1), "expired"),
             ("candidate_team", "OTHERTEAM", "teamIdentifier"),
             ("candidate_prefix", "OTHERPREFIX", "applicationIdentifier"),
+            ("candidate_signed_prefix_suffix", ".malformed", "does not authorize signed app identifier"),
             ("candidate_build", "4.9.0", "must increase"),
         )
         for attribute, value, message in cases:

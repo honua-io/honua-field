@@ -155,7 +155,7 @@ public sealed record FeatureSyncRetryPolicy(int MaxAttempts = 4, TimeSpan BaseDe
 /// handler), so this is portable and unit-testable. Transient failures are
 /// retried per the <see cref="FeatureSyncRetryPolicy"/>.
 /// </summary>
-public sealed partial class GeoServicesFeatureSync
+public sealed partial class GeoServicesFeatureSync : IDisposable
 {
     /// <summary>
     /// This product's default object-id field name. Service field references are
@@ -411,8 +411,7 @@ public sealed partial class GeoServicesFeatureSync
             return null;
         }
 
-        using var channel = OpenNativeChannel(address);
-        using var grpc = CreateNativeClient(channel);
+        var grpc = GetNativeClient(address);
         var request = new GrpcEdits.ApplyEditsRequest
         {
             ServiceId = target.ServiceId,
@@ -498,7 +497,8 @@ public sealed partial class GeoServicesFeatureSync
         {
             return false;
         }
-        catch (Exception ex) when (ex is Honua.Sdk.Abstractions.HonuaException or HttpRequestException or JsonException or InvalidOperationException)
+        catch (Exception ex) when (ex is not ObjectDisposedException
+            && ex is Honua.Sdk.Abstractions.HonuaException or HttpRequestException or JsonException or InvalidOperationException)
         {
             cancellationToken.ThrowIfCancellationRequested();
             return false;

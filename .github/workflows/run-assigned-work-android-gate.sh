@@ -138,7 +138,7 @@ printf "%s\n" host-inspection-and-asset-request >> "$RUNNER_TEMP/assigned-work-s
 python3 scripts/e2e/fixtures/seed-assigned-work.py "$state" --inspection > "$state/host-task.json"
 HONUA_ASSIGNED_WORK_FIXTURE="$state" MSBuildEnableWorkloadResolver=false \
     dotnet test tests/Honua.Field.Core.Tests/Honua.Field.Core.Tests.csproj --no-restore \
-    -p:EnableAssignedWorkPilot=true --filter FullyQualifiedName~AssignedWorkServerTests
+    --filter FullyQualifiedName~AssignedWorkServerTests
 task_id=$(jq -er '.taskId' "$state/host-report.json")
 inspection_id=$(jq -er '.inspectionId' "$state/host-report.json")
 [[ $task_id =~ ^[0-9a-f-]{36}$ && $inspection_id =~ ^[0-9a-f-]{36}$ ]]

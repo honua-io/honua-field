@@ -7,12 +7,11 @@ PostgreSQL — the full capture → sync → store loop.
 ## Public NuGet package qualification
 
 Field consumes the `Honua.Sdk.*` 5.2.0 release and Honua Mobile
-0.1.0-alpha.2 from NuGet.org. The Mobile packages are `Honua.Mobile.Sdk`,
-`Honua.Mobile.Offline`, `Honua.Mobile.Maui` and `Honua.Mobile.Offline.Tasks`.
-The assigned-work pilot selects `Honua.Mobile.Offline.Tasks` and has its own
-lock files. The app build exercises the MAUI package.
+0.1.0-alpha.2 from NuGet.org. The direct Mobile packages are
+`Honua.Mobile.Offline` and `Honua.Mobile.Offline.Tasks` (which brings in
+`Honua.Mobile.Sdk` transitively) under a single locked dependency graph.
 
-To check both locked dependency graphs and run the platform-neutral suites,
+To check the locked dependency graph and run the platform-neutral suites,
 use the .NET SDK version in `global.json`. Run from the repository root
 with an empty package cache to verify the configured public source.
 
@@ -22,8 +21,6 @@ for suite in Core Presentation; do
   project="tests/Honua.Field.$suite.Tests/Honua.Field.$suite.Tests.csproj"
   dotnet restore "$project" --configfile NuGet.config --locked-mode
   dotnet test "$project" --no-restore --configuration Release
-  dotnet restore "$project" --configfile NuGet.config --locked-mode -p:EnableAssignedWorkPilot=true
-  dotnet test "$project" --no-restore --configuration Release -p:EnableAssignedWorkPilot=true
 done
 ```
 

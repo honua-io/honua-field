@@ -57,7 +57,7 @@ public sealed class OrdinaryRecordReplay(
         }
 
         var request = new OrdinaryReplayRequest(scope.Principal, scope.NativeOrigin, () => CanReplay(entry));
-        var sync = syncFactory(request);
+        using var sync = syncFactory(request);
         try
         {
             var result = entry.Record.Status == RecordStatus.Deleted
@@ -128,7 +128,7 @@ public sealed class OrdinaryRecordReplay(
 
         try
         {
-            var sync = syncFactory(request);
+            using var sync = syncFactory(request);
             IReadOnlyList<FeatureSyncResult> results = entries.Count == 1
                 ? [await sync.SubmitAsync(entries[0].Record, scope.Target, ct)]
                 : await sync.SubmitBatchAsync(entries.Select(entry => entry.Record).ToArray(), scope.Target, ct);
@@ -149,29 +149,32 @@ public sealed class OrdinaryRecordReplay(
         }
     }
 
-    public Task<bool> ReplayPhotosAsync(FieldRecordEntry entry, CancellationToken cancellationToken = default)
+    public async Task<bool> ReplayPhotosAsync(FieldRecordEntry entry, CancellationToken cancellationToken = default)
     {
         if (entry.OrdinaryReplayScope is not { } scope || !CanReplay(entry))
         {
-            return Task.FromResult(false);
+            return false;
         }
 
         var request = new OrdinaryReplayRequest(scope.Principal, scope.NativeOrigin, () => CanReplay(entry));
-        return OrdinaryPhotoReplay.ReplayAsync(entry, syncFactory(request), scope.Target,
-            CaptureFiles.MediaDirectory, book.SaveAsync, cancellationToken);
+        using var sync = syncFactory(request);
+        return await OrdinaryPhotoReplay.ReplayAsync(entry, sync, scope.Target,
+            CaptureFiles.MediaDirectory, book.SaveAsync, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<FeatureQueryResult> PullAsync(OrdinaryReplayScope scope, CancellationToken ct)
     {
         var request = new OrdinaryReplayRequest(scope.Principal, scope.NativeOrigin, () => MatchesPullScope(scope));
-        var result = await syncFactory(request).QueryAsync(scope.Target, "1=1", ct);
+        using var sync = syncFactory(request);
+        var result = await sync.QueryAsync(scope.Target, "1=1", ct);
         return MatchesPullScope(scope) ? result : FeatureQueryResult.Fail(BlockedMessage);
     }
 
     public async Task<InboxPage> PullPageAsync(OrdinaryReplayScope scope, int offset, int pageSize, CancellationToken ct)
     {
         var request = new OrdinaryReplayRequest(scope.Principal, scope.NativeOrigin, () => MatchesPullScope(scope));
-        var page = await syncFactory(request).QueryPageAsync(scope.Target, offset, pageSize, "1=1", ct);
+        using var sync = syncFactory(request);
+        var page = await sync.QueryPageAsync(scope.Target, offset, pageSize, "1=1", ct);
         return MatchesPullScope(scope) ? page : throw new InvalidOperationException(BlockedMessage);
     }
 }

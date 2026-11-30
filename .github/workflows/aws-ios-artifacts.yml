@@ -74,13 +74,9 @@ jobs:
           fi
           previous_build=0
           for checkout in field-previous .; do
-            pilot=()
             signing=()
             if [[ "$FIELD_RUNTIME" == ios-arm64 ]]; then
               signing=(-p:EnableCodeSigning=false -p:CodesignRequireProvisioningProfile=false)
-            fi
-            if [[ "$checkout" == "." ]]; then
-              pilot=(-p:EnableAssignedWorkPilot=true)
             fi
             if [[ -n "$FIELD_FIXTURE_URL" ]]; then
               settings="$checkout/src/Honua.Field.App/Resources/Raw/appsettings.json"
@@ -126,7 +122,7 @@ jobs:
                 "${restore_credentials[@]}" NUGET_PACKAGES="$packages" \
                 dotnet build src/Honua.Field.App/Honua.Field.App.csproj \
                 -p:FieldTargetFramework=net11.0-ios -p:RuntimeIdentifier="$FIELD_RUNTIME" \
-                -p:RestoreConfigFile="$PWD/NuGet.config" "${pilot[@]}" "${signing[@]}" \
+                -p:RestoreConfigFile="$PWD/NuGet.config" "${signing[@]}" \
                 --configuration Debug --disable-build-servers
             )
             if [[ "$checkout" == "." && "$FIELD_VALIDATION_FEED_AVAILABLE" == true ]]; then

@@ -5,7 +5,7 @@
     lockfile-compatible configuration (it replaces the MSBuild property-valued
     PackageReference versions that previously blocked RestorePackagesWithLockFile
     with NU1015). Update the SDK and Mobile package trains below, then
-    regenerate the lock files for both assigned-work configurations.
+    regenerate the lock files.
   -->
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
@@ -30,10 +30,8 @@
     <PackageVersion Include="Honua.Sdk.GeoServices" Version="$(HonuaSdkDotNetTrainVersion)" />
     <PackageVersion Include="Honua.Sdk.Grpc" Version="$(HonuaSdkDotNetTrainVersion)" />
     <PackageVersion Include="Honua.Sdk.Geometry" Version="$(HonuaSdkDotNetTrainVersion)" />
-    <PackageVersion Include="Honua.Mobile.Sdk" Version="$(HonuaMobileVersion)" />
     <PackageVersion Include="Honua.Mobile.Offline" Version="$(HonuaMobileVersion)" />
-    <PackageVersion Include="Honua.Mobile.Offline.Tasks" Version="$(HonuaMobileVersion)" Condition="'$(EnableAssignedWorkPilot)' == 'true'" />
-    <PackageVersion Include="Honua.Mobile.Maui" Version="$(HonuaMobileVersion)" />
+    <PackageVersion Include="Honua.Mobile.Offline.Tasks" Version="$(HonuaMobileVersion)" />
     <PackageVersion Include="Geospatial.Grpc" Version="1.5.0" />
   </ItemGroup>
 

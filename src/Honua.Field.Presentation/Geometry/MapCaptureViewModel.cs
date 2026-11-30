@@ -130,6 +130,8 @@ public sealed class MapCaptureViewModel : ObservableObject
         if (!ReferenceEquals(Vertices[index], committed))
         {
             Vertices[index] = committed;
+            OnPropertyChanged(nameof(IsComplete));
+            OnPropertyChanged(nameof(TopologyWarning));
         }
 
         return snap;

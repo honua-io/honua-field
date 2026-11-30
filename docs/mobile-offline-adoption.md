@@ -242,5 +242,14 @@ cancels the previous sync. Replays retain the original command IDs and expected
 versions, and persist receipts or terminal conflict evidence in the account's
 encrypted store.
 
+Call `QueueCompletionWithAttachmentsAsync` with the inspection's task ID,
+expected version and local evidence references. A reassignment conflict keeps
+the original notes and references available for review. To report another problem
+at the same asset, call `QueueAssetRequestAsync` with a new task ID and command
+ID, the service and profile IDs, the asset ID and a title. The server uses the
+asset's location. Retrying uses the original request IDs. The request receipt
+confirms the asset-linked title. Inspection attachment references identify local
+evidence and do not establish that a file was uploaded.
+
 The host integration tests exercise the versioned packages and encrypted store
 with controlled HTTP responses. A pilot rollout also requires verification with a deployed server and installed app.

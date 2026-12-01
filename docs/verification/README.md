@@ -5,6 +5,9 @@ lists the Android emulator, iPhone and iPad simulator, and AWS Device Farm runs.
 It includes the commands and results for offline form submission, app upgrades,
 photo replay, GPS capture, and phone and tablet geometry editing.
 
+The [shell decision](shell-map-android.md) records the installed Android hybrid
+spike and the measurements behind the choice to retain native MAUI screens.
+
 ## Earlier Android form screenshots
 
 The four screenshots below were captured with the .NET 10 Field app on a

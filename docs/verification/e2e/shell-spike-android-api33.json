@@ -1,0 +1,146 @@
+{
+  "dateUtc": "2026-12-01",
+  "spikeSource": "f31855281e8afe65e52ae0f2185b58f01c017e91",
+  "apkSha256": "242a4a6e7f2d09f0214bd374d8d2713ea2f10879c68a77db80459a597ba03b9f",
+  "androidFingerprint": "google/sdk_gphone64_x86_64/emu64x:13/TE1A.240213.009/12342917:userdebug/dev-keys",
+  "archive": {
+    "source": "https://build.protomaps.com/20261130.pmtiles",
+    "bounds": [
+      -125,
+      37,
+      -113,
+      49
+    ],
+    "sizeBytes": 2032001232,
+    "sha256": "e705ddb2ed7254034c9634582261e4ee47f924085294207eeceb9e0a01075b88",
+    "addressedTiles": 2191093,
+    "firstVisibleTileMs": null
+  },
+  "coldStarts": [
+    {
+      "trial": 1,
+      "activityLaunchState": "COLD",
+      "activityTotalMs": 6793,
+      "usableTodayMs": 11067,
+      "today": "0 pending inspections"
+    },
+    {
+      "trial": 2,
+      "activityLaunchState": "COLD",
+      "activityTotalMs": 6368,
+      "usableTodayMs": 12157,
+      "today": "0 pending inspections"
+    },
+    {
+      "trial": 3,
+      "activityLaunchState": "COLD",
+      "activityTotalMs": 5497,
+      "usableTodayMs": 11194,
+      "today": "0 pending inspections"
+    },
+    {
+      "trial": 4,
+      "activityLaunchState": "COLD",
+      "activityTotalMs": 3384,
+      "usableTodayMs": 8236,
+      "today": "0 pending inspections"
+    },
+    {
+      "trial": 5,
+      "activityLaunchState": "COLD",
+      "activityTotalMs": 3488,
+      "usableTodayMs": 7093,
+      "today": "0 pending inspections"
+    }
+  ],
+  "photoCaptures": [
+    {
+      "shutterToPersistMs": 9251,
+      "shutterToFirstConfirmMs": 546,
+      "pending": 2,
+      "shutterControl": [
+        720,
+        2800,
+        "com.android.camera2:id/shutter_button Shutter "
+      ],
+      "confirmControl": [
+        720,
+        2800,
+        "com.android.camera2:id/done_button Done "
+      ]
+    },
+    {
+      "shutterToPersistMs": 8138,
+      "shutterToFirstConfirmMs": 555,
+      "pending": 3,
+      "shutterControl": [
+        720,
+        2800,
+        "com.android.camera2:id/shutter_button Shutter "
+      ],
+      "confirmControl": [
+        720,
+        2800,
+        "com.android.camera2:id/done_button Done "
+      ]
+    },
+    {
+      "shutterToPersistMs": 10163,
+      "shutterToFirstConfirmMs": 583,
+      "pending": 4,
+      "shutterControl": [
+        720,
+        2800,
+        "com.android.camera2:id/shutter_button Shutter "
+      ],
+      "confirmControl": [
+        720,
+        2800,
+        "com.android.camera2:id/done_button Done "
+      ]
+    },
+    {
+      "shutterToPersistMs": 8700,
+      "shutterToFirstConfirmMs": 870,
+      "pending": 5,
+      "shutterControl": [
+        720,
+        2800,
+        "com.android.camera2:id/shutter_button Shutter "
+      ],
+      "confirmControl": [
+        720,
+        2800,
+        "com.android.camera2:id/done_button Done "
+      ]
+    },
+    {
+      "shutterToPersistMs": 10030,
+      "shutterToFirstConfirmMs": 853,
+      "pending": 6,
+      "shutterControl": [
+        720,
+        2800,
+        "com.android.camera2:id/shutter_button Shutter "
+      ],
+      "confirmControl": [
+        720,
+        2800,
+        "com.android.camera2:id/done_button Done "
+      ]
+    }
+  ],
+  "decision": "Retain native MAUI screens",
+  "pan": {
+    "fixturePoints": 50000,
+    "initialStyleReady": false,
+    "samples": []
+  },
+  "talkBack": {
+    "version": "14.2.0.618048417",
+    "touchExplorationEnabled": true,
+    "gestures": 30,
+    "observedAppFieldFocusEvents": 0,
+    "appInputDispatchTimeoutMs": 5033
+  }
+}

@@ -21,21 +21,26 @@ public sealed class SpikeStore(string directory, Func<Task<string?>>? getKey = n
     public async Task<double[][]> PrepareAssetsAsync(Func<int, Task>? progress = null)
     {
         var assets = (await StoresAsync()).Assets;
-        var records = await assets.LoadAllAsync();
-        // Setup is excluded from the pan measurement. Stable IDs make interrupted preparation resumable.
-        var existing = records.Select(x => x.Record.RecordId).ToHashSet(StringComparer.Ordinal);
-        for (var i = 0; i < 50_000; i++)
+        // Batch only fixture preparation; the measured viewport receives the hydrated record store output.
+        await assets.SaveAsync(new CollectRecordEntry(new FieldRecord
         {
-            var id = $"asset-{i}";
-            if (i % 250 == 0 && progress is not null) await progress(i);
-            if (existing.Contains(id)) continue;
-            await assets.SaveAsync(new CollectRecordEntry(new FieldRecord
-            {
-                RecordId = id, FormId = "shell-spike-assets",
-                Location = new FieldGeoPoint(45.40 + i / 250 * 0.0012, -122.85 + i % 250 * 0.0015)
-            }));
-        }
-        records = await assets.LoadAllAsync();
+            RecordId = "asset-0", FormId = "shell-spike-assets",
+            Location = new FieldGeoPoint(45.40, -122.85)
+        }));
+        var builder = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = Path.Combine(directory, "assets.db") };
+        if (getKey is not null && await getKey() is { } key) builder.Password = key;
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(builder.ToString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            WITH RECURSIVE series(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM series WHERE i<49999)
+            INSERT OR IGNORE INTO collect_records(record_id,form_id,status,lat,lon,created_utc,values_json,sync_state,failed_attempts,version)
+            SELECT 'asset-'||i,form_id,status,45.40+(i/250)*0.0012,-122.85+(i%250)*0.0015,
+                   created_utc,values_json,sync_state,failed_attempts,version FROM series,collect_records WHERE record_id='asset-0';
+            """;
+        await command.ExecuteNonQueryAsync();
+        if (progress is not null) await progress(50000);
+        var records = await assets.LoadAllAsync();
         return records.Select(x => new[] { x.Record.Location!.Longitude, x.Record.Location.Latitude }).ToArray();
     }
     public async Task<bool> QueueAsync(string name, string notes, string? photoPath = null)

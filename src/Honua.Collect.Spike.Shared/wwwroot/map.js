@@ -57,7 +57,7 @@ export function show() {
   map.on('error',event=>report(`Map error: ${event.error.message}`));
   document.querySelector('#archive').addEventListener('change', async event=>{
     const current = map, signal = bindings.signal, file = event.target.files?.[0];
-    const selection = ++archiveSelection;
+    const selection = ++archiveSelection, selectedAt = performance.now();
     if (!file) return;
     try {
       const source = new globalThis.pmtiles.FileSource(file);
@@ -79,6 +79,23 @@ export function show() {
         current.addSource('archive',{type:'raster',url:'pmtiles://local-archive',tileSize:256});
         current.addLayer({id:'archive-raster',type:'raster',source:'archive'});
       } else throw new Error('Unsupported archive tile encoding');
+      const visibleLayers = current.getStyle().layers.filter(layer => layer.source === 'archive').map(layer => layer.id);
+      function firstVectorFrame() {
+        if (selection !== archiveSelection || current !== map) {
+          current.off('render', firstVectorFrame);
+          return;
+        }
+        if (!tileReads.some(read => /\/\d+\/\d+\/\d+$/.test(read.url))) return;
+        const visibleFeatures = current.queryRenderedFeatures({layers: visibleLayers}).length;
+        if (!visibleFeatures) return;
+        current.off('render', firstVectorFrame);
+        const frameMs = performance.now() - selectedAt;
+        requestAnimationFrame(() => {
+          window.honuaTileMeasurement = {bytes:file.size, visibleFeatures, frameMs, nextAnimationFrameMs:performance.now()-selectedAt};
+          console.info('HONUA168_VISIBLE_TILE ' + JSON.stringify(window.honuaTileMeasurement));
+        });
+      }
+      current.on('render', firstVectorFrame);
       current.jumpTo({center:[header.centerLon,header.centerLat],zoom:header.centerZoom});
       report(`Local archive ${file.name}: ${file.size} bytes. File slices avoid loading the whole archive. Tile read timing excludes visible-frame latency.`);
     } catch(error) { if (map === current && selection === archiveSelection) report(`Archive failed: ${error.message}`); }

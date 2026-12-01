@@ -92,6 +92,7 @@
         {
             var photo = await Capture.CaptureAsync();
             if (!await Store.QueueAsync(name.Trim(), notes, photo.Path)) { message = "Inspection validation failed"; return; }
+            Console.WriteLine("HONUA168_PHOTO_OUTBOX_PERSISTED");
             var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(photo.Started).TotalMilliseconds;
             records = await Store.LoadAsync();
             message = $"Photo queued locally in {elapsed:F0} ms after native picker returned (not shutter latency)";

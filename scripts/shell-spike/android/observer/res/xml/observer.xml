@@ -1,0 +1,1 @@
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android" android:accessibilityEventTypes="typeViewAccessibilityFocused" android:accessibilityFeedbackType="feedbackGeneric" android:packageNames="io.honua.collect.spike" android:canRetrieveWindowContent="true" android:notificationTimeout="0" />

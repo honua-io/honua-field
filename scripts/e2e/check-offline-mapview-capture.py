@@ -235,24 +235,29 @@ def capture_tiles(device, directory, stage, result):
 
 def watch_tile_opens(device, result):
     directories = sorted({f"files/tiles/{Path(key).parent}" for key in basemap["fixture_markers"]()})
-    sentinel = ".watch-ready"
-    probe = f"{directories[0]}/{sentinel}"
-    watch = result["legacyOpenWatch"] = {"ready": False}
-    command = (f"touch {probe} && "
+    root = directories[0]
+    watch = result["legacyOpenWatch"] = {"directory": root, "ready": False, "captureComplete": False}
+    command = (f"touch {root}/.watch-ready {root}/.watch-complete && "
                f"(toybox inotifyd - {' '.join(directories)} >files/png-events.log 2>&1 </dev/null & echo $!)")
     pid = device.shell(f"run-as {PACKAGE} sh -c {shlex.quote(command)}")
     check(pid.isdecimal(), f"Could not start inotifyd: {pid}")
     watch["pid"] = int(pid)
+    confirm_watch_event(device, watch, ".watch-ready")
+    watch["ready"] = True
+
+
+def confirm_watch_event(device, watch, sentinel):
+    root = watch["directory"]
+    probe = f"{root}/{sentinel}"
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        device.shell("run-as", PACKAGE, "kill", "-0", pid)
+        device.shell("run-as", PACKAGE, "kill", "-0", str(watch["pid"]))
         device.shell("run-as", PACKAGE, "cat", probe)
         events = device.shell("run-as", PACKAGE, "cat", "files/png-events.log")
-        if re.search(r"(?m)^r\s+" + re.escape(directories[0]) + r"\s+" + re.escape(sentinel) + "$", events):
-            watch["ready"] = True
+        if re.search(r"(?m)^r\s+" + re.escape(root) + r"\s+" + re.escape(sentinel) + "$", events):
             return
         time.sleep(0.1)
-    raise RuntimeError(f"Missing inotifyd readiness event for {probe}")
+    raise RuntimeError(f"Missing inotifyd event for {probe}")
 
 
 def tile_evidence(device, directory, result):
@@ -286,6 +291,19 @@ def verified_sqlite_tiles(rows, fixture, visible):
     check(not missing, f"Visible fixture tiles absent from SQLite: {sorted(missing)}")
 
 
+def error_detail(error):
+    detail = str(error)
+    if isinstance(error, subprocess.CalledProcessError):
+        for label, stream in (("stdout", error.stdout), ("stderr", error.stderr)):
+            if stream:
+                try:
+                    excerpt = stream[:4096].decode() if isinstance(stream, bytes) else stream[:4096]
+                except UnicodeDecodeError:
+                    excerpt = f"<binary data, {len(stream)} bytes>"
+                detail += f" {label}={excerpt!r}"
+    return detail
+
+
 def exercise(device, apk, directory, candidate, result):
     directory.mkdir()
     result["apkSha256"] = hashlib.sha256(apk.read_bytes()).hexdigest()
@@ -296,10 +314,11 @@ def exercise(device, apk, directory, candidate, result):
         digest = device.shell("sha256sum", path.removeprefix("package:")).partition(" ")[0]
         result["installedApkSha256"] = digest
         check(digest == result["apkSha256"], "Installed APK digest differs from the supplied APK")
-        fixture = result["fixture"] = {"runAs": device.shell("run-as", PACKAGE, "id"),
-                                       "privateRoot": device.shell("run-as", PACKAGE, "pwd"),
-                                       "androidUser": device.shell("am", "get-current-user")}
+        fixture = result["fixture"] = {}
         try:
+            fixture["androidUser"] = device.shell("am", "get-current-user")
+            fixture["runAs"] = device.shell("run-as", PACKAGE, "id")
+            fixture["privateRoot"] = device.shell("run-as", PACKAGE, "pwd")
             basemap["seed_legacy"](device, evidence=fixture)
         finally:
             (directory / "fixture.json").write_text(json.dumps(fixture, indent=2) + "\n")
@@ -323,6 +342,9 @@ def exercise(device, apk, directory, candidate, result):
         before = result["beforeRestart"] = {}
         snapshot = directory / "before-restart"
         snapshot.mkdir()
+        watch = result["legacyOpenWatch"]
+        confirm_watch_event(device, watch, ".watch-complete")
+        watch["captureComplete"] = True
         tile_evidence(device, snapshot, before)
         verified_sqlite_tiles(before["sqliteRows"], fixture, result["offline-start"]["renderedTilePixels"])
         # Remove the file fallback from its lookup path while the app is stopped.
@@ -345,7 +367,7 @@ def exercise(device, apk, directory, candidate, result):
         verified_sqlite_tiles(result["sqliteRows"], fixture, reopened)
         result["sqliteTiles"] = len(result["sqliteRows"])
     except Exception as error:
-        result["error"] = str(error)
+        result["error"] = error_detail(error)
         observations = result["failureObservationsUtc"] = {}
         try:
             geometry["snapshot"](device, directory, "failure")
@@ -361,12 +383,12 @@ def exercise(device, apk, directory, candidate, result):
             check(ET.fromstring(hierarchy).tag == "hierarchy", "Failure dump did not contain an Android UI hierarchy")
             (directory / "failure.xml").write_bytes(hierarchy)
         except (OSError, RuntimeError, subprocess.SubprocessError, ET.ParseError) as diagnostic_error:
-            result["diagnosticError"] = str(diagnostic_error)
+            result["diagnosticError"] = error_detail(diagnostic_error)
         if "sqliteRows" not in result:
             try:
                 tile_evidence(device, directory, result)
             except (OSError, RuntimeError, subprocess.SubprocessError, sqlite3.Error) as diagnostic_error:
-                result["tileDiagnosticError"] = str(diagnostic_error)
+                result["tileDiagnosticError"] = error_detail(diagnostic_error)
         raise
     finally:
         try:
@@ -374,7 +396,7 @@ def exercise(device, apk, directory, candidate, result):
                 device.adb("uninstall", PACKAGE)
                 check(not device.shell("pm", "list", "packages", PACKAGE), "Field is still installed after uninstall")
         except Exception as cleanup_error:
-            result["cleanupError"] = str(cleanup_error)
+            result["cleanupError"] = error_detail(cleanup_error)
             if "error" not in result:
                 raise
 
@@ -388,8 +410,8 @@ def compare_variants(device, variants, directory, report):
             exercise(device, apk, directory / name, name == "mapview", result)
             result["passed"] = True
         except Exception as error:
-            result["error"] = str(error)
-            failures.append(f"{name}: {error}")
+            result["error"] = error_detail(error)
+            failures.append(f"{name}: {result['error']}")
         (directory / "results.json").write_text(json.dumps(report, indent=2) + "\n")
     check(not failures, " | ".join(failures))
 

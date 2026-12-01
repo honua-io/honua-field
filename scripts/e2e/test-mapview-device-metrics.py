@@ -4,9 +4,11 @@
 """Check Android timing and process attribution against stable dumpsys examples."""
 import io
 import hashlib
+import json
 from pathlib import Path
 import re
 import runpy
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -110,8 +112,10 @@ class DeviceMetricsTests(unittest.TestCase):
                     return "package:/data/app/base.apk"
                 if args[0] == "sha256sum":
                     return self.sha + "  /data/app/base.apk"
+                if args == ("am", "get-current-user"):
+                    return "0"
                 if args == ("run-as", PACKAGE, "id"):
-                    raise RuntimeError("run-as denied")
+                    raise subprocess.CalledProcessError(1, args, output=b"device message", stderr=b"run-as denied")
                 return ""
 
             def adb(self, *args):
@@ -128,9 +132,12 @@ class DeviceMetricsTests(unittest.TestCase):
                 apk = directory / "field.apk"
                 apk.write_bytes(b"test")
                 with patch.dict(exercise.__globals__["geometry"], {"snapshot": Mock(side_effect=RuntimeError("no screenshot"))}):
-                    with self.assertRaisesRegex(RuntimeError, "run-as denied"):
+                    with self.assertRaises(subprocess.CalledProcessError):
                         exercise(device, apk, directory / "report", False, result)
-                self.assertEqual("run-as denied", result["error"])
+                self.assertIn("exit status 1", result["error"])
+                self.assertIn("stdout='device message'", result["error"])
+                self.assertIn("stderr='run-as denied'", result["error"])
+                self.assertEqual({"androidUser": "0"}, json.loads((directory / "report/fixture.json").read_text()))
                 self.assertEqual(device.sha, result["installedApkSha256"])
                 self.assertEqual(cleanup_fails, device.installed)
                 self.assertEqual("uninstall failed" if cleanup_fails else None, result.get("cleanupError"))

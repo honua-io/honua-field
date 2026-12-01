@@ -2,9 +2,10 @@
 # Copyright (c) Honua Geo Inc.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Exercise signed IPA preflight validation without macOS or a connected iPhone."""
+"""Exercise installed Android and signed iPhone preflights without personal devices."""
 
 from datetime import datetime
+import hashlib
 import json
 from pathlib import Path
 import plistlib
@@ -19,6 +20,80 @@ from unittest.mock import patch
 check = runpy.run_path(str(Path(__file__).with_name("check-upgrade-identity.py")))
 APP_ID = check["APP_ID"]
 DEVICE_UDID = "test-phone-udid"
+
+
+class AndroidInstalledPreflightTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.args = SimpleNamespace(
+            apk=root / "candidate.apk", adb="adb", aapt2="aapt2", apksigner="apksigner",
+            android_serial="private-serial", android_report=root / "receipt.json",
+        )
+        self.args.apk.write_bytes(b"candidate")
+        self.device_path = "/data/app/private-path/base.apk"
+        self.paths = f"package:{self.device_path}\n"
+        self.installed_id = APP_ID
+        self.installed_version = 4
+        self.installed_cert = "ab" * 32
+        self.candidate_cert = self.installed_cert
+        self.addCleanup(patch.stopall)
+        patch.object(subprocess, "run", side_effect=self.pull).start()
+        patch.object(subprocess, "check_output", side_effect=self.read_command).start()
+
+    def pull(self, command, *, check, stdout):
+        self.assertEqual(command[:-1], ["adb", "-s", self.args.android_serial, "pull", self.device_path])
+        self.assertTrue(check)
+        self.assertEqual(stdout, subprocess.DEVNULL)
+        Path(command[-1]).write_bytes(b"installed")
+
+    def read_command(self, command, *, text):
+        self.assertTrue(text)
+        if command[0] == "adb":
+            self.assertEqual(command, ["adb", "-s", self.args.android_serial, "shell", "pm", "path", APP_ID])
+            return self.paths
+        candidate = command[-1] == self.args.apk
+        if command[:3] == ["aapt2", "dump", "badging"]:
+            package, version = (APP_ID, 5) if candidate else (self.installed_id, self.installed_version)
+            return (f"package: name='{package}' versionCode='{version}'\n"
+                    f"application-label:'{check['APP_TITLE']}'\n"
+                    f"launchable-activity: name='{check['ANDROID_LAUNCHER']}'\n")
+        if command[:3] == ["aapt2", "dump", "xmltree"]:
+            return ("  E: queries (line=1)\n    E: intent (line=2)\n      E: action (line=3)\n"
+                    '        A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.media.action.IMAGE_CAPTURE"\n')
+        self.assertEqual(command[:-1], ["apksigner", "verify", "--print-certs"])
+        return f"Signer #1 certificate SHA-256 digest: {self.candidate_cert if candidate else self.installed_cert}\n"
+
+    def test_receipt_identifies_verified_bytes_without_device_identifiers(self):
+        check["check_installed_android"](self.args)
+        receipt = json.loads(self.args.android_report.read_text())
+        self.assertEqual(receipt, {
+            "check": "installed-apk-preflight", "package": APP_ID,
+            "signingCertificateSha256": [self.candidate_cert],
+            "installed": {"versionCode": 4, "apkSha256": hashlib.sha256(b"installed").hexdigest()},
+            "candidate": {"versionCode": 5, "apkSha256": hashlib.sha256(b"candidate").hexdigest()},
+        })
+
+    def test_unsupported_or_incompatible_baseline_does_not_produce_receipt(self):
+        for key, value, error in (
+            ("paths", "", "No installed"),
+            ("paths", self.paths + "package:/data/app/private-path/split.apk\n", "standalone APK"),
+            ("installed_id", "another.app", "application ID"),
+            ("installed_version", 5, "must increase"),
+            ("installed_version", 6, "must increase"),
+            ("installed_cert", "ff" * 32, "certificates differ"),
+        ):
+            with self.subTest(value=value), patch.object(self, key, value):
+                with self.assertRaisesRegex(SystemExit, error):
+                    check["check_installed_android"](self.args)
+                self.assertFalse(self.args.android_report.exists())
+
+    def test_preserves_existing_receipt(self):
+        self.args.android_report.write_text("existing receipt")
+        with self.assertRaises(FileExistsError):
+            check["check_installed_android"](self.args)
+        self.assertEqual(self.args.android_report.read_text(), "existing receipt")
 
 
 class IphonePreflightTests(unittest.TestCase):

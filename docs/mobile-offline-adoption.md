@@ -208,17 +208,40 @@ stay on the device and their record data can be exported as CSV or GeoJSON.
 
 ## Founder phone installation
 
-Use the previous and candidate builds of `io.honua.collect` (the installed app is named Honua Field). Back up any existing field data and use a dedicated test account. Install the previous build, populate the baseline in step 1, and install the candidate over it with the app closed.
+Use the founder-authorized Android phone and iPhone with a dedicated test account.
+If Honua Field (`io.honua.collect`) is already populated, keep that installation
+as the baseline. Confirm the owner has a recoverable copy of irreplaceable field
+data, record the installed build and the step 1 inventory, then close the app.
+If the app is absent, install the authorized previous build and populate it
+before recording that inventory. Preserve the app, its data and its secure-storage
+keys throughout. If the candidate is already installed, obtain a higher signed
+build from the original distributor.
 
-- **Android.** Use `apksigner verify --print-certs` on both APKs and confirm the signer matches. Install the candidate with `adb -s "$ANDROID_SERIAL" install -r "$CANDIDATE_APK"`. Independently generated CI debug keys can differ. For a debug upgrade, build both APKs with the same keystore.
-- **iPhone.** Use device builds signed for the same team and app identifier and provisioned for the founder’s phone. On a paired development Mac, run the preflight below, then extract the candidate IPA with `ditto -x -k "$CANDIDATE_IPA" "$EXTRACT_DIR"` into a new directory. Install the extracted app with `xcrun devicectl device install app --device "$DEVICE" "$EXTRACT_DIR"/Payload/*.app`. Simulator IPAs run only on simulator targets.
+**Android.** For a standalone APK, use Python 3.11 or later with `adb`,
+`aapt2` and `apksigner` on your path. Connect the phone, select its serial,
+and run the preflight with the trusted candidate APK built for that phone.
+It reads the installed base APK, verifies both signatures, and checks that the
+application ID and signers match and that the candidate version code increases.
+The JSON records both APK hashes and version codes and their signing certificate
+digests. For split APK installations, use the original distribution channel
+to deliver and verify the upgrade.
 
-Run the iPhone preflight on macOS with Python 3.11 or later and the two trusted
-developer-signed or ad hoc IPAs. Set `IPHONE_UDID` to the phone’s provisioning
-UDID, available in Xcode’s Devices and Simulators window. Keep it private.
-The report records both builds’ bundle and signing identities, versions and
-IPA hashes. Use the same IPAs for the on-device upgrade and attach the report
-to the completed journey record.
+```bash
+python3 scripts/check-upgrade-identity.py \
+  --android-serial "$ANDROID_SERIAL" --apk "$CANDIDATE_APK" \
+  --android-report android-apk-preflight.json
+```
+
+After the preflight passes, install that same APK in place with
+`adb -s "$ANDROID_SERIAL" install -r "$CANDIDATE_APK"`.
+
+**iPhone.** On a paired Mac with Python 3.11 or later, obtain the trusted
+developer-signed or ad hoc IPA for the installed baseline and a higher build
+signed for the same app and team. Both profiles must authorize this iPhone.
+Match the previous IPA to the installed build using the owner's distribution
+record. Set `IPHONE_UDID` to the provisioning UDID from Xcode’s Devices and
+Simulators window. Keep it private. The JSON records bundle and signing
+identities, versions and IPA hashes.
 
 ```bash
 python3 scripts/check-upgrade-identity.py \
@@ -226,7 +249,15 @@ python3 scripts/check-upgrade-identity.py \
   --iphone-udid "$IPHONE_UDID" --iphone-report iphone-ipa-preflight.json
 ```
 
-Complete steps 2–8 and record the previous and candidate versions, artifact digests, device model, OS, date and receipt IDs. Keep device serials and account credentials private. The [Device Farm smoke](verification/e2e/README.md#aws-device-farm-native-smoke) verifies Records and geometry on the chosen model. The [physical Android upgrade](verification/e2e/README.md#aws-physical-android-in-place-update) checks the installed version, app UID and queued record on one phone before and after updating.
+After the preflight passes, extract that candidate IPA with
+`ditto -x -k "$CANDIDATE_IPA" "$EXTRACT_DIR"` into a new directory. Install
+the extracted app with `xcrun devicectl device install app --device "$DEVICE" "$EXTRACT_DIR"/Payload/*.app`.
+
+On each phone, confirm the installed candidate version and complete steps 2–8.
+Attach its preflight and journey receipts, including the previous and candidate
+versions, artifact digests, device model, OS, date and redacted record IDs.
+Keep device serials, account credentials and private records out of the report.
+The [Device Farm smoke](verification/e2e/README.md#aws-device-farm-native-smoke) verifies Records and geometry on the chosen model. The [physical Android upgrade](verification/e2e/README.md#aws-physical-android-in-place-update) checks the installed version, app UID and queued record on one phone before and after updating.
 
 ## Result record
 

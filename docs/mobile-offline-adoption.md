@@ -216,13 +216,24 @@ Use the founder’s iPhone and a fresh installation of Honua Field
    team and provisioning profile authorized for this device and bundle ID.
    If an earlier preview is installed, delete it. Install and launch the signed
    Field candidate. Record the Field build, phone model and iOS version.
-2. Turn on Airplane Mode and turn off Wi-Fi. Open the bundled Sample Inspection,
-   enter a recognizable test value and save it as a draft.
-3. Close Field from the app switcher. Relaunch it while still offline, open
-   Records and confirm the draft contains the same value.
-4. Record pass or the first failing step with the build and device details in
-   [Field #173](https://github.com/honua-io/honua-field/issues/173). Keep the
-   device identifier and signing details private.
+2. While online, use the configured test deployment and a published form that
+   allows offline collection. In **Capture**, tap **Download Latest Form** and
+   wait for the loaded version to appear. Sign in to the deployment if required.
+3. Turn on Airplane Mode and turn off Wi-Fi. In **Capture**, tap **Start New
+   Inspection**, enter a recognizable test value, then tap **Save draft**.
+   Find the record in **Records → Drafts** and note its ID.
+4. Close Field from the app switcher. Relaunch it while still offline, open
+   **Records → Drafts**, and reopen the same ID. Check the value you entered.
+   Record the result or first failing step with the Field build and commit,
+   phone model, and iOS version in [Field #173](https://github.com/honua-io/honua-field/issues/173).
+   Keep the device identifier and signing details private.
+
+A fresh install also supports a serverless Outbox check. With Airplane Mode
+on and Wi-Fi off, choose **Capture → Sample Inspection Demo**. Enter a
+recognizable **Site name**, leave **Status** and **Priority** at their
+defaults, and tap **Submit**. Note the ID under **Records → Outbox**. Close
+and relaunch Field while still offline and verify the same ID is listed.
+Record this as an Outbox result separately from the published-form draft.
 
 ## Testing an in-place upgrade
 

@@ -468,7 +468,7 @@ def check_saved_snap(device, directory, draft_location):
 
 def check_published_picker(device, directory, mode, original):
     """Exercise the actual form editor on the installed app while its endpoint is disconnected."""
-    sizes = {prop: read_override(device, prop) for prop in ("size", "density")}
+    size_override = read_override(device, "size")
     rotations = {key: device.shell("settings", "get", "system", key)
                  for key in ("accelerometer_rotation", "user_rotation")}
     prior_radios = radio_settings(device)
@@ -524,7 +524,6 @@ def check_published_picker(device, directory, mode, original):
         report["offlineRadios"] = wait_offline(device)
         device.shell("settings", "put", "system", "accelerometer_rotation", "0")
         device.shell("settings", "put", "system", "user_rotation", "0")
-        device.shell("wm", "density", "240")
         for name, size in (("phone", PHONE), ("tablet", TABLET)):
             device.shell("wm", "size", f"{size[0]}x{size[1]}")
             current = form_element(size, visible_location, "reopened location")
@@ -574,8 +573,7 @@ def check_published_picker(device, directory, mode, original):
         raise
     finally:
         (directory / f"published-geopoint-{mode}.json").write_text(json.dumps(report, indent=2) + "\n")
-        for prop, match in sizes.items():
-            device.shell("wm", prop, match[1] if match else "reset")
+        device.shell("wm", "size", size_override[1] if size_override else "reset")
         for key, value in rotations.items():
             if value == "null":
                 device.shell("settings", "delete", "system", key)

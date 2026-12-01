@@ -38,7 +38,7 @@ jobs:
     # External forks do not have read access to the SDK package feed.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       HONUA_E2E_HTTP_PORT: '5189'
       HONUA_E2E_GRPC_PORT: '5190'
@@ -192,6 +192,7 @@ jobs:
             ${{ runner.temp }}/published-android-report/receipt-replay/offline-saved-point-snap.*
             ${{ runner.temp }}/published-android-report/gps-geometry/*
             ${{ runner.temp }}/published-android-report/downloaded-snap/*
+            ${{ runner.temp }}/published-android-report/download-scope/*
             ${{ runner.temp }}/published-android-report/feature-sync/feature-sync.trx
             ${{ runner.temp }}/published-android-report/feature-sync/server-diagnostics.log
             ${{ runner.temp }}/published-android-report/*/failure-state.json

@@ -8,7 +8,8 @@ using SkiaSharp;
 
 namespace Honua.Field.Core.Maps;
 
-/// <summary>Verifies encoded tile contents without retaining decoded bitmaps.</summary>
+/// <summary>Checks that Field can decode the static image used by both capture renderers.</summary>
+/// <remarks>The provider supplies no expected hash. The local digest only memoizes successful decodes.</remarks>
 public sealed class RasterTileValidator
 {
     private const int MaxRemembered = 256;
@@ -66,7 +67,7 @@ public sealed class RasterTileValidator
             return false;
         }
 
-        // Decoding at source size also checks small subframes of animated WebP.
+        // Capture displays the default frame, including its subframe at native size.
         var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
         var buffer = ArrayPool<byte>.Shared.Rent(info.BytesSize);
         try

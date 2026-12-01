@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.ComponentModel;
+using System.Text.Json;
 using Honua.Field.Core.Field;
 using Honua.Field.Core.Field.Annotation;
 using Honua.Field.Core.Field.Capture;
@@ -47,6 +48,7 @@ public class FieldViewModelTests
                             new FieldChoice { Value = "high", Label = "High" },
                         ],
                     },
+                    new FormField { FieldId = "location", Label = "Location", Type = FormFieldType.Location },
                     new FormField { FieldId = "photo", Label = "Photo", Type = FormFieldType.Photo },
                     new FormField { FieldId = "video", Label = "Video", Type = FormFieldType.Video },
                     new FormField { FieldId = "audio", Label = "Audio", Type = FormFieldType.Audio },
@@ -74,6 +76,26 @@ public class FieldViewModelTests
 
     private static FieldViewModel Field(FormPageViewModel page, string id) =>
         page.Fields.Single(f => f.FieldId == id);
+
+    [Fact]
+    public void Map_location_restores_draft_accuracy_and_commits_new_point_to_session()
+    {
+        var page = NewPage();
+        var field = Field(page, "location");
+        var saved = new FieldGeoPoint(21.31, -157.81, 4);
+        field.Value = JsonSerializer.SerializeToElement(saved);
+        Assert.Equal(saved, field.Location);
+
+        var changed = new List<string?>();
+        field.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        var applied = new FieldGeoPoint(21.32, -157.82);
+        field.Value = applied;
+
+        Assert.Equal(applied, page.Session.GetField("location").Value);
+        Assert.Equal(applied, field.Location);
+        Assert.Contains(nameof(FieldViewModel.Location), changed);
+        Assert.Contains(nameof(FieldViewModel.LocationText), changed);
+    }
 
     [Fact]
     public void Exposes_definition_metadata()

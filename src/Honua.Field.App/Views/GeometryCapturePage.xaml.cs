@@ -40,6 +40,9 @@ public partial class GeometryCapturePage : ContentPage
     private readonly CompatibilityRasterTiles _compatibilityTiles;
 #endif
     private bool _reopening;
+    private Action<FieldGeoPoint>? _applyLocation;
+    private Func<bool>? _locationScopeIsCurrent;
+    private bool _leavingPicker;
     private MapCaptureViewModel _vm = new(CapturedGeometryType.Point);
 
     private CaptureScope _draftScope;
@@ -92,6 +95,35 @@ public partial class GeometryCapturePage : ContentPage
 
         TypePicker.SelectedIndex = 0;
         UpdateStatus();
+    }
+
+    internal void ConfigureLocationPicker(FieldGeoPoint? previous, Action<FieldGeoPoint> apply, Func<bool> scopeIsCurrent)
+    {
+        _applyLocation = apply;
+        _locationScopeIsCurrent = scopeIsCurrent;
+        Title = "Pick location";
+        TypePicker.IsVisible = OfflineAreaButton.IsVisible = GpsButton.IsVisible = SavedGeometryActions.IsVisible = false;
+        CancelLocationButton.IsVisible = true;
+        DoneButton.Text = "Apply location";
+
+        if (previous is not null)
+        {
+            _vm.AddVertex(previous);
+            _map.Center = previous;
+            ApplyMapCamera();
+            Canvas.Invalidate();
+        }
+
+        UpdateStatus();
+    }
+
+    private async void OnCancelLocation(object? sender, EventArgs e)
+    {
+        if (!_leavingPicker)
+        {
+            _leavingPicker = true;
+            await Navigation.PopAsync();
+        }
     }
 
     private void OnWorkspaceSizeChanged(object? sender, EventArgs e)
@@ -328,6 +360,11 @@ public partial class GeometryCapturePage : ContentPage
 
     private async void OnToggleSnap(object? sender, EventArgs e)
     {
+        if (!VerifyDraftScope())
+        {
+            return;
+        }
+
         if (_vm.SnapEnabled)
         {
             DisableSnap();
@@ -619,6 +656,18 @@ public partial class GeometryCapturePage : ContentPage
             return;
         }
 
+        if (_applyLocation is { } apply)
+        {
+            if (!_leavingPicker)
+            {
+                _leavingPicker = true;
+                apply(_vm.Vertices[0]);
+                await Navigation.PopAsync();
+            }
+
+            return;
+        }
+
         var scope = CurrentCaptureScope();
         var capture = new CapturedGeometry(_vm.GeometryType, [.. _vm.Vertices], _map.Center, _map.Zoom);
         var geoJson = _vm.ToGeoJson();
@@ -638,6 +687,15 @@ public partial class GeometryCapturePage : ContentPage
 
     private bool VerifyDraftScope()
     {
+        if (_locationScopeIsCurrent is { } scopeIsCurrent && (!scopeIsCurrent() || _draftScope != CurrentCaptureScope()))
+        {
+            OnClear(this, EventArgs.Empty);
+            DisableSnap();
+            DoneButton.IsEnabled = false;
+            StatusLabel.Text = "Account, form or layer changed. Cancel and return to the original inspection.";
+            return false;
+        }
+
         if (_draftScope == CurrentCaptureScope())
         {
             return true;
@@ -902,10 +960,17 @@ public partial class GeometryCapturePage : ContentPage
         var warningChanged = !string.Equals(TopologyWarningLabel.Text, warning, StringComparison.Ordinal);
         TopologyWarningLabel.Text = warning;
         TopologyWarningLabel.IsVisible = warning is not null;
-        DoneButton.IsEnabled = warning is null;
+        DoneButton.IsEnabled = warning is null && (_applyLocation is null || _vm.IsComplete);
         if (warningChanged && warning is not null)
         {
             SemanticScreenReader.Default.Announce(warning);
+        }
+
+        if (_applyLocation is not null)
+        {
+            StatusLabel.Text = _vm.Vertices.Count == 0 ? "Tap the map to pick a location."
+                : Honua.Field.Core.Field.Capture.MediaCaptureMetadata.FormatGeotag(_vm.Vertices[0]);
+            return;
         }
 
         StatusLabel.Text = $"{_vm.GeometryType}: {_vm.Vertices.Count} vertex(es){(_vm.IsComplete ? " ✓" : string.Empty)}";

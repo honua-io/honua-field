@@ -23,6 +23,7 @@ working_dir=$(mktemp -d)
 fault_proxy_pid=
 reverse_started=false
 settings_written=false
+original_picker_density=
 latest_version=
 flow_number=0
 umask 077
@@ -52,6 +53,9 @@ cleanup() {
             "${adb[@]}" shell run-as "$app" rm -f files/appsettings.local.json || true
         fi
     fi
+    if [[ -n $original_picker_density ]]; then
+        "${adb[@]}" shell wm density "$original_picker_density" >/dev/null || true
+    fi
     rm -r -- "$working_dir"
 }
 
@@ -59,6 +63,18 @@ trap cleanup EXIT
 
 list_media() {
     "${adb[@]}" shell "run-as $app sh -c 'if [ -d files/media ]; then find files/media -type f; fi'"         | tr -d '\r' | LC_ALL=C sort
+}
+
+read_new_attachment() {
+    local -a new_media
+    list_media > "$working_dir/after"
+    mapfile -t new_media < <(LC_ALL=C comm -13 "$working_dir/before" "$working_dir/after")
+    if [[ ${#new_media[@]} -ne 1 ]]; then
+        echo "Expected one new stored attachment after restart, found ${#new_media[@]}." >&2
+        exit 1
+    fi
+    "${adb[@]}" exec-out run-as "$app" cat "${new_media[0]}" > "$working_dir/attachment"
+    test -s "$working_dir/attachment"
 }
 
 run_flow() {
@@ -132,14 +148,7 @@ if [[ ${HONUA_E2E_VERIFY_SAVED_SNAP:-0} == 1 ]]; then
     python3 "$script_dir/check-adaptive-geometry.py" "$serial" "${HONUA_E2E_REPORT_DIR:-$working_dir}" --saved-snap-target "$working_dir/draft-location.json"
 fi
 
-list_media > "$working_dir/after"
-mapfile -t new_media < <(LC_ALL=C comm -13 "$working_dir/before" "$working_dir/after")
-if [[ ${#new_media[@]} -ne 1 ]]; then
-    echo "Expected one new stored attachment after restart, found ${#new_media[@]}." >&2
-    exit 1
-fi
-"${adb[@]}" exec-out run-as "$app" cat "${new_media[0]}" > "$working_dir/attachment"
-test -s "$working_dir/attachment"
+read_new_attachment
 
 if [[ -n ${HONUA_E2E_CORRECTED_NAME:-} ]]; then
     touch "${HONUA_E2E_REJECTION_LIMIT_MARKER:?Use run-rejected-android.sh}"
@@ -191,7 +200,43 @@ fi
 if [[ -n $latest_version ]]; then
     readback_report+=(--latest-version "$latest_version")
 fi
-python3 "$script_dir/assert-field-record.py" --server "$endpoint" --api-key-file "$readback_key_file" \
-    --form "$form" --version "$version" --name "$name" --status open --status closed --total 2 \
-    --repeat-note 'Offline visit one' --repeat-note 'Offline visit two' \
-    --longitude=-157.81 --latitude=21.31 --attachment "$working_dir/attachment" "${readback_report[@]}"
+verify_record() {
+    local longitude=$1 latitude=$2
+    shift 2
+    python3 "$script_dir/assert-field-record.py" --server "$endpoint" --api-key-file "$readback_key_file" \
+        --form "$form" --version "$version" --name "$name" --status open --status closed --total 2 \
+        --repeat-note 'Offline visit one' --repeat-note 'Offline visit two' \
+        --longitude="$longitude" --latitude="$latitude" --attachment "$working_dir/attachment" "$@"
+}
+verify_record -157.81 21.31 "${readback_report[@]}"
+
+if [[ ${HONUA_E2E_VERIFY_SAVED_SNAP:-0} == 1 ]]; then
+    reports=${HONUA_E2E_REPORT_DIR:-$working_dir}
+    name="Mapped inspection $(date +%s)-${RANDOM}"
+    "${adb[@]}" reverse --remove "tcp:${port}"
+    "${adb[@]}" shell am force-stop "$app"
+    list_media > "$working_dir/before"
+    run_flow capture
+    "${adb[@]}" shell am force-stop "$app"
+    # MAUI reads Android's display density when the application process starts.
+    # Keep it stable while the picker moves between phone and tablet viewports.
+    original_picker_density=$("${adb[@]}" shell wm density | tr -d '\r' | sed -n 's/^Override density: //p')
+    original_picker_density=${original_picker_density:-reset}
+    "${adb[@]}" shell wm density 240
+    run_flow resume-draft-open
+    picker=(python3 "$script_dir/check-adaptive-geometry.py" "$serial")
+    "${picker[@]}" "$working_dir" --read-draft-location
+    "${picker[@]}" "$reports" --published-picker cancel --original "$working_dir/draft-location.json"
+    "${adb[@]}" shell am force-stop "$app"
+    run_flow resume-draft-open
+    "${picker[@]}" "$reports" --published-picker apply --original "$working_dir/draft-location.json"
+    run_flow resume-draft-submit
+    "${adb[@]}" shell am force-stop "$app"
+    run_flow verify-outbox
+    read_new_attachment
+    "${adb[@]}" reverse "tcp:${port}" "tcp:${port}" >/dev/null
+    run_flow sync
+    verify_record "$(jq -er '.acceptedAnswer.coordinates[0]' "$reports/published-geopoint-apply.json")" \
+        "$(jq -er '.acceptedAnswer.coordinates[1]' "$reports/published-geopoint-apply.json")" \
+        --report "$reports/published-geopoint-readback.json"
+fi

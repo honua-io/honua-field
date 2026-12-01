@@ -96,28 +96,24 @@ public sealed class FieldViewModel : ObservableObject
     public IReadOnlyList<MultipleChoiceOption> MultipleChoiceOptions =>
         _multipleChoiceOptions ??= Choices.Select(choice => new MultipleChoiceOption(this, choice)).ToArray();
 
-    /// <summary>Coordinates and accuracy for a captured or reopened location.</summary>
-    public string? LocationText
+    /// <summary>The captured point, including a location restored from a saved JSON answer.</summary>
+    public FieldGeoPoint? Location => Value switch
     {
-        get
-        {
-            var point = Value switch
-            {
-                FieldGeoPoint location => location,
-                JsonElement { ValueKind: JsonValueKind.Object } json
-                    when json.TryGetProperty(nameof(FieldGeoPoint.Latitude), out var latitude)
-                        && latitude.ValueKind == JsonValueKind.Number
-                        && json.TryGetProperty(nameof(FieldGeoPoint.Longitude), out var longitude)
-                        && longitude.ValueKind == JsonValueKind.Number => new FieldGeoPoint(
-                            latitude.GetDouble(),
-                            longitude.GetDouble(),
-                            json.TryGetProperty(nameof(FieldGeoPoint.AccuracyMeters), out var accuracy)
-                                && accuracy.ValueKind == JsonValueKind.Number ? accuracy.GetDouble() : null),
-                _ => null,
-            };
-            return point is null ? null : MediaCaptureMetadata.FormatGeotag(point);
-        }
-    }
+        FieldGeoPoint location => location,
+        JsonElement { ValueKind: JsonValueKind.Object } json
+            when json.TryGetProperty(nameof(FieldGeoPoint.Latitude), out var latitude)
+                && latitude.ValueKind == JsonValueKind.Number
+                && json.TryGetProperty(nameof(FieldGeoPoint.Longitude), out var longitude)
+                && longitude.ValueKind == JsonValueKind.Number => new FieldGeoPoint(
+                    latitude.GetDouble(),
+                    longitude.GetDouble(),
+                    json.TryGetProperty(nameof(FieldGeoPoint.AccuracyMeters), out var accuracy)
+                        && accuracy.ValueKind == JsonValueKind.Number ? accuracy.GetDouble() : null),
+        _ => null,
+    };
+
+    /// <summary>Coordinates and accuracy for a captured or reopened location.</summary>
+    public string? LocationText => Location is { } point ? MediaCaptureMetadata.FormatGeotag(point) : null;
 
     private IEnumerable<string> SelectedCodes => Value switch
     {
@@ -365,6 +361,7 @@ public sealed class FieldViewModel : ObservableObject
         OnPropertyChanged(nameof(Value));
         OnPropertyChanged(nameof(Choices));
         OnPropertyChanged(nameof(SelectedChoice));
+        OnPropertyChanged(nameof(Location));
         OnPropertyChanged(nameof(LocationText));
         if (_multipleChoiceOptions is { } options)
         {

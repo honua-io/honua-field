@@ -186,10 +186,11 @@ jobs:
             ${{ runner.temp }}/published-android-report/background-outbox/background-readback.json
             ${{ runner.temp }}/published-android-report/ordinary-scope/blocked-*.json
             ${{ runner.temp }}/published-android-report/*/correction-ledger.json
-            ${{ runner.temp }}/published-android-report/*/[0-9]-*.xml
+            ${{ runner.temp }}/published-android-report/*/[0-9]*-*.xml
             ${{ runner.temp }}/published-android-report/upgrade/*.xml
             ${{ runner.temp }}/published-android-report/adaptive/*
             ${{ runner.temp }}/published-android-report/receipt-replay/offline-saved-point-snap.*
+            ${{ runner.temp }}/published-android-report/receipt-replay/published-geopoint*
             ${{ runner.temp }}/published-android-report/gps-geometry/*
             ${{ runner.temp }}/published-android-report/downloaded-snap/*
             ${{ runner.temp }}/published-android-report/download-scope/*

@@ -88,6 +88,7 @@ jobs:
             '.head_sha == $sha and .head_repository.full_name == $repo and .path == ".github/workflows/ci.yml" and .conclusion == "success"' \
             "$report/mobile-run.json"
           gh run download "$run" --repo "$repo" --name mobile-mapview-candidate --dir "$RUNNER_TEMP/mobile-candidate"
+          cp "$RUNNER_TEMP/mobile-candidate/mobile-build-sha.txt" "$report/"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -95,7 +96,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$PACKAGE_SOURCE" in
-            artifact) source=() ;;
+            artifact) source=(--mobile-head-sha "$(jq -er .head_sha "$RUNNER_TEMP/mapview-evidence/mobile-run.json")") ;;
             nuget.org) source=(--published) ;;
             *) echo "::error::Unknown candidate source"; exit 1 ;;
           esac

@@ -4,7 +4,9 @@
 """Verify the Mobile train and map its exact package IDs to an isolated NuGet feed."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
+import re
 from urllib.request import urlopen
 import xml.etree.ElementTree as ET
 import zipfile
@@ -14,9 +16,25 @@ parser.add_argument("feed", type=Path)
 parser.add_argument("config", type=Path)
 parser.add_argument("--published", action="store_true", help="download the exact published versions from nuget.org")
 parser.add_argument("--android-only", action="store_true", help="accept a local neutral + Android development build")
+parser.add_argument("--mobile-head-sha", help="verify the artifact checkout against its pinned Mobile run head")
 args = parser.parse_args()
 if args.published and args.android_only:
     parser.error("Published packages must include every platform")
+if args.mobile_head_sha is not None:
+    if args.published:
+        parser.error("--mobile-head-sha requires a Mobile CI artifact")
+    checkout = (args.feed / "mobile-build-sha.txt").read_text().strip()
+    if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (args.mobile_head_sha, checkout)):
+        parser.error("Mobile commit IDs must contain exactly 40 lowercase hexadecimal characters")
+    if checkout != args.mobile_head_sha:
+        # A pull-request workflow may build GitHub's synthetic merge commit.
+        def source_tree(commit):
+            url = f"https://api.github.com/repos/honua-io/honua-mobile/git/commits/{commit}"
+            with urlopen(url, timeout=30) as response:
+                return json.load(response)["tree"]["sha"]
+
+        if source_tree(checkout) != source_tree(args.mobile_head_sha):
+            parser.error("The package checkout and the pinned Mobile commit have different source trees")
 
 version = "0.1.0-alpha.3"
 maps = "Honua.Mobile.Maui.Maps"

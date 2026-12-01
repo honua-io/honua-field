@@ -55,6 +55,8 @@ public sealed record AuthSession
 
     internal string? AssignedWorkActorId { get; init; }
 
+    internal string? AssignedWorkOwnerId { get; init; }
+
     internal string? AssignedWorkServer { get; init; }
 
     /// <summary>Whether the access token has expired as of the given time.</summary>

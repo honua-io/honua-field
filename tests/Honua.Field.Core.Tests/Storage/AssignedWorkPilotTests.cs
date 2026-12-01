@@ -11,7 +11,7 @@ using Honua.Sdk.Field.Tasks;
 
 namespace Honua.Field.Core.Tests.Storage;
 
-public sealed class AssignedWorkPilotTests
+public sealed partial class AssignedWorkPilotTests
 {
     [Fact]
     public async Task Cold_offline_start_restores_only_own_work_and_replays_the_same_command()
@@ -470,7 +470,8 @@ public sealed class AssignedWorkPilotTests
     private static bool IsIdentity(HttpRequestMessage request) =>
         request.RequestUri!.AbsolutePath.EndsWith("/api/v1/auth/session", StringComparison.Ordinal);
 
-    private static HttpResponseMessage Identity(string? account) => Ok(new { actorId = "canonical-" + account });
+    private static HttpResponseMessage Identity(string? account) =>
+        Ok(new { actorId = "canonical-" + account, personalActorId = "personal-" + account });
 
     private static AuthSession Session(string worker) => new()
     {

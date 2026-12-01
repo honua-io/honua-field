@@ -25,7 +25,7 @@ public sealed class AssignedWorkPilot(
     {
         ct.ThrowIfCancellationRequested();
         var session = RequireActiveSession(accountSubject);
-        return WorkActor(session) is null
+        return WorkScope(session) is null
             ? new AssignedWorkSnapshot([], [])
             : await UseAsync(accountSubject, (work, token) => work.ReadAsync(token), ct, session)
                 .ConfigureAwait(false);
@@ -87,15 +87,16 @@ public sealed class AssignedWorkPilot(
                 return;
             }
 
-            if (WorkActor(session) is null)
+            if (WorkScope(session) is null)
             {
-                var actor = await ResolveActorAsync(session, ct).ConfigureAwait(false);
-                if (actor is null)
+                using var http = AuthorizedClient(session);
+                var profile = await FieldServerActorProfile.ResolveAsync(http, session.AccessToken, ct).ConfigureAwait(false);
+                if (profile?.PersonalActorId is not { } ownerId)
                 {
                     return;
                 }
 
-                session = await sessionManager.BindAssignedWorkAsync(session, server.AbsoluteUri, actor, ct)
+                session = await sessionManager.BindAssignedWorkAsync(session, server.AbsoluteUri, profile.ActorId, ownerId, ct)
                     .ConfigureAwait(false);
                 if (session is null)
                 {
@@ -121,7 +122,7 @@ public sealed class AssignedWorkPilot(
         CancellationToken ct, AuthSession? expectedSession = null)
     {
         var session = expectedSession ?? RequireActiveSession(accountSubject);
-        var actor = WorkActor(session)
+        var scope = WorkScope(session)
             ?? throw new InvalidOperationException("Assigned work requires a server-verified account.");
 
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -135,7 +136,6 @@ public sealed class AssignedWorkPilot(
             var records = await openRecords(operation.Token).ConfigureAwait(false);
             operation.Token.ThrowIfCancellationRequested();
             using var http = AuthorizedClient(session);
-            var scope = new AssignedWorkScope(server.AbsoluteUri, actor, serviceId, actor);
             var result = await action(records.CreateAssignedWork(new WorkTaskClient(http), scope), operation.Token)
                 .ConfigureAwait(false);
             CancelIfSessionChanged(null, EventArgs.Empty);
@@ -175,9 +175,20 @@ public sealed class AssignedWorkPilot(
         return session;
     }
 
-    private string? WorkActor(AuthSession session) =>
-        string.Equals(session.AssignedWorkServer, server.AbsoluteUri, StringComparison.Ordinal)
-        && !string.IsNullOrWhiteSpace(session.AssignedWorkActorId) ? session.AssignedWorkActorId : null;
+    private AssignedWorkScope? WorkScope(AuthSession session)
+    {
+        var actor = session.AssignedWorkActorId;
+        var owner = session.AssignedWorkOwnerId;
+        if (!string.Equals(session.AssignedWorkServer, server.AbsoluteUri, StringComparison.Ordinal) ||
+            string.IsNullOrWhiteSpace(actor) || string.IsNullOrWhiteSpace(owner))
+        {
+            return null;
+        }
+
+        // A legacy partition used the assignee alone. Prefixing the verified owner with that
+        // assignee keeps all legacy queues separate, even if the server returns two identical IDs.
+        return new AssignedWorkScope(server.AbsoluteUri, $"{actor}/{owner}", serviceId, actor);
+    }
 
     private HttpClient AuthorizedClient(AuthSession session)
     {
@@ -186,12 +197,5 @@ public sealed class AssignedWorkPilot(
         http.BaseAddress = EndpointSecurity.DeploymentBaseAddress(server);
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
         return http;
-    }
-
-    private async Task<string?> ResolveActorAsync(AuthSession session, CancellationToken ct)
-    {
-        using var http = AuthorizedClient(session);
-        var profile = await FieldServerActorProfile.ResolveAsync(http, session.AccessToken, ct).ConfigureAwait(false);
-        return profile?.ActorId;
     }
 }

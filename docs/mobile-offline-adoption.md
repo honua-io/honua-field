@@ -279,17 +279,24 @@ Android app. The Android published-form upgrade gate tests the candidate against
 the unchanged historical APK.
 
 The pilot restores the saved authenticated session after encrypted storage opens.
-Use the canonical service ID from server metadata. Field obtains the task
-assignee handle from the bearer-authenticated Honua `GET api/v1/auth/session`
-endpoint relative to the configured deployment. New sessions require a server
-that returns a canonical `actorId` to open or sync an assigned-work partition.
-Existing sessions keep their verified offline partition for the configured server.
-Assignment snapshots and pending commands are separated by server, service and
-user. Offline reads use the stored snapshot. Startup, resume, connectivity and identity changes
-trigger replay and a fresh paginated download when online. An account switch
-cancels the previous sync. Replays retain the original command IDs and expected
-versions, and persist receipts or terminal conflict evidence in the account's
-encrypted store.
+Use the canonical service ID from server metadata. For each new or refreshed
+credential, Field reads `GET api/v1/auth/session` on the configured deployment
+with the bearer token. The server's `actorId` selects the assignee for task
+queries. Its `personalActorId` identifies the individual owner of cached tasks
+and pending commands. Field requires both before it opens a partition. An
+expired, shared, or unverified credential cannot open another worker's queue.
+
+The verified binding is saved with the credential in secure storage. A cold
+offline restart restores that worker's tasks and commands for the same server,
+service and assignee. Older versions stored work under the assignee alone, which
+two identity providers can share. Field retains those encrypted rows untouched.
+Their originating owner cannot be inferred from the active session, so they
+remain unavailable for display and replay.
+
+Startup, resume, connectivity and identity changes trigger replay and a fresh
+paginated download when online. An account switch cancels the previous sync.
+Replays retain the original command IDs and expected versions, and persist
+receipts or terminal conflict evidence in the account's encrypted store.
 
 Call `QueueCompletionWithAttachmentsAsync` with the inspection's task ID,
 expected version and local evidence references. A reassignment conflict keeps

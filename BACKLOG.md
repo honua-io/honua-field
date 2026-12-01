@@ -12,6 +12,17 @@ Use the [offline adoption journey](docs/mobile-offline-adoption.md) for the
 release criteria and the [device verification guide](docs/verification/e2e/README.md)
 for the platform, form and server versions exercised by each installed test.
 
+## Delivery priorities
+
+| Priority | Next acceptance check | Tracker |
+| --- | --- | --- |
+| P1 · Field engineering | In a published XLSForm, use the offline map to apply a snapped or unsnapped geopoint on phone and tablet. Cancel a change on an existing draft and verify the saved answer survives reopening. Compare the applied coordinate with the server after reconnect. | [Geopoint capture](https://github.com/honua-io/honua-field/issues/223) |
+| Release gate · founder device | Upgrade the signed app on an enrolled phone with existing drafts, photos and queued edits. Compare record IDs, media hashes and outbox states before adopting the shared store. | [Signed upgrade](https://github.com/honua-io/honua-field/issues/173) |
+| Device qualification | Receive a push from the approved Firebase sender on an enrolled device. Record a physical satellite fix for the location check. Photo, markup, audio and video already have physical iPhone evidence. | [Device checks](https://github.com/honua-io/honua-field/issues/35) · [Media evidence](https://github.com/honua-io/honua-field/issues/126#issuecomment-7236873292) |
+| P2 · Field engineering | Apply a worker’s saved sync scope in both Sync Center and the paged inbox. After restart, check which records the device can open offline. | [Selective sync](https://github.com/honua-io/honua-field/issues/258) |
+
+The 2027.1 shell decision still needs the 50,000-point workload and TalkBack checks. The existing capture-map comparison covers editing after an offline restart on a Pixel 8. For Core cleanup, use the 69-file inventory to check production callers and compatibility before removing an API. [Shell decision](https://github.com/honua-io/honua-field/issues/168) · [Pixel 8 comparison](https://github.com/honua-io/honua-field/pull/253#issuecomment-7323617532) · [Core disposition](docs/field-core-disposition.md)
+
 ## Implemented so far — `Honua.Field.Core` (platform-neutral, unit-tested)
 
 The product "brain" the device UX binds to is landing first, since it is fully
@@ -148,7 +159,7 @@ qualification remain open. [Android readback](docs/verification/e2e/background-o
 
 | # | Item | Status | Owner |
 |---|---|---|---|
-| F1 | Form/survey builder (drag-drop or XLSForm import) | 🧱 | sdk/server |
+| F1 | Form/survey builder (drag-drop or XLSForm import) | Console imports and exports XLSForm. Field verifies published workbook capture on Android. Drag-and-drop authoring and the full Studio-to-device check remain open. [Authoring acceptance](https://github.com/honua-io/honua-field/issues/124) | console (editor), sdk/server (workbook and publication), field (capture) |
 | F2 | Multi-language / localized forms | 🧱 | sdk |
 | F3 | Cascading/dependent selects beyond current visibility rules | 🧱 | sdk |
 | F4 | Related tables / record links UX | 🧱 | field |
@@ -160,7 +171,7 @@ qualification remain open. [Android readback](docs/verification/e2e/background-o
 | # | Item | Status | Owner |
 |---|---|---|---|
 | S1 | Manual conflict-review UI | 🧱✅ Workers can compare fields and save their chosen values. The two-installed-client replica test remains open. [Review screen](docs/verification/followups/README.md) · [Replica gate](https://github.com/honua-io/honua-field/issues/4) | field |
-| S2 | Selective feature sync | 🧱 Core plans layer, spatial extent, attribute, age and explicit selection filters. Applying the plan to a worker’s device download remains open. [Sync scope](https://github.com/honua-io/honua-field/issues/4) | field |
+| S2 | Selective feature sync | 🧱 Core persists scopes and filters records during merge. Sync Center and the paged inbox still need to load the active worker’s scope. [Implementation and installed acceptance](https://github.com/honua-io/honua-field/issues/258) | field |
 | S3 | Per-record sync status | 🧱✅ Records and Sync show queued, sent and rejected items. [Installed Android checks](docs/verification/e2e/README.md) | field |
 | S4 | Drafts / Outbox / Sent | 🧱✅ Workers can reopen drafts, recover queued inspections and inspect sent records. [Installed Android checks](docs/verification/e2e/README.md) | field |
 

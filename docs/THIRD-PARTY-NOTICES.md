@@ -6,17 +6,20 @@ The .NET package table is verified against `Directory.Packages.props` and `src/*
 
 ## .NET packages (shipped in libraries and app binaries)
 
+For packages with two versions, the first ships with the default capture renderer and the second ships with `FieldMapViewCapture=true`. Only the opt-in renderer bundles Honua.Mobile.Maui.Maps. Its MapLibre GL JS, PMTiles and fflate license texts are included in `HonuaMapAssets`.
+
 <!-- nuget-table:start (verified by scripts/check-license-hygiene.py) -->
 | Package | Version | License | Project |
 |---|---|---|---|
 | BouncyCastle.Cryptography | 2.7.0 | MIT | https://www.bouncycastle.org/stable/nuget/csharp/website |
-| Geospatial.Grpc | 1.5.0 | Apache-2.0 | https://github.com/honua-io/geospatial-grpc |
-| Honua.Mobile.Offline | 0.1.0-alpha.2 | Apache-2.0 | https://github.com/honua-io/honua-mobile |
-| Honua.Mobile.Offline.Tasks | 0.1.0-alpha.2 | Apache-2.0 | https://github.com/honua-io/honua-mobile |
-| Honua.Sdk.Field | 5.2.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
-| Honua.Sdk.GeoServices | 5.2.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
-| Honua.Sdk.Geometry | 5.2.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
-| Honua.Sdk.Grpc | 5.2.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
+| Geospatial.Grpc | 1.5.0, 1.6.0 | Apache-2.0 | https://github.com/honua-io/geospatial-grpc |
+| Honua.Mobile.Maui.Maps | 0.1.0-alpha.3 | Apache-2.0 | https://github.com/honua-io/honua-mobile |
+| Honua.Mobile.Offline | 0.1.0-alpha.2, 0.1.0-alpha.3 | Apache-2.0 | https://github.com/honua-io/honua-mobile |
+| Honua.Mobile.Offline.Tasks | 0.1.0-alpha.2, 0.1.0-alpha.3 | Apache-2.0 | https://github.com/honua-io/honua-mobile |
+| Honua.Sdk.Field | 5.2.0, 5.3.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
+| Honua.Sdk.GeoServices | 5.2.0, 5.3.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
+| Honua.Sdk.Geometry | 5.2.0, 5.3.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
+| Honua.Sdk.Grpc | 5.2.0, 5.3.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
 | Microsoft.Data.Sqlite.Core | 11.0.0 | MIT | https://docs.microsoft.com/dotnet/standard/data/sqlite/ |
 | Microsoft.Extensions.Http | 11.0.0 | MIT | https://dot.net/ |
 | Microsoft.Extensions.Logging.Debug | 11.0.0 | MIT | https://dot.net/ |

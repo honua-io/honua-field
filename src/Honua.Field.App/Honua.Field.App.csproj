@@ -1,5 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+	<PropertyGroup Condition="'$(FieldMapViewCapture)' == 'true'">
+		<DefineConstants>$(DefineConstants);HONUA_FIELD_MAPVIEW</DefineConstants>
+	</PropertyGroup>
+	<ItemGroup Condition="'$(FieldMapViewCapture)' == 'true'">
+		<Compile Remove="Maps/CompatibilityRasterMap.cs;Maps/CompatibilityRasterTiles.cs" />
+	</ItemGroup>
+
 	<PropertyGroup>
 		<TargetFrameworks>net11.0-android</TargetFrameworks>
 		<TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('linux'))">$(TargetFrameworks);net11.0-ios;net11.0-maccatalyst</TargetFrameworks>
@@ -82,6 +89,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<PackageReference Include="Honua.Mobile.Maui.Maps" Condition="'$(FieldMapViewCapture)' == 'true'" />
 		<PackageReference Include="Microsoft.Maui.Controls" />
 		<PackageReference Include="Xamarin.AndroidX.Work.Runtime" Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'" />
 		<PackageReference Include="Microsoft.Extensions.Logging.Debug" />

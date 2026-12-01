@@ -1,6 +1,10 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using Honua.Field.App.Maps;
+#if HONUA_FIELD_MAPVIEW
+using Honua.Mobile.Maui.Maps;
+#endif
 using Honua.Field.App.Services;
 using Honua.Field.App.Views;
 using Honua.Field.Core.Enterprise;
@@ -83,6 +87,21 @@ public static class MauiProgram
 		// keys in code, and no async-over-sync blocking on the startup thread.
 		var settings = AppSettings.Load();
 		builder.Services.AddSingleton(settings);
+		builder.Services.AddSingleton(sp =>
+		{
+			var clients = sp.GetRequiredService<IHttpClientFactory>();
+			return new FieldBasemapTiles(Path.Combine(FileSystem.AppDataDirectory, "tiles"), clients.CreateClient(TileHttpClient),
+				clients.CreateClient(OfflineTileHttpClient), settings.BasemapTemplate, settings.AllowBasemapPrefetch);
+		});
+#if HONUA_FIELD_MAPVIEW
+		builder.UseHonuaMaps(options => options.UseProxyAuthorizer<FieldMapProxyAuthorizer>().ConfigureRouter(router =>
+		{
+			router.ServerBaseUri = settings.BaseUri;
+			router.CertificatePins.AddRange(settings.PinnedCertificateSpki);
+		}));
+#else
+		builder.Services.AddSingleton<CompatibilityRasterTiles>();
+#endif
 
 		// Auth: the session store holds the signed-in credential (falling back to the
 		// dev key); the delegating handler validates/refreshes the session and attaches
@@ -322,6 +341,8 @@ public static class MauiProgram
 		builder.Services.AddSingleton(_ => new LazyRecordStore(async () =>
 			await MobileRecordStore.OpenEncryptedAsync(dbPath, await databaseKey.GetOrCreateAsync().ConfigureAwait(false)).ConfigureAwait(false)));
 		builder.Services.AddSingleton<IRecordStore>(sp => sp.GetRequiredService<LazyRecordStore>());
+		builder.Services.AddSingleton<Func<Task<CapturedGeometryStore>>>(_ => async () =>
+			new CapturedGeometryStore(dbPath, await databaseKey.GetOrCreateAsync().ConfigureAwait(false)));
 		builder.Services.AddSingleton<Func<Task<DownloadedSnapCache>>>(_ => async () =>
 			new DownloadedSnapCache(dbPath, await databaseKey.GetOrCreateAsync().ConfigureAwait(false)));
 #if ANDROID

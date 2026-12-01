@@ -43,11 +43,12 @@ class Android:
     def shell(self, *args):
         return self.adb("shell", *args).decode().strip()
 
-    def install(self, apk, *, update=False):
+    def install(self, apk, *, update=False, verify_run_as=True):
         flags = ["-r"] if update else []
         if "Success" not in self.adb("install", "--no-streaming", *flags, str(apk)).decode():
             raise RuntimeError("Android did not report successful installation")
-        self.shell("run-as", PACKAGE, "id")
+        if verify_run_as:
+            self.shell("run-as", PACKAGE, "id")
 
     def launch(self):
         output = self.shell(

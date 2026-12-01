@@ -18,10 +18,8 @@ namespace Honua.Field.App.Views;
 /// <summary>
 /// Geometry capture over a live OpenStreetMap basemap (BACKLOG G1/G2/G4): pan by
 /// dragging, zoom with the +/– buttons, and tap to drop a vertex for a point,
-/// line, or polygon. Screen taps are projected to lat/lon through
-/// <see cref="WebMercator"/> (unit-tested in Core), so the captured vertices —
-/// and the resulting GeoJSON from the tested <see cref="MapCaptureViewModel"/> —
-/// are real coordinates registered to the basemap.
+/// line, or polygon. The active renderer projects screen taps to geographic
+/// coordinates for the <see cref="MapCaptureViewModel"/> and its GeoJSON export.
 /// </summary>
 public partial class GeometryCapturePage : ContentPage
 {
@@ -34,11 +32,17 @@ public partial class GeometryCapturePage : ContentPage
     private readonly RecordBook _records;
     private readonly OrdinaryRecordReplay _replay;
     private readonly Func<Task<DownloadedSnapCache>> _openSnapCache;
+    private readonly Func<Task<CapturedGeometryStore>> _openCaptureStore;
     private readonly IAuthSessionStore _sessions;
-    private readonly OsmTileLoader _tiles;
-    private readonly SlippyMapDrawable _map;
+    private readonly FieldBasemapTiles _tiles;
+    private readonly CaptureGeometryOverlay _map;
+#if !HONUA_FIELD_MAPVIEW
+    private readonly CompatibilityRasterTiles _compatibilityTiles;
+#endif
+    private bool _reopening;
     private MapCaptureViewModel _vm = new(CapturedGeometryType.Point);
 
+    private CaptureScope _draftScope;
     private CancellationTokenSource? _areaDownload;
     private PointF _gestureStart;
     private PointF _lastDrag;
@@ -57,27 +61,34 @@ public partial class GeometryCapturePage : ContentPage
     private bool _snapDownloadCanceled;
 
     public GeometryCapturePage(
-        IHttpClientFactory httpClientFactory, AppSettings settings, RecordBook records,
-        IAuthSessionStore sessions, OrdinaryRecordReplay replay, Func<Task<DownloadedSnapCache>> openSnapCache)
+#if HONUA_FIELD_MAPVIEW
+        Honua.Mobile.Maui.Maps.VirtualBridge.IHonuaLocalResourceRegistry registry,
+#else
+        CompatibilityRasterTiles compatibilityTiles,
+#endif
+        FieldBasemapTiles tiles, AppSettings settings, RecordBook records,
+        IAuthSessionStore sessions, OrdinaryRecordReplay replay, Func<Task<DownloadedSnapCache>> openSnapCache,
+        Func<Task<CapturedGeometryStore>> openCaptureStore)
     {
-        ArgumentNullException.ThrowIfNull(httpClientFactory);
+        _openCaptureStore = openCaptureStore;
         _settings = settings;
         _records = records;
         _replay = replay;
         _openSnapCache = openSnapCache;
         _sessions = sessions;
-        _tiles = new OsmTileLoader(
-            Path.Combine(FileSystem.AppDataDirectory, "tiles"),
-            httpClientFactory.CreateClient(MauiProgram.TileHttpClient),
-            httpClientFactory.CreateClient(MauiProgram.OfflineTileHttpClient),
-            settings.BasemapTemplate,
-            settings.AllowBasemapPrefetch);
+        _tiles = tiles;
+        _draftScope = CurrentCaptureScope();
         InitializeComponent();
         OfflineAreaButton.Text = OfflineAreaAction;
 
-        _map = new SlippyMapDrawable(_tiles, settings.BasemapAttribution) { Vertices = _vm.Vertices };
+        _map = new CaptureGeometryOverlay(settings.BasemapAttribution, ProjectToScreen) { Vertices = _vm.Vertices };
+#if HONUA_FIELD_MAPVIEW
         Canvas.Drawable = _map;
-        _tiles.TileLoaded += (_, _) => MainThread.BeginInvokeOnMainThread(() => Canvas.Invalidate());
+        MountMapView(registry);
+#else
+        _compatibilityTiles = compatibilityTiles;
+        Canvas.Drawable = new CompatibilityRasterMap(compatibilityTiles, _map);
+#endif
 
         TypePicker.SelectedIndex = 0;
         UpdateStatus();
@@ -100,6 +111,7 @@ public partial class GeometryCapturePage : ContentPage
 
     private void OnTypeChanged(object? sender, EventArgs e)
     {
+        _draftScope = CurrentCaptureScope();
         StopGpsCapture();
         ShowGpsStatus(null);
         var type = TypePicker.SelectedIndex switch
@@ -121,7 +133,7 @@ public partial class GeometryCapturePage : ContentPage
     private void OnStart(object? sender, TouchEventArgs e)
     {
         ResetGesture();
-        if (e.Touches.Length != 1)
+        if (_reopening || !VerifyDraftScope() || !ViewportReady || e.Touches.Length != 1)
         {
             return;
         }
@@ -160,15 +172,28 @@ public partial class GeometryCapturePage : ContentPage
             return;
         }
 
-        // Pan: shift the centre opposite the drag so the map follows the finger.
+        PanBy(dx, dy);
+    }
+
+    private void PanBy(float dx, float dy)
+    {
+        if (dx == 0 && dy == 0)
+        {
+            return;
+        }
+
+#if HONUA_FIELD_MAPVIEW
+        PanMapView(dx, dy);
+#else
         var (cx, cy) = WebMercator.ToWorldPixel(_map.Center, _map.Zoom);
         _map.Center = WebMercator.FromWorldPixel(cx - dx, cy - dy, _map.Zoom);
+#endif
         Canvas.Invalidate();
     }
 
     private void OnEnd(object? sender, TouchEventArgs e)
     {
-        if (!_gestureActive || e.Touches.Length > 1)
+        if (!VerifyDraftScope() || !ViewportReady || !_gestureActive || e.Touches.Length > 1)
         {
             ResetGesture();
             return;
@@ -177,6 +202,12 @@ public partial class GeometryCapturePage : ContentPage
         var point = e.Touches.Length == 1 ? e.Touches[0] : _lastDrag;
         var dragged = _moved > TapThreshold ||
             Math.Abs(point.X - _gestureStart.X) + Math.Abs(point.Y - _gestureStart.Y) > TapThreshold;
+        if (dragged && _dragVertex is null)
+        {
+            // Android can coalesce move events; the release point carries the rest of the pan.
+            PanBy(point.X - _lastDrag.X, point.Y - _lastDrag.Y);
+        }
+
         if (_gpsCapture is null)
         {
             if (_vm.SnapEnabled && (_snapPrincipal != ActiveSnapPrincipal() || _snapDeployment != _settings.BaseUri
@@ -427,9 +458,9 @@ public partial class GeometryCapturePage : ContentPage
         var bestDistanceSquared = VertexHitRadius * VertexHitRadius;
         for (var i = 0; i < _vm.Vertices.Count; i++)
         {
-            var (x, y) = WebMercator.ToScreen(_vm.Vertices[i], _map.Center, _map.Zoom, Canvas.Width, Canvas.Height);
-            var dx = x - point.X;
-            var dy = y - point.Y;
+            var projected = _map.Project(_vm.Vertices[i], Canvas.Width, Canvas.Height);
+            var dx = projected.X - point.X;
+            var dy = projected.Y - point.Y;
             var distanceSquared = dx * dx + dy * dy;
             if (distanceSquared < bestDistanceSquared)
             {
@@ -441,8 +472,27 @@ public partial class GeometryCapturePage : ContentPage
         return nearest;
     }
 
+#if !HONUA_FIELD_MAPVIEW
+    private bool ViewportReady => Canvas.Width > 0 && Canvas.Height > 0;
+
+    private PointF ProjectToScreen(FieldGeoPoint point, double width, double height)
+    {
+        var (x, y) = WebMercator.ToScreen(point, _map.Center, _map.Zoom, width, height);
+        return new PointF((float)x, (float)y);
+    }
+
+    private void OnTileLoaded(object? sender, EventArgs e) => Dispatcher.Dispatch(Canvas.Invalidate);
+
+    private (GeoBoundingBox Bounds, int Zoom) VisibleTileArea()
+    {
+        var topLeft = ScreenToGeo(new PointF(0, 0));
+        var bottomRight = ScreenToGeo(new PointF((float)Canvas.Width, (float)Canvas.Height));
+        return (GeoBoundingBox.FromCorners(topLeft, bottomRight), _map.Zoom);
+    }
+
     private FieldGeoPoint ScreenToGeo(PointF point) =>
         WebMercator.FromScreen(point.X, point.Y, _map.Center, _map.Zoom, Canvas.Width, Canvas.Height);
+#endif
 
     private void OnCancelInteraction(object? sender, EventArgs e) => ResetGesture();
 
@@ -462,6 +512,7 @@ public partial class GeometryCapturePage : ContentPage
     {
         ResetGesture();
         _map.Zoom = Math.Clamp(zoom, MinZoom, MaxZoom);
+        ApplyMapCamera();
         Canvas.Invalidate();
     }
 
@@ -475,17 +526,12 @@ public partial class GeometryCapturePage : ContentPage
             return;
         }
 
-        var w = Canvas.Width;
-        var h = Canvas.Height;
-        if (w <= 0 || h <= 0)
+        if (!ViewportReady)
         {
             return;
         }
 
-        var zoom = _map.Zoom;
-        var topLeft = WebMercator.FromScreen(0, 0, _map.Center, zoom, w, h);
-        var bottomRight = WebMercator.FromScreen(w, h, _map.Center, zoom, w, h);
-        var bbox = GeoBoundingBox.FromCorners(topLeft, bottomRight);
+        var (bbox, zoom) = VisibleTileArea();
         using var cancellation = new CancellationTokenSource();
         _areaDownload = cancellation;
         OfflineAreaButton.Text = "Cancel";
@@ -556,6 +602,11 @@ public partial class GeometryCapturePage : ContentPage
     private async void OnDone(object? sender, EventArgs e)
     {
         StopGpsCapture();
+        if (!VerifyDraftScope())
+        {
+            return;
+        }
+
         if (_vm.TopologyWarning is not null)
         {
             UpdateStatus();
@@ -568,12 +619,106 @@ public partial class GeometryCapturePage : ContentPage
             return;
         }
 
-        await DisplayAlert("Geometry captured", _vm.ToGeoJson(), "OK");
+        var scope = CurrentCaptureScope();
+        var capture = new CapturedGeometry(_vm.GeometryType, [.. _vm.Vertices], _map.Center, _map.Zoom);
+        var geoJson = _vm.ToGeoJson();
+        try
+        {
+            await (await _openCaptureStore()).SaveAsync(scope, capture);
+            if (scope == CurrentCaptureScope())
+            {
+                await DisplayAlertAsync("Geometry captured", geoJson, "OK");
+            }
+        }
+        catch (Exception ex) when (IsCaptureStorageError(ex))
+        {
+            StatusLabel.Text = "Could not save geometry on this device.";
+        }
     }
+
+    private bool VerifyDraftScope()
+    {
+        if (_draftScope == CurrentCaptureScope())
+        {
+            return true;
+        }
+
+        OnTypeChanged(TypePicker, EventArgs.Empty);
+        StatusLabel.Text = "Account or layer changed. Start a new capture.";
+        return false;
+    }
+
+    private CaptureScope CurrentCaptureScope() => new(_settings.BaseUri.AbsoluteUri, _settings.ServiceId,
+        _settings.LayerId, _settings.FormId, AuthHeaderHandler.CaptureReplayPrincipal(_sessions));
+
+    private static bool IsCaptureStorageError(Exception ex) => ex is Microsoft.Data.Sqlite.SqliteException
+        or IOException or UnauthorizedAccessException or System.Text.Json.JsonException
+        or System.Security.Cryptography.CryptographicException or InvalidOperationException;
+
+    private async void OnReopen(object? sender, EventArgs e)
+    {
+        if (_reopening)
+        {
+            return;
+        }
+
+        var scope = CurrentCaptureScope();
+        _reopening = true;
+        Workspace.IsEnabled = false;
+        ResetGesture();
+        StopGpsCapture();
+        try
+        {
+            var saved = await (await _openCaptureStore()).ReadAsync(scope);
+            if (scope != CurrentCaptureScope())
+            {
+                return;
+            }
+
+            if (saved is null)
+            {
+                StatusLabel.Text = "No geometry saved for this account and layer.";
+                return;
+            }
+
+            if (TypePicker.SelectedIndex == (int)saved.Type)
+            {
+                OnTypeChanged(TypePicker, EventArgs.Empty);
+            }
+            else
+            {
+                TypePicker.SelectedIndex = (int)saved.Type;
+            }
+
+            foreach (var vertex in saved.Vertices)
+            {
+                _vm.AddVertex(vertex);
+            }
+
+            _map.Center = saved.Center;
+            SetZoom(saved.Zoom);
+            UpdateStatus();
+        }
+        catch (Exception ex) when (IsCaptureStorageError(ex))
+        {
+            StatusLabel.Text = "Could not reopen geometry on this device.";
+        }
+        finally
+        {
+            Workspace.IsEnabled = true;
+            _reopening = false;
+        }
+    }
+
+    partial void ApplyMapCamera();
 
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        VerifyDraftScope();
+#if !HONUA_FIELD_MAPVIEW
+        _compatibilityTiles.TileLoaded += OnTileLoaded;
+#endif
         if (Window is { } window)
         {
             window.Stopped += OnWindowStopped;
@@ -599,6 +744,9 @@ public partial class GeometryCapturePage : ContentPage
         _areaDownload?.Cancel();
         DisableSnap();
         StopGpsCapture();
+#if !HONUA_FIELD_MAPVIEW
+        _compatibilityTiles.TileLoaded -= OnTileLoaded;
+#endif
         base.OnDisappearing();
     }
 
@@ -677,6 +825,7 @@ public partial class GeometryCapturePage : ContentPage
             capture.Token.ThrowIfCancellationRequested();
             vm.CommitAveragedVertex();
             _map.Center = vm.Vertices[^1];
+            ApplyMapCamera();
             Canvas.Invalidate();
             UpdateStatus();
             ShowGpsStatus($"GPS vertex added. Estimated accuracy {vm.Vertices[^1].AccuracyMeters:F1} m.");

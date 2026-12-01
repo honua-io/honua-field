@@ -1,0 +1,164 @@
+name: Offline polygon capture with HonuaMapView
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/mapview-capture.yml
+      - scripts/e2e/*mapview*
+      - scripts/e2e/check-adaptive-geometry.py
+      - scripts/e2e/run-installed-android-*.py
+      - src/Honua.Field.App/Maps/**
+      - src/Honua.Field.App/Honua.Field.App.csproj
+      - src/Honua.Field.App/MauiProgram.cs
+      - src/Honua.Field.App/Views/GeometryCapturePage.*
+      - src/Honua.Field.Core/Maps/**
+      - src/Honua.Field.Core/Field/Geometry/**
+      - src/Honua.Field.Presentation/Geometry/**
+      - src/Honua.Field.Core/Storage/CapturedGeometryStore.cs
+      - src/Honua.Field.Core/Enterprise/AuthHeaderHandler.cs
+      - Directory.*.props
+  workflow_dispatch:
+    inputs:
+      package_source:
+        description: Exact Mobile alpha source
+        type: choice
+        options: [artifact, nuget.org]
+        default: artifact
+        required: true
+      mobile_run_id:
+        description: Successful honua-mobile CI run ID containing mobile-mapview-candidate
+        required: false
+        type: string
+      mobile_sha:
+        description: Exact 40-character Mobile commit from that run
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  installed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PACKAGE_SOURCE: ${{ inputs.package_source || vars.FIELD_MAPVIEW_PACKAGE_SOURCE || 'artifact' }}
+    steps:
+      - name: Prepare candidate and evidence directories
+        run: mkdir -p "$RUNNER_TEMP/mapview-evidence" "$RUNNER_TEMP/mobile-candidate"
+      - name: Create read-only token for Mobile build artifacts
+        if: env.PACKAGE_SOURCE == 'artifact'
+        id: mobile-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: honua-mobile
+          permission-actions: read
+      - name: Download the exact Mobile CI artifact before checking out Field
+        if: env.PACKAGE_SOURCE == 'artifact'
+        env:
+          GH_TOKEN: ${{ steps.mobile-token.outputs.token }}
+          INPUT_SHA: ${{ inputs.mobile_sha }}
+          INPUT_RUN: ${{ inputs.mobile_run_id }}
+          CONFIGURED_SHA: ${{ vars.FIELD_MAPVIEW_MOBILE_SHA }}
+          CONFIGURED_RUN: ${{ vars.FIELD_MAPVIEW_MOBILE_RUN_ID }}
+        run: |
+          set -euo pipefail
+          repo=honua-io/honua-mobile
+          report="$RUNNER_TEMP/mapview-evidence"
+          if [[ -n "$INPUT_SHA$INPUT_RUN" ]]; then
+            sha=$INPUT_SHA
+            run=$INPUT_RUN
+          elif [[ -n "$CONFIGURED_SHA$CONFIGURED_RUN" ]]; then
+            sha=$CONFIGURED_SHA
+            run=$CONFIGURED_RUN
+          else
+            sha=a72982183073b8bd14e8ddc8e90e1868322a6027
+            run=46718455441
+          fi
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ || ! "$run" =~ ^[0-9]+$ ]]; then
+            echo "::error::Provide the Mobile CI numeric run ID and its full 40-character commit SHA together."
+            exit 1
+          fi
+          gh api "repos/$repo/actions/runs/$run" > "$report/mobile-run.json"
+          jq -e --arg sha "$sha" --arg repo "$repo" \
+            '.head_sha == $sha and .head_repository.full_name == $repo and .path == ".github/workflows/ci.yml" and .conclusion == "success"' \
+            "$report/mobile-run.json"
+          gh run download "$run" --repo "$repo" --name mobile-mapview-candidate --dir "$RUNNER_TEMP/mobile-candidate"
+          cp "$RUNNER_TEMP/mobile-candidate/mobile-build-sha.txt" "$report/"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify package IDs, exact versions and Maps target assemblies
+        run: |
+          set -euo pipefail
+          case "$PACKAGE_SOURCE" in
+            artifact) source=(--mobile-head-sha "$(jq -er .head_sha "$RUNNER_TEMP/mapview-evidence/mobile-run.json")") ;;
+            nuget.org) source=(--published) ;;
+            *) echo "::error::Unknown candidate source"; exit 1 ;;
+          esac
+          python3 scripts/e2e/mapview-candidate-feed.py "${source[@]}" "$RUNNER_TEMP/mobile-candidate" "$RUNNER_TEMP/mapview.config" \
+            | tee "$RUNNER_TEMP/mapview-evidence/package-sha256.txt"
+          echo "$PACKAGE_SOURCE 0.1.0-alpha.3" > "$RUNNER_TEMP/mapview-evidence/package-source.txt"
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/field-dotnet
+        with:
+          global-json-file: global.json
+      - name: Build standalone APKs from separate checkouts of the same Field commit
+        run: |
+          field_dotnet="$RUNNER_TEMP/field-dotnet/dotnet"
+          project=src/Honua.Field.App/Honua.Field.App.csproj
+          git worktree add --detach "$RUNNER_TEMP/legacy-field" HEAD
+          git rev-parse HEAD > "$RUNNER_TEMP/mapview-evidence/field-sha.txt"
+          "$field_dotnet" workload install maui-android
+          "$field_dotnet" build "$project" -f net11.0-android -t:InstallAndroidDependencies -p:AcceptAndroidSDKLicenses=True
+          build() (
+            cd "$1"
+            name=$2
+            shift 2
+            export NUGET_PACKAGES="$RUNNER_TEMP/$name-packages"
+            "$field_dotnet" build "$project" -f net11.0-android -c Debug -t:SignAndroidPackage \
+              -p:AndroidPackageFormats=apk -p:AndroidKeyStore=false -p:EmbedAssembliesIntoApk=true \
+              -p:RuntimeIdentifier=android-x64 "$@"
+            mapfile -d '' apks < <(find src/Honua.Field.App/bin/Debug/net11.0-android -name '*-Signed.apk' -print0)
+            test "${#apks[@]}" -eq 1
+            cp "${apks[0]}" "$RUNNER_TEMP/$name.apk"
+          )
+          build "$RUNNER_TEMP/legacy-field" legacy
+          build . mapview -p:FieldMapViewCapture=true -p:RestoreConfigFile="$RUNNER_TEMP/mapview.config"
+      - name: Enable emulator acceleration and screenshot inspection
+        run: |
+          sudo chmod a+rw /dev/kvm
+          /usr/bin/python3 -c 'import PIL' || (sudo apt-get update && sudo apt-get install -y python3-pil)
+      - name: Check frame aggregation and renderer memory attribution
+        run: /usr/bin/python3 scripts/e2e/test-mapview-device-metrics.py
+      - name: Run offline polygon and renderer comparison on one dedicated emulator
+        uses: reactivecircus/android-emulator-runner@1dcd0090116d15e7c562f8db72807de5e036a4ed # v2.34.0
+        with:
+          emulator-build: 16970787
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics -camera-back none
+          script: >-
+            /usr/bin/python3 scripts/e2e/check-offline-mapview-capture.py
+            --serial "$(adb get-serialno)" --legacy-apk "$RUNNER_TEMP/legacy.apk"
+            --mapview-apk "$RUNNER_TEMP/mapview.apk" --report "$RUNNER_TEMP/mapview-evidence/device"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: mapview-capture-device-evidence
+          path: ${{ runner.temp }}/mapview-evidence
+          if-no-files-found: warn
+          retention-days: 14

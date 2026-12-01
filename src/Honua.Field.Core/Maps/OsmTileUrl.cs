@@ -12,8 +12,8 @@ namespace Honua.Field.Core.Maps;
 /// key the embedded map uses (BACKLOG G4). Keeping the URL format and the
 /// <c>z/x/y</c> key in Core — next to <see cref="TileCache"/> and
 /// <see cref="Honua.Field.Core.Field.Geometry.WebMercator"/> — means the tile
-/// addressing is unit-testable without a network or a map control; the app's
-/// <c>OsmTileLoader</c> only wires fetch/decode on top.
+/// addressing is unit-testable without a network or a map control. The app's
+/// basemap service handles tile requests and image decoding.
 /// </summary>
 public static class OsmTileUrl
 {

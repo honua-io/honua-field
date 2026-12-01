@@ -109,14 +109,43 @@ public sealed class AuthHeaderHandler : DelegatingHandler
             replay.Reject();
         }
 
-        string? authenticatedPrincipal = _sessions.Current is null && string.IsNullOrEmpty(_sessions.FallbackApiKey)
-            ? AnonymousPrincipal : null;
-
         // An explicit Authorization header always wins on ordinary requests.
         if (request.Headers.Authorization is not null)
         {
             return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
+
+        var authenticatedPrincipal = await ApplySessionAsync(request, cancellationToken).ConfigureAwait(false);
+
+        if (replay is not null)
+        {
+            if (!StringComparer.Ordinal.Equals(replay.Principal, authenticatedPrincipal) || !MatchesOrdinaryContext(replay))
+            {
+                replay.Reject();
+            }
+
+            await replay.CheckpointAsync(request).ConfigureAwait(false);
+            if (!MatchesOrdinaryContext(replay))
+            {
+                replay.Reject();
+            }
+        }
+
+        if (requiredPrincipal is not null && !StringComparer.Ordinal.Equals(requiredPrincipal, authenticatedPrincipal))
+        {
+            throw new PublishedReplayIdentityException();
+        }
+
+        replay?.RecordDispatch(request);
+        return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Applies the current Field session to a request to the configured server.</summary>
+    public async Task<string?> ApplySessionAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        string? authenticatedPrincipal = _sessions.Current is null && string.IsNullOrEmpty(_sessions.FallbackApiKey)
+            ? AnonymousPrincipal : null;
 
         // Snapshot whether a session was ever signed in BEFORE validating: if the
         // validator expires and signs out a lapsed session, we must still fail closed
@@ -147,27 +176,7 @@ public sealed class AuthHeaderHandler : DelegatingHandler
             authenticatedPrincipal = Fingerprint("key", key);
         }
 
-        if (replay is not null)
-        {
-            if (!StringComparer.Ordinal.Equals(replay.Principal, authenticatedPrincipal) || !MatchesOrdinaryContext(replay))
-            {
-                replay.Reject();
-            }
-
-            await replay.CheckpointAsync(request).ConfigureAwait(false);
-            if (!MatchesOrdinaryContext(replay))
-            {
-                replay.Reject();
-            }
-        }
-
-        if (requiredPrincipal is not null && !StringComparer.Ordinal.Equals(requiredPrincipal, authenticatedPrincipal))
-        {
-            throw new PublishedReplayIdentityException();
-        }
-
-        replay?.RecordDispatch(request);
-        return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        return authenticatedPrincipal;
     }
 
     private bool MatchesOrdinaryContext(OrdinaryReplayRequest replay) =>

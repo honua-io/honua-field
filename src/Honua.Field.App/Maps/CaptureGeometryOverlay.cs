@@ -6,28 +6,9 @@ using Honua.Sdk.Field.Records;
 
 namespace Honua.Field.App.Maps;
 
-/// <summary>
-/// Renders an OSM slippy-map basemap for the current <see cref="Center"/> /
-/// <see cref="Zoom"/> viewport and draws the captured geometry overlay on top
-/// (vertices + the connecting line/ring). All screen↔geographic mapping goes
-/// through <see cref="WebMercator"/>, so the overlay stays registered to the
-/// basemap as the user pans and zooms. The tile/image work lives in the app
-/// layer; the projection math it relies on is unit-tested in Core.
-/// </summary>
-public sealed class SlippyMapDrawable : IDrawable
+/// <summary>Draws captured geometry, snap targets and attribution using the displayed map's projection.</summary>
+internal sealed class CaptureGeometryOverlay(string attribution, Func<FieldGeoPoint, double, double, PointF> project) : IDrawable
 {
-    private readonly OsmTileLoader _tiles;
-
-    /// <summary>Creates the drawable over a tile loader.</summary>
-    /// <param name="tiles">The tile source.</param>
-    private readonly string _attribution;
-
-    public SlippyMapDrawable(OsmTileLoader tiles, string attribution)
-    {
-        _tiles = tiles;
-        _attribution = attribution;
-    }
-
     /// <summary>The geographic point shown at the centre of the viewport.</summary>
     public FieldGeoPoint Center { get; set; } = new(21.31, -157.81);
 
@@ -40,6 +21,10 @@ public sealed class SlippyMapDrawable : IDrawable
     /// <summary>Saved inspection points and downloaded paths available for snapping.</summary>
     public IReadOnlyList<SnapTarget> SnapTargets { get; set; } = [];
 
+    public bool ProjectionReady { get; set; } = true;
+
+    public PointF Project(FieldGeoPoint point, double width, double height) => project(point, width, height);
+
     /// <summary>Whether the overlay should close into a ring (polygon capture).</summary>
     public bool IsPolygon { get; set; }
 
@@ -49,58 +34,17 @@ public sealed class SlippyMapDrawable : IDrawable
     /// <inheritdoc />
     public void Draw(ICanvas canvas, RectF dirtyRect)
     {
+        if (!ProjectionReady)
+        {
+            return;
+        }
+
         var w = dirtyRect.Width;
         var h = dirtyRect.Height;
 
-        // Backdrop so any un-loaded tile cells read as a neutral grid, not black.
-        canvas.FillColor = Color.FromArgb("#E8EAED");
-        canvas.FillRectangle(dirtyRect);
-
-        DrawTiles(canvas, w, h);
         DrawSnapTargets(canvas, w, h);
         DrawOverlay(canvas, w, h);
         DrawAttribution(canvas, w, h);
-    }
-
-    private void DrawTiles(ICanvas canvas, float w, float h)
-    {
-        const int tile = WebMercator.TileSize;
-        var max = (1 << Zoom) - 1;
-
-        // World-pixel of the viewport's top-left corner.
-        var (cx, cy) = WebMercator.ToWorldPixel(Center, Zoom);
-        var originX = cx - w / 2.0;
-        var originY = cy - h / 2.0;
-
-        var firstCol = (int)Math.Floor(originX / tile);
-        var firstRow = (int)Math.Floor(originY / tile);
-        var lastCol = (int)Math.Floor((originX + w) / tile);
-        var lastRow = (int)Math.Floor((originY + h) / tile);
-
-        for (var ty = firstRow; ty <= lastRow; ty++)
-        {
-            if (ty < 0 || ty > max)
-            {
-                continue;
-            }
-
-            for (var tx = firstCol; tx <= lastCol; tx++)
-            {
-                if (tx < 0 || tx > max)
-                {
-                    continue;
-                }
-
-                var screenX = (float)(tx * tile - originX);
-                var screenY = (float)(ty * tile - originY);
-
-                var image = _tiles.Get(Zoom, tx, ty);
-                if (image is not null)
-                {
-                    canvas.DrawImage(image, screenX, screenY, tile, tile);
-                }
-            }
-        }
     }
 
     private void DrawSnapTargets(ICanvas canvas, float w, float h)
@@ -133,11 +77,7 @@ public sealed class SlippyMapDrawable : IDrawable
             }
         }
 
-        PointF Project(FieldGeoPoint point)
-        {
-            var (x, y) = WebMercator.ToScreen(point, Center, Zoom, w, h);
-            return new PointF((float)x, (float)y);
-        }
+        PointF Project(FieldGeoPoint point) => this.Project(point, w, h);
 
         void DrawVertex(PointF point)
         {
@@ -173,8 +113,7 @@ public sealed class SlippyMapDrawable : IDrawable
                 continue;
             }
 
-            var (sx, sy) = WebMercator.ToScreen(Vertices[i], Center, Zoom, w, h);
-            pts[i] = new PointF((float)sx, (float)sy);
+            pts[i] = Project(Vertices[i], w, h);
         }
 
         if (pts.Length > 1)
@@ -211,6 +150,6 @@ public sealed class SlippyMapDrawable : IDrawable
     {
         canvas.FontColor = Colors.Black;
         canvas.FontSize = 10;
-        canvas.DrawString(_attribution, w - 4, h - 4, HorizontalAlignment.Right);
+        canvas.DrawString(attribution, w - 4, h - 4, HorizontalAlignment.Right);
     }
 }

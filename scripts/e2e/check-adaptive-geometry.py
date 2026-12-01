@@ -180,8 +180,9 @@ def wait_offline(device):
     while time.monotonic() < deadline:
         radios = radio_settings(device)
         connectivity = device.shell("dumpsys", "connectivity")
+        # SIM-less Android can retain the mobile_data preference in airplane mode.
+        # ConnectivityService reports whether apps actually have a default route.
         if (radios["airplane_mode_on"] == "1" and radios["wifi_on"] == "0"
-                and radios["mobile_data"] in {"0", "null"}
                 and re.search(r"^\s*Active default network:\s*none\s*$", connectivity, re.I | re.M)):
             return radios
         time.sleep(1)

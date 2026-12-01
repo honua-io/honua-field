@@ -8,17 +8,8 @@ using IImage = Microsoft.Maui.Graphics.IImage;
 
 namespace Honua.Field.App.Maps;
 
-/// <summary>
-/// Fetches basemap raster tiles (the XYZ slippy-map scheme) for the
-/// embedded map (BACKLOG G4) with no third-party map SDK or API key. Tiles are
-/// backed by a persistent on-disk <see cref="BasemapTileCache"/> so a viewed or
-/// pre-downloaded area keeps working fully offline and survives app restarts;
-/// decoded images are also held in an in-memory cache as a fast layer above
-/// disk. Misses are loaded asynchronously; <see cref="TileLoaded"/> fires when a
-/// fetch completes so the view can redraw. <see cref="PrefetchAreaAsync"/>
-/// downloads a whole geographic area into the disk cache for offline use.
-/// </summary>
-public sealed class OsmTileLoader : IDisposable
+/// <summary>Maintains the bounded decoded-image cache used by the Mobile alpha.2 raster painter.</summary>
+public sealed class CompatibilityRasterTiles(FieldBasemapTiles tiles) : IDisposable
 {
     /// <summary>
     /// Upper bound on decoded tiles held in memory. Each decoded tile is a full RGBA
@@ -29,44 +20,12 @@ public sealed class OsmTileLoader : IDisposable
     /// </summary>
     private const int MaxCachedTiles = 256;
 
-    /// <summary>Per-tile network deadline so a slow fetch releases its concurrency slot quickly.</summary>
-    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(20);
-
-    private readonly HttpClient _http;
-    private readonly HttpClient _offlineHttp;
-    private readonly BasemapTileCache _disk;
-    private readonly string _template;
     private readonly LruImageCache _cache = new(MaxCachedTiles);
     private readonly ConcurrentDictionary<string, byte> _inFlight = new();
-    private readonly SemaphoreSlim _gate = new(6); // be polite to the tile server
     private volatile bool _disposed;
 
     /// <summary>Raised on the thread pool when a requested tile finishes loading.</summary>
     public event EventHandler? TileLoaded;
-
-    /// <summary>
-    /// Creates a loader with a descriptive User-Agent (required by the OSM tile
-    /// policy), backed by an on-disk cache rooted at <paramref name="cacheRoot"/>.
-    /// </summary>
-    /// <param name="cacheRoot">
-    /// The directory under which tiles are persisted, e.g.
-    /// <c>Path.Combine(FileSystem.AppDataDirectory, "tiles")</c>.
-    /// </param>
-    /// <param name="http">
-    /// The HTTP client for tile requests, from <c>IHttpClientFactory</c> (the
-    /// caller owns its lifetime, so this type does not dispose it).
-    /// </param>
-    /// <param name="offlineHttp">The download client, configured to reject redirects.</param>
-    /// <param name="template">The XYZ URL template.</param>
-    /// <param name="allowOfflinePrefetch">Whether the configured provider permits offline prefetch.</param>
-    public OsmTileLoader(string cacheRoot, HttpClient http, HttpClient offlineHttp, string template, bool allowOfflinePrefetch)
-    {
-        _template = template;
-        SupportsOfflineDownloads = OsmTileUrl.AllowsOfflinePrefetch(template, allowOfflinePrefetch);
-        _disk = new BasemapTileCache(cacheRoot, template);
-        _http = http ?? throw new ArgumentNullException(nameof(http));
-        _offlineHttp = offlineHttp ?? throw new ArgumentNullException(nameof(offlineHttp));
-    }
 
     /// <summary>
     /// Returns the decoded tile if available, otherwise <see langword="null"/>
@@ -100,37 +59,10 @@ public sealed class OsmTileLoader : IDisposable
     {
         try
         {
-            if (_disposed)
-            {
-                return;
-            }
-
-            // A cached tile can load while all the network slots are busy.
-            var tile = new TileCoordinate(zoom, x, y);
-            if (await _disk.TryReadAsync(tile, bytes => TryDecodeInto(key, bytes)).ConfigureAwait(false))
+            if (await tiles.ReadVisibleTileAsync(new(zoom, x, y), bytes => TryDecodeInto(key, bytes), CancellationToken.None)
+                .ConfigureAwait(false) is not null)
             {
                 TileLoaded?.Invoke(this, EventArgs.Empty);
-                return;
-            }
-
-            await _gate.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                if (_disposed)
-                {
-                    return;
-                }
-
-                var bytes = await DownloadAsync(_http, zoom, x, y).ConfigureAwait(false);
-                if (bytes is not null && TryDecodeInto(key, bytes))
-                {
-                    TileLoaded?.Invoke(this, EventArgs.Empty);
-                    await _disk.TryWriteAsync(tile, bytes).ConfigureAwait(false);
-                }
-            }
-            finally
-            {
-                _gate.Release();
             }
         }
         catch
@@ -147,7 +79,7 @@ public sealed class OsmTileLoader : IDisposable
     private bool TryDecodeInto(string key, byte[] bytes) =>
         Decode(bytes) is { } image && _cache.TrySet(key, image);
 
-    private static bool IsValidImage(byte[] bytes)
+    internal static bool CanDecode(byte[] bytes)
     {
         using var image = Decode(bytes);
         return image is not null;
@@ -174,75 +106,10 @@ public sealed class OsmTileLoader : IDisposable
         return null;
     }
 
-    private async Task<byte[]?> DownloadAsync(HttpClient http, int zoom, int x, int y, CancellationToken cancellationToken = default)
-    {
-        var url = OsmTileUrl.For(_template, zoom, x, y);
-
-        // Bound each fetch independently of the HttpClient default so a stalled tile
-        // releases the concurrency gate promptly instead of holding it for ~100s and
-        // starving the rest of the map. Linked to the caller's token so a real cancel
-        // (e.g. an aborted prefetch) still propagates.
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        cts.CancelAfter(RequestTimeout);
-
-        using var response = await http.GetAsync(url, cts.Token).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-        {
-            return null;
-        }
-
-        return await response.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false);
-    }
-
-    /// <summary>Verifies cached tiles and fetches missing tiles from an offline-capable source.</summary>
-    public Task<OfflineAreaDownload> PrefetchAreaAsync(
-        OfflineAreaPlan plan,
-        IProgress<int>? progress = null,
-        CancellationToken cancellationToken = default) =>
-        OfflineAreaDownload.RunAsync(plan, EnsureCachedAsync, progress, cancellationToken);
-
-    /// <summary>Whether the active tile source allows explicit downloads.</summary>
-    public bool SupportsOfflineDownloads { get; }
-
-    private async ValueTask<bool> EnsureCachedAsync(TileCoordinate tile, CancellationToken cancellationToken)
-    {
-        try
-        {
-            if (await _disk.TryReadAsync(tile, IsValidImage, cancellationToken).ConfigureAwait(false))
-            {
-                return true;
-            }
-
-            if (!SupportsOfflineDownloads)
-            {
-                return false;
-            }
-
-            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                var bytes = await DownloadAsync(_offlineHttp, tile.Zoom, tile.X, tile.Y, cancellationToken).ConfigureAwait(false);
-                return bytes is not null && IsValidImage(bytes)
-                    && await _disk.TryWriteAsync(tile, bytes, cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                _gate.Release();
-            }
-        }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            // A failed tile remains missing. Other tiles can still be cached.
-            return false;
-        }
-    }
-
     /// <inheritdoc />
     public void Dispose()
     {
-        // The HttpClient is owned by IHttpClientFactory, not this type.
         _disposed = true;
-        // Pending workers can still release the gate. The semaphore uses no wait handle.
         _cache.Dispose();
     }
 

@@ -42,6 +42,8 @@
        dependency fails the build instead of silently resolving. -->
   <PropertyGroup>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- Keep the opt-in candidate graph separate from the committed default train. -->
+    <NuGetLockFilePath Condition="'$(FieldMapViewCapture)' == 'true'">$(MSBuildProjectDirectory)/obj/mapview.packages.lock.json</NuGetLockFilePath>
   </PropertyGroup>
   <!-- The warnings-as-errors gate is in Directory.Build.targets, which is imported
        after the project sets UseMaui, so the MAUI app can be excluded correctly. -->

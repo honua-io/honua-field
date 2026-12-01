@@ -84,6 +84,18 @@ class LicenseHygieneTests(unittest.TestCase):
             self.assertTrue(raw.startswith(b"\xef\xbb\xbf// Copyright (c) Honua Geo Inc.\r\n"))
             self.assertEqual(MOD.run_checks(root), [])
 
+    def test_both_capture_trains_are_required_for_shared_packages(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_fixture_repo(root)
+            props = root / "Directory.Packages.props"
+            props.write_text(props.read_text().replace("</SdkVer>", '</SdkVer>'
+                f'<SdkVer Condition="{MOD.MAPVIEW_CONDITION}">2.0.0</SdkVer>'))
+            self.assertTrue(any("expected 1.2.3, 2.0.0" in error for error in MOD.run_checks(root)))
+            notices = root / "docs/THIRD-PARTY-NOTICES.md"
+            notices.write_text(notices.read_text().replace("| 1.2.3 |", "| 1.2.3, 2.0.0 |"))
+            self.assertEqual(MOD.run_checks(root), [])
+
     def test_wrong_license_identifier_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using Honua.Field.Core.Maps;
-using Microsoft.Maui.Graphics.Platform;
-using IImage = Microsoft.Maui.Graphics.IImage;
 
 namespace Honua.Field.App.Maps;
 
@@ -16,6 +14,7 @@ public sealed class FieldBasemapTiles : IDisposable
     private readonly HttpClient _http;
     private readonly HttpClient _offlineHttp;
     private readonly BasemapTileCache _disk;
+    private readonly RasterTileValidator _validator = new();
     private readonly string _template;
     private readonly SemaphoreSlim _gate = new(6); // be polite to the tile server
     private volatile bool _disposed;
@@ -45,7 +44,7 @@ public sealed class FieldBasemapTiles : IDisposable
     }
 
     internal Task<byte[]?> ReadVisibleTileAsync(TileCoordinate tile, CancellationToken ct) =>
-        ReadVisibleTileAsync(tile, IsValidImage, ct);
+        ReadVisibleTileAsync(tile, _validator.Accept, ct);
 
     internal async Task<byte[]?> ReadVisibleTileAsync(TileCoordinate tile, Func<byte[], bool> accept, CancellationToken ct)
     {
@@ -89,33 +88,6 @@ public sealed class FieldBasemapTiles : IDisposable
         }
     }
 
-    private static bool IsValidImage(byte[] bytes)
-    {
-        using var image = Decode(bytes);
-        return image is not null;
-    }
-
-    internal static IImage? Decode(byte[] bytes)
-    {
-        try
-        {
-            using var stream = new MemoryStream(bytes, writable: false);
-            var image = PlatformImage.FromStream(stream);
-            if (image is { Width: > 0, Height: > 0 })
-            {
-                return image;
-            }
-
-            image?.Dispose();
-        }
-        catch (Exception)
-        {
-            // Invalid or truncated bytes must be replaced.
-        }
-
-        return null;
-    }
-
     private async Task<byte[]?> DownloadAsync(HttpClient http, int zoom, int x, int y, CancellationToken cancellationToken = default)
     {
         var url = OsmTileUrl.For(_template, zoom, x, y);
@@ -150,7 +122,7 @@ public sealed class FieldBasemapTiles : IDisposable
     {
         try
         {
-            if (await _disk.TryReadAsync(tile, IsValidImage, cancellationToken).ConfigureAwait(false))
+            if (await _disk.TryReadAsync(tile, _validator.Accept, cancellationToken).ConfigureAwait(false))
             {
                 return true;
             }
@@ -164,7 +136,7 @@ public sealed class FieldBasemapTiles : IDisposable
             try
             {
                 var bytes = await DownloadAsync(_offlineHttp, tile.Zoom, tile.X, tile.Y, cancellationToken).ConfigureAwait(false);
-                return bytes is not null && IsValidImage(bytes)
+                return bytes is not null && _validator.Accept(bytes)
                     && await _disk.TryWriteAsync(tile, bytes, cancellationToken).ConfigureAwait(false);
             }
             finally

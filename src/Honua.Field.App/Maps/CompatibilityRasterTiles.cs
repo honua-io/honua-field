@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using Honua.Field.Core.Maps;
+using Microsoft.Maui.Graphics.Platform;
 using IImage = Microsoft.Maui.Graphics.IImage;
 
 namespace Honua.Field.App.Maps;
@@ -76,7 +77,28 @@ public sealed class CompatibilityRasterTiles(FieldBasemapTiles tiles) : IDisposa
     }
 
     private bool TryDecodeInto(string key, byte[] bytes) =>
-        FieldBasemapTiles.Decode(bytes) is { } image && _cache.TrySet(key, image);
+        Decode(bytes) is { } image && _cache.TrySet(key, image);
+
+    private static IImage? Decode(byte[] bytes)
+    {
+        try
+        {
+            using var stream = new MemoryStream(bytes, writable: false);
+            var image = PlatformImage.FromStream(stream);
+            if (image is { Width: > 0, Height: > 0 })
+            {
+                return image;
+            }
+
+            image?.Dispose();
+        }
+        catch (Exception)
+        {
+            // Invalid or truncated bytes must be replaced.
+        }
+
+        return null;
+    }
 
     /// <inheritdoc />
     public void Dispose()

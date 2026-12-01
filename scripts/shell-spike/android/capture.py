@@ -128,7 +128,7 @@ def cold():
         sh("am", "force-stop", pkg)
         adb("logcat", "-c")
         am = sh("log -t HONUA168 START_REQUEST; am start -W -n " + act)
-        epoch = wait(lambda: js("window.honuaTodayEpoch"), 40)
+        epoch = wait(lambda: js("window.honuaTodayEpoch"), 90)
         logs = log()
         dump("cold-" + str(i) + ".log", logs)
         t = epoch / 1000
@@ -162,11 +162,17 @@ def pan():
     stats = []
     for i in range(5):
         layers = sh("dumpsys", "SurfaceFlinger", "--list").splitlines()
-        layer = next(
-            x
-            for x in reversed(layers)
-            if pkg in x and "(BLAST)" in x and "Splash" not in x
-        )
+        candidates = [
+            name for name in reversed(layers)
+            if name.startswith(pkg + "/") and "MainActivity" in name and "Splash" not in name
+        ]
+        for name in candidates:
+            timing = sh("dumpsys SurfaceFlinger --latency '" + name + "'").splitlines()
+            if len(timing) > 1:
+                layer = name
+                break
+        else:
+            raise RuntimeError(f"Cannot identify an app presentation surface in {candidates}")
         sh("dumpsys SurfaceFlinger --latency-clear '" + layer + "'")
         samples = []
         stop = threading.Event()

@@ -1,0 +1,50 @@
+name: Build Android shell measurement APK
+
+on:
+  push:
+    branches: [spike/168-android-measurement-dec01]
+    paths:
+      - '.github/workflows/collect-spike-android-measurement.yml'
+      - 'src/Honua.Collect.Spike.*/**'
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  measure-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.404'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Install pinned Android workload
+        run: |
+          dotnet new globaljson --sdk-version 10.0.404 --roll-forward disable
+          dotnet workload install maui-android --skip-manifest-update --source https://api.nuget.org/v3/index.json
+      - name: Prepare pinned map assets
+        run: |
+          npm ci --ignore-scripts --prefix scripts/shell-spike
+          npm run assets --prefix scripts/shell-spike
+      - name: Build emulator APK
+        env:
+          NuGetPackageSourceCredentials_github-honua: Username=${{ github.actor }};Password=${{ github.token }}
+        run: |
+          dotnet publish src/Honua.Collect.Spike.Maui/Honua.Collect.Spike.Maui.csproj \
+            -f net10.0-android -c Release -r android-x64 -m:4 \
+            -p:AndroidPackageFormats=apk -p:AndroidKeyStore=false \
+            -o artifacts/android
+          sha256sum artifacts/android/*-Signed.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: collect-spike-android-x64-${{ github.sha }}
+          path: artifacts/android/*-Signed.apk
+          if-no-files-found: error
+          retention-days: 14

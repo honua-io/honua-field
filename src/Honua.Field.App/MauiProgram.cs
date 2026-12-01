@@ -90,7 +90,7 @@ public static class MauiProgram
 		builder.Services.AddSingleton(sp =>
 		{
 			var clients = sp.GetRequiredService<IHttpClientFactory>();
-			return new OsmTileLoader(Path.Combine(FileSystem.AppDataDirectory, "tiles"), clients.CreateClient(TileHttpClient),
+			return new FieldBasemapTiles(Path.Combine(FileSystem.AppDataDirectory, "tiles"), clients.CreateClient(TileHttpClient),
 				clients.CreateClient(OfflineTileHttpClient), settings.BasemapTemplate, settings.AllowBasemapPrefetch);
 		});
 #if HONUA_FIELD_MAPVIEW
@@ -99,6 +99,8 @@ public static class MauiProgram
 			router.ServerBaseUri = settings.BaseUri;
 			router.CertificatePins.AddRange(settings.PinnedCertificateSpki);
 		}));
+#else
+		builder.Services.AddSingleton<CompatibilityRasterTiles>();
 #endif
 
 		// Auth: the session store holds the signed-in credential (falling back to the

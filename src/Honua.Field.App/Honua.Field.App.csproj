@@ -3,6 +3,9 @@
 	<PropertyGroup Condition="'$(FieldMapViewCapture)' == 'true'">
 		<DefineConstants>$(DefineConstants);HONUA_FIELD_MAPVIEW</DefineConstants>
 	</PropertyGroup>
+	<ItemGroup Condition="'$(FieldMapViewCapture)' == 'true'">
+		<Compile Remove="Maps/CompatibilityRasterMap.cs;Maps/CompatibilityRasterTiles.cs" />
+	</ItemGroup>
 
 	<PropertyGroup>
 		<TargetFrameworks>net11.0-android</TargetFrameworks>

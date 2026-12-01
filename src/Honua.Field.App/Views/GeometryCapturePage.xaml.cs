@@ -34,8 +34,11 @@ public partial class GeometryCapturePage : ContentPage
     private readonly Func<Task<DownloadedSnapCache>> _openSnapCache;
     private readonly Func<Task<CapturedGeometryStore>> _openCaptureStore;
     private readonly IAuthSessionStore _sessions;
-    private readonly OsmTileLoader _tiles;
-    private readonly SlippyMapDrawable _map;
+    private readonly FieldBasemapTiles _tiles;
+    private readonly CaptureGeometryOverlay _map;
+#if !HONUA_FIELD_MAPVIEW
+    private readonly CompatibilityRasterTiles _compatibilityTiles;
+#endif
     private bool _reopening;
     private MapCaptureViewModel _vm = new(CapturedGeometryType.Point);
 
@@ -60,8 +63,10 @@ public partial class GeometryCapturePage : ContentPage
     public GeometryCapturePage(
 #if HONUA_FIELD_MAPVIEW
         Honua.Mobile.Maui.Maps.VirtualBridge.IHonuaLocalResourceRegistry registry,
+#else
+        CompatibilityRasterTiles compatibilityTiles,
 #endif
-        OsmTileLoader tiles, AppSettings settings, RecordBook records,
+        FieldBasemapTiles tiles, AppSettings settings, RecordBook records,
         IAuthSessionStore sessions, OrdinaryRecordReplay replay, Func<Task<DownloadedSnapCache>> openSnapCache,
         Func<Task<CapturedGeometryStore>> openCaptureStore)
     {
@@ -76,10 +81,13 @@ public partial class GeometryCapturePage : ContentPage
         InitializeComponent();
         OfflineAreaButton.Text = OfflineAreaAction;
 
-        _map = new SlippyMapDrawable(_tiles, settings.BasemapAttribution) { Vertices = _vm.Vertices };
-        Canvas.Drawable = _map;
+        _map = new CaptureGeometryOverlay(settings.BasemapAttribution, ProjectToScreen) { Vertices = _vm.Vertices };
 #if HONUA_FIELD_MAPVIEW
+        Canvas.Drawable = _map;
         MountMapView(registry);
+#else
+        _compatibilityTiles = compatibilityTiles;
+        Canvas.Drawable = new CompatibilityRasterMap(compatibilityTiles, _map);
 #endif
 
         TypePicker.SelectedIndex = 0;
@@ -467,6 +475,14 @@ public partial class GeometryCapturePage : ContentPage
 #if !HONUA_FIELD_MAPVIEW
     private bool ViewportReady => Canvas.Width > 0 && Canvas.Height > 0;
 
+    private PointF ProjectToScreen(FieldGeoPoint point, double width, double height)
+    {
+        var (x, y) = WebMercator.ToScreen(point, _map.Center, _map.Zoom, width, height);
+        return new PointF((float)x, (float)y);
+    }
+
+    private void OnTileLoaded(object? sender, EventArgs e) => Dispatcher.Dispatch(Canvas.Invalidate);
+
     private (GeoBoundingBox Bounds, int Zoom) VisibleTileArea()
     {
         var topLeft = ScreenToGeo(new PointF(0, 0));
@@ -696,13 +712,13 @@ public partial class GeometryCapturePage : ContentPage
 
     partial void ApplyMapCamera();
 
-    private void OnTileLoaded(object? sender, EventArgs e) => Dispatcher.Dispatch(Canvas.Invalidate);
-
     protected override void OnAppearing()
     {
         base.OnAppearing();
         VerifyDraftScope();
-        _tiles.TileLoaded += OnTileLoaded;
+#if !HONUA_FIELD_MAPVIEW
+        _compatibilityTiles.TileLoaded += OnTileLoaded;
+#endif
         if (Window is { } window)
         {
             window.Stopped += OnWindowStopped;
@@ -728,7 +744,9 @@ public partial class GeometryCapturePage : ContentPage
         _areaDownload?.Cancel();
         DisableSnap();
         StopGpsCapture();
-        _tiles.TileLoaded -= OnTileLoaded;
+#if !HONUA_FIELD_MAPVIEW
+        _compatibilityTiles.TileLoaded -= OnTileLoaded;
+#endif
         base.OnDisappearing();
     }
 

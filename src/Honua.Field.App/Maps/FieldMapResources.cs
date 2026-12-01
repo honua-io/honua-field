@@ -8,7 +8,7 @@ using Honua.Mobile.Maui.Maps.VirtualBridge;
 
 namespace Honua.Field.App.Maps;
 
-internal sealed class FieldMapTileSource(OsmTileLoader tiles) : IHonuaOfflineTileSource
+internal sealed class FieldMapTileSource(FieldBasemapTiles tiles) : IHonuaOfflineTileSource
 {
     internal const string Id = "field-basemap";
 

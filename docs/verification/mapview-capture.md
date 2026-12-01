@@ -1,6 +1,6 @@
 # HonuaMapView capture verification
 
-Field uses the existing raster renderer by default. Build with `-p:FieldMapViewCapture=true` to exercise HonuaMapView on the Geometry page. The candidate uses the same provider, disk cache, prefetch policy, account and encrypted Field database as the default build. **Done** saves the current vertices and camera for the active deployment, service, layer, form and signed-in principal. **Reopen saved geometry** restores the last capture in that scope after an app restart.
+Field uses the existing raster renderer by default. Build with `-p:FieldMapViewCapture=true` to exercise HonuaMapView on the Geometry page. Both builds use the same provider, disk cache, prefetch policy, account, encrypted Field database and geometry overlay. The default Mobile alpha.2 build includes the raster painter and decoded-image cache. The alpha.3 build omits those components and reads tile bytes through HonuaMapView. **Done** saves the current vertices and camera for the active deployment, service, layer, form and signed-in principal. **Reopen saved geometry** restores the last capture in that scope after an app restart.
 
 ## Reproduce the installed comparison
 

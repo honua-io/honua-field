@@ -58,14 +58,15 @@ public partial class GeometryCapturePage
             }
         };
         Canvas.SizeChanged += (_, _) => RefreshMapOverlay();
-        _map.NativeProjection = coordinate =>
-        {
-            var viewport = _sdkMap.CurrentViewportTransform!;
-            var point = viewport.CoordinateToScreen(new(coordinate.Latitude, coordinate.Longitude));
-            return new PointF((float)(point.X * Canvas.Width / viewport.ViewportWidthDips),
-                (float)(point.Y * Canvas.Height / viewport.ViewportHeightDips));
-        };
         MapSurface.Children.Insert(0, _sdkMap);
+    }
+
+    private PointF ProjectToScreen(FieldGeoPoint coordinate, double width, double height)
+    {
+        var viewport = _sdkMap.CurrentViewportTransform!;
+        var point = viewport.CoordinateToScreen(new(coordinate.Latitude, coordinate.Longitude));
+        return new PointF((float)(point.X * width / viewport.ViewportWidthDips),
+            (float)(point.Y * height / viewport.ViewportHeightDips));
     }
 
     private void RefreshMapOverlay()

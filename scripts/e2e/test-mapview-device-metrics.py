@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check Android timing and process attribution against stable dumpsys examples."""
 import io
+import hashlib
 from pathlib import Path
 import re
 import runpy
@@ -84,34 +85,55 @@ class DeviceMetricsTests(unittest.TestCase):
         self.assertEqual(61440, observed["seededPixels"])
         self.assertEqual({second: 4096}, observed["renderedTilePixels"])
 
-    def test_failed_postinstall_probe_removes_installed_app(self):
-        class PostinstallFailure:
-            def __init__(self):
-                self.installed = False
-                self.uninstalled = False
+    def test_rejects_sqlite_rows_for_different_visible_coordinates(self):
+        source = hashlib.sha256(capture["basemap"]["LEGACY_TEMPLATE"].encode()).hexdigest().upper()
+        fixture = {"onDeviceSha256ByTile": {"12/1/2.png": "hash"}}
+        rows = [{"source": source, "tile": "12/1/2.png", "sha256": "hash"}]
+        capture["verified_sqlite_tiles"](rows, fixture, ["12/1/2.png"])
+        with self.assertRaisesRegex(RuntimeError, "12/3/2.png"):
+            capture["verified_sqlite_tiles"](rows, fixture, ["12/3/2.png"])
 
-            def install(self, apk):
+    def test_failed_postinstall_probe_preserves_apk_digest_and_cleanup_error(self):
+        class PostinstallFailure:
+            def __init__(self, cleanup_fails):
+                self.installed = False
+                self.cleanup_fails = cleanup_fails
+
+            def install(self, apk, *, verify_run_as):
                 self.installed = True
-                raise RuntimeError("run-as denied")
+                self.sha = hashlib.sha256(apk.read_bytes()).hexdigest()
 
             def shell(self, *args):
                 if args[:3] == ("pm", "list", "packages") and self.installed:
-                    return "package:io.honua.collect"
+                    return f"package:{PACKAGE}"
+                if args[:2] == ("pm", "path"):
+                    return "package:/data/app/base.apk"
+                if args[0] == "sha256sum":
+                    return self.sha + "  /data/app/base.apk"
+                if args == ("run-as", PACKAGE, "id"):
+                    raise RuntimeError("run-as denied")
                 return ""
 
             def adb(self, *args):
-                self.uninstalled = args == ("uninstall", "io.honua.collect")
+                if args == ("uninstall", PACKAGE):
+                    if self.cleanup_fails:
+                        raise RuntimeError("uninstall failed")
+                    self.installed = False
 
         exercise = capture["exercise"]
-        device = PostinstallFailure()
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp)
-            apk = directory / "field.apk"
-            apk.write_bytes(b"test")
-            with patch.dict(exercise.__globals__["geometry"], {"snapshot": Mock(side_effect=RuntimeError("no screenshot"))}):
-                with self.assertRaisesRegex(RuntimeError, "run-as denied"):
-                    exercise(device, apk, directory / "report", False, {})
-        self.assertTrue(device.uninstalled)
+        for cleanup_fails in (False, True):
+            with self.subTest(cleanup_fails=cleanup_fails), tempfile.TemporaryDirectory() as tmp:
+                device, result = PostinstallFailure(cleanup_fails), {}
+                directory = Path(tmp)
+                apk = directory / "field.apk"
+                apk.write_bytes(b"test")
+                with patch.dict(exercise.__globals__["geometry"], {"snapshot": Mock(side_effect=RuntimeError("no screenshot"))}):
+                    with self.assertRaisesRegex(RuntimeError, "run-as denied"):
+                        exercise(device, apk, directory / "report", False, result)
+                self.assertEqual("run-as denied", result["error"])
+                self.assertEqual(device.sha, result["installedApkSha256"])
+                self.assertEqual(cleanup_fails, device.installed)
+                self.assertEqual("uninstall failed" if cleanup_fails else None, result.get("cleanupError"))
 
     def test_baseline_failure_still_exercises_clean_candidate(self):
         class CleanDevice:

@@ -233,13 +233,26 @@ def capture_tiles(device, directory, stage, result):
     raise RuntimeError(f"Seeded tile colors missing from {stage}: {observation}")
 
 
-def watch_tile_reads(device):
-    # Watch only the seeded directories. Inotify records legacy PNG reads during
-    # migration. Requests served from SQLite after migration do not open these files.
-    directories = sorted({str(Path(key).parent) for key in basemap["fixture_markers"]()})
-    watched = " ".join(f"files/tiles/{path}" for path in directories)
-    command = f"toybox inotifyd - {watched} > files/png-events.log 2>&1 </dev/null & echo $!"
-    device.shell(f"run-as {PACKAGE} sh -c {shlex.quote(command)}")
+def watch_tile_opens(device, result):
+    directories = sorted({f"files/tiles/{Path(key).parent}" for key in basemap["fixture_markers"]()})
+    sentinel = ".watch-ready"
+    probe = f"{directories[0]}/{sentinel}"
+    watch = result["legacyOpenWatch"] = {"ready": False}
+    command = (f"touch {probe} && "
+               f"(toybox inotifyd - {' '.join(directories)} >files/png-events.log 2>&1 </dev/null & echo $!)")
+    pid = device.shell(f"run-as {PACKAGE} sh -c {shlex.quote(command)}")
+    check(pid.isdecimal(), f"Could not start inotifyd: {pid}")
+    watch["pid"] = int(pid)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        device.shell("run-as", PACKAGE, "kill", "-0", pid)
+        device.shell("run-as", PACKAGE, "cat", probe)
+        events = device.shell("run-as", PACKAGE, "cat", "files/png-events.log")
+        if re.search(r"(?m)^r\s+" + re.escape(directories[0]) + r"\s+" + re.escape(sentinel) + "$", events):
+            watch["ready"] = True
+            return
+        time.sleep(0.1)
+    raise RuntimeError(f"Missing inotifyd readiness event for {probe}")
 
 
 def tile_evidence(device, directory, result):
@@ -265,11 +278,19 @@ def tile_evidence(device, directory, result):
             rows.append({"source": source, "tile": f"{z}/{x}/{y}.png", "sha256": hashlib.sha256(data).hexdigest()})
 
 
+def verified_sqlite_tiles(rows, fixture, visible):
+    source = hashlib.sha256(basemap["LEGACY_TEMPLATE"].encode()).hexdigest().upper()
+    check(rows and all(row["source"] == source and fixture["onDeviceSha256ByTile"].get(row["tile"]) == row["sha256"]
+                       for row in rows), "SQLite tile source, coordinates or bytes differ from the verified fixture")
+    missing = set(visible) - {row["tile"] for row in rows}
+    check(not missing, f"Visible fixture tiles absent from SQLite: {sorted(missing)}")
+
+
 def exercise(device, apk, directory, candidate, result):
     directory.mkdir()
     result["apkSha256"] = hashlib.sha256(apk.read_bytes()).hexdigest()
     try:
-        device.install(apk)
+        device.install(apk, verify_run_as=False)
         path = device.shell("pm", "path", PACKAGE)
         check(path.startswith("package:/") and "\n" not in path, f"Expected one installed base APK: {path!r}")
         digest = device.shell("sha256sum", path.removeprefix("package:")).partition(" ")[0]
@@ -282,7 +303,7 @@ def exercise(device, apk, directory, candidate, result):
             basemap["seed_legacy"](device, evidence=fixture)
         finally:
             (directory / "fixture.json").write_text(json.dumps(fixture, indent=2) + "\n")
-        watch_tile_reads(device)
+        watch_tile_opens(device, result)
         start(device, candidate)
         capture_tiles(device, directory, "offline-start", result)
         picker = device.screen(lambda root: bounds(root, "GeometryType", "Point"), "geometry type picker")
@@ -299,7 +320,13 @@ def exercise(device, apk, directory, candidate, result):
         a, b = fraction(rect, 0.12, 0.12), fraction(rect, 0.30, 0.12)
         swipe(device, a, b)
         check(geometry["captured_polygon"](device) == edited, "Pan changed saved polygon")
-        device.shell("am", "force-stop", PACKAGE)
+        before = result["beforeRestart"] = {}
+        snapshot = directory / "before-restart"
+        snapshot.mkdir()
+        tile_evidence(device, snapshot, before)
+        verified_sqlite_tiles(before["sqliteRows"], fixture, result["offline-start"]["renderedTilePixels"])
+        # Remove the file fallback from its lookup path while the app is stopped.
+        device.shell("run-as", PACKAGE, "mv", "files/tiles/12", "files/legacy-fixture-hold")
         start(device, candidate)
         device.tap("Reopen saved geometry")
         device.element("Polygon: 3 vertex(es) ✓")
@@ -313,11 +340,10 @@ def exercise(device, apk, directory, candidate, result):
                                             density, pan)
         result["offlineAtEnd"] = geometry["wait_offline"](device)
         tile_evidence(device, directory, result)
-        source = hashlib.sha256(basemap["LEGACY_TEMPLATE"].encode()).hexdigest().upper()
-        rows = result["sqliteRows"]
-        check(rows and all(row["source"] == source and fixture["onDeviceSha256ByTile"].get(row["tile"]) == row["sha256"]
-                           for row in rows), "SQLite tile source, coordinates or bytes differ from the verified fixture")
-        result["sqliteTiles"] = len(rows)
+        reopened = result["offline-reopened"]["renderedTilePixels"]
+        verified_sqlite_tiles(before["sqliteRows"], fixture, reopened)
+        verified_sqlite_tiles(result["sqliteRows"], fixture, reopened)
+        result["sqliteTiles"] = len(result["sqliteRows"])
     except Exception as error:
         result["error"] = str(error)
         observations = result["failureObservationsUtc"] = {}
@@ -343,8 +369,14 @@ def exercise(device, apk, directory, candidate, result):
                 result["tileDiagnosticError"] = str(diagnostic_error)
         raise
     finally:
-        if device.shell("pm", "list", "packages", PACKAGE):
-            device.adb("uninstall", PACKAGE)
+        try:
+            if device.shell("pm", "list", "packages", PACKAGE):
+                device.adb("uninstall", PACKAGE)
+                check(not device.shell("pm", "list", "packages", PACKAGE), "Field is still installed after uninstall")
+        except Exception as cleanup_error:
+            result["cleanupError"] = str(cleanup_error)
+            if "error" not in result:
+                raise
 
 
 def compare_variants(device, variants, directory, report):

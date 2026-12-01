@@ -57,7 +57,7 @@ def write_private(device, command, data):
             source.write(data)
             source.flush()
             device.adb("push", source.name, remote)
-        device.shell(f"cat {remote} | run-as {PACKAGE} sh -c {shlex.quote(command)} 2>&1")
+        device.shell(f"set -o pipefail; cat {remote} | run-as {PACKAGE} sh -c {shlex.quote(command)} 2>&1")
     except subprocess.CalledProcessError as error:
         detail = (error.output or b"") + (error.stderr or b"")
         raise RuntimeError(f"App-private write failed: {detail.decode(errors='replace')}") from error
@@ -227,7 +227,10 @@ def test_download(device, args):
         template = f"http://127.0.0.1:{port}/{{0}}/{{1}}/{{2}}.png"
         settings = {"basemap": {"template": template, "attribution": "Test source",
                                 "allowOfflinePrefetch": True}}
-        write_private(device, "cat > files/appsettings.local.json", json.dumps(settings).encode())
+        settings_bytes = json.dumps(settings).encode()
+        write_private(device, "cat > files/appsettings.local.json", settings_bytes)
+        if device.adb("exec-out", "run-as", PACKAGE, "cat", "files/appsettings.local.json") != settings_bytes:
+            raise RuntimeError("Installed basemap settings differ from the test configuration")
         device.adb("reverse", f"tcp:{port}", f"tcp:{port}")
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()

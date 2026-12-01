@@ -13,6 +13,7 @@ import runpy
 import subprocess
 import uuid
 import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from pathlib import Path
 
 here = Path(__file__).parent
@@ -232,10 +233,17 @@ def exercise(device, apk, directory, candidate, result):
         result["sqliteTiles"] = basemap["source_tiles"](device, directory, basemap["LEGACY_TEMPLATE"], tile)
     except Exception as error:
         result["error"] = str(error)
+        observations = result["failureObservationsUtc"] = {}
         try:
             geometry["snapshot"](device, directory, "failure")
+            observations["screenshotCompleted"] = datetime.now(timezone.utc).isoformat()
             device.shell("rm", "-f", device.xml_path)
-            device.shell("uiautomator", "dump", device.xml_path)
+            # UIAutomator waits for idle and may capture a later window. Android
+            # can also print the failure to stderr while returning a zero status.
+            observations["hierarchyStarted"] = datetime.now(timezone.utc).isoformat()
+            dump = device.shell("uiautomator", "dump", device.xml_path, "2>&1")
+            observations["hierarchyCompleted"] = datetime.now(timezone.utc).isoformat()
+            check("dumped to:" in dump.lower(), f"UIAutomator dump failed: {dump}")
             hierarchy = device.adb("exec-out", "cat", device.xml_path)
             check(ET.fromstring(hierarchy).tag == "hierarchy", "Failure dump did not contain an Android UI hierarchy")
             (directory / "failure.xml").write_bytes(hierarchy)

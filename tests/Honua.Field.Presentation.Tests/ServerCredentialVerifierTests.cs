@@ -113,6 +113,20 @@ public class ServerCredentialVerifierTests
     }
 
     [Fact]
+    public async Task Binds_replica_actor_to_the_verified_deployment()
+    {
+        using var http = new HttpClient(new PilotIdentityHandler(HttpStatusCode.OK,
+            """{"actorId":"task-account","personalActorId":"server-account"}"""))
+        {
+            BaseAddress = new Uri("https://server.example/edge/honua"),
+        };
+        var verifier = new ServerCredentialVerifier(http, verifyAccount: true);
+        var session = await verifier.VerifyAsync("typed alias", "secret", CancellationToken.None);
+        Assert.Equal("task-account", session?.VerifiedReplicaActorId);
+        Assert.Equal("https://server.example/edge/honua/", session?.VerifiedReplicaDeployment);
+    }
+
+    [Fact]
     public async Task An_error_response_returns_null()
     {
         var (verifier, _) = Build(HttpStatusCode.OK, """{"error":{"code":400,"message":"Unable to generate token","details":["Invalid username or password."]}}""");

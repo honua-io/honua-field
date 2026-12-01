@@ -4,6 +4,7 @@
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using Honua.Field.Core.Sync;
 
 namespace Honua.Field.Core.Enterprise;
 
@@ -53,6 +54,14 @@ public sealed class AuthHeaderHandler : DelegatingHandler
         var principal = CaptureReplayPrincipal(sessions);
         return principal == AnonymousPrincipal ? null : principal;
     }
+
+    /// <summary>Captures the live worker that this specific deployment verified, if available.</summary>
+    public static string? CaptureReplicaPrincipal(AuthSession? session, string deployment, DateTimeOffset now) =>
+        session is { VerifiedReplicaActorId: { Length: > 0 } actor, AccessToken.Length: > 0 }
+        && !session.IsExpired(now)
+        && Uri.TryCreate(deployment, UriKind.Absolute, out var uri)
+        && StringComparer.Ordinal.Equals(EndpointSecurity.DeploymentBaseAddress(uri).AbsoluteUri, session.VerifiedReplicaDeployment)
+            ? Fingerprint("replica", actor) : null;
 
     internal static void BindReplayClient(HttpClient client, string principal)
     {
@@ -115,7 +124,8 @@ public sealed class AuthHeaderHandler : DelegatingHandler
             return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
 
-        var authenticatedPrincipal = await ApplySessionAsync(request, cancellationToken).ConfigureAwait(false);
+        var authenticatedPrincipal = await ApplySessionAsync(request,
+            replay is { RequiresWorkerSession: true } ? replay.NativeOrigin : null, cancellationToken).ConfigureAwait(false);
 
         if (replay is not null)
         {
@@ -141,7 +151,10 @@ public sealed class AuthHeaderHandler : DelegatingHandler
     }
 
     /// <summary>Applies the current Field session to a request to the configured server.</summary>
-    public async Task<string?> ApplySessionAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    public Task<string?> ApplySessionAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        => ApplySessionAsync(request, null, cancellationToken);
+
+    private async Task<string?> ApplySessionAsync(HttpRequestMessage request, string? replicaDeployment, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         string? authenticatedPrincipal = _sessions.Current is null && string.IsNullOrEmpty(_sessions.FallbackApiKey)
@@ -164,9 +177,10 @@ public sealed class AuthHeaderHandler : DelegatingHandler
         {
             // Short-lived bearer token from the credential→token exchange.
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", live.AccessToken);
-            authenticatedPrincipal = Fingerprint("account", live.UserId);
+            authenticatedPrincipal = replicaDeployment is null ? Fingerprint("account", live.UserId)
+                : CaptureReplicaPrincipal(live, replicaDeployment, _time.GetUtcNow());
         }
-        else if (!hadSession
+        else if (replicaDeployment is null && !hadSession
             && _sessions.FallbackApiKey is { Length: > 0 } key
             && !request.Headers.Contains(ApiKeyHeader))
         {
@@ -180,7 +194,9 @@ public sealed class AuthHeaderHandler : DelegatingHandler
     }
 
     private bool MatchesOrdinaryContext(OrdinaryReplayRequest replay) =>
-        StringComparer.Ordinal.Equals(replay.Principal, CaptureIdentifiedReplayPrincipal(_sessions))
+        StringComparer.Ordinal.Equals(replay.Principal, replay.RequiresWorkerSession
+            ? CaptureReplicaPrincipal(_sessions.Current, replay.NativeOrigin, _time.GetUtcNow())
+            : CaptureIdentifiedReplayPrincipal(_sessions))
         && replay.MatchesContext();
 }
 

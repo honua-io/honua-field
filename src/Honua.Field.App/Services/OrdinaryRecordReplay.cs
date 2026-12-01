@@ -31,6 +31,16 @@ public sealed class OrdinaryRecordReplay(
 
     public OrdinaryReplayScope? CapturePullScope() => OrdinaryReplayScope.Capture(settings.Target, sessions, NativeBaseUrl);
 
+    public OrdinaryReplayScope? CaptureReplicaScope()
+    {
+        var target = settings.Target;
+        return AuthHeaderHandler.CaptureReplicaPrincipal(sessions.Current, target.BaseUrl, DateTimeOffset.UtcNow) is { } principal
+            ? new OrdinaryReplayScope(target, principal) : null;
+    }
+
+    public bool MatchesReplicaScope(OrdinaryReplayScope scope) =>
+        CaptureReplicaScope() is { } current && scope.Matches(current.Target, current.Principal);
+
     public bool MatchesPullScope(OrdinaryReplayScope scope) =>
         scope.Matches(settings.Target, AuthHeaderHandler.CaptureIdentifiedReplayPrincipal(sessions), NativeBaseUrl);
 

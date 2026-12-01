@@ -85,6 +85,38 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         Assert.Empty(_server.Uploads);
     }
 
+    [Fact]
+    public async Task Definite_rejection_allows_worker_to_save_shorter_payload_after_reopening()
+    {
+        var saved = await Open().SaveAsync(await Open().OpenSiteAsync(10), "Too long");
+        _server.RejectOversize = true;
+        await Assert.ThrowsAsync<ReplicaSiteRejectedException>(() => Open().UploadAsync(saved));
+        var restored = await Open().OpenSiteAsync(10);
+        Assert.Equal(saved, restored);
+        var corrected = await Open().SaveAsync(restored, "OK");
+        Assert.NotEqual(saved.UploadId, corrected.UploadId);
+        _server.RejectOversize = false;
+        Assert.Equal(ReplicaSiteState.Applied, (await Open().UploadAsync(corrected)).State);
+    }
+
+    [Fact]
+    public async Task Pending_registration_only_blocks_other_opens_of_the_same_site()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _server.BeforeDownload = id => { if (id != 1) return Task.CompletedTask; entered.TrySetResult(); return release.Task; };
+        var first = Open().OpenSiteAsync(1);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var duplicate = Open().OpenSiteAsync(1);
+        try
+        {
+            Assert.Equal(2, (await Open().OpenSiteAsync(2).WaitAsync(TimeSpan.FromSeconds(5))).ObjectId);
+        }
+        finally { release.SetResult(); }
+        Assert.Equal(await first, await duplicate);
+        Assert.Equal(2, _server.Created);
+    }
+
     private sealed class Transport : IReplicaSiteTransport
     {
         public long Generation { get; set; } = 6;
@@ -93,19 +125,22 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         public List<ReplicaSiteEdit> Uploads { get; } = new();
         public string? ConflictId { get; set; }
         public bool ThrowAfterDispatch { get; set; }
-        public Task<(string Id, long Generation)> CreateAsync(CancellationToken ct)
+        public bool RejectOversize { get; set; }
+        public Func<long, Task>? BeforeDownload { get; set; }
+        public async Task<ReplicaSiteSnapshot> DownloadSiteAsync(long objectId, ReplicaSiteEdit? edit, CancellationToken ct)
         {
-            Created++;
-            return Task.FromResult((Guid.NewGuid().ToString(), 6L));
-        }
-        public Task<(string SiteName, long Generation)> DownloadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct)
-        {
+            if (BeforeDownload is not null)
+                await BeforeDownload(objectId);
+            if (edit is null)
+                Created++;
             Downloaded++;
-            return Task.FromResult(("Alpha", Generation));
+            return new(edit?.ReplicaId ?? Guid.NewGuid().ToString(), Generation, "Alpha", "FID");
         }
         public Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct)
         {
             Uploads.Add(edit);
+            if (RejectOversize)
+                throw new ReplicaSiteRejectedException("Too long.");
             if (ThrowAfterDispatch)
                 throw new HttpRequestException("Receipt lost");
             return Task.FromResult(ConflictId);

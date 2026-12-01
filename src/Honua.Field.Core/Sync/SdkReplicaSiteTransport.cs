@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #if HONUA_FIELD_REPLICA
+using System.Net;
 using System.Text.Json;
 using Honua.Sdk.Abstractions.Features;
 using Honua.Sdk.GeoServices.FeatureServer;
@@ -14,18 +15,42 @@ namespace Honua.Field.Core.Sync;
 /// <summary>Uses the versioned SDK's worker-scoped replica and feature clients.</summary>
 public sealed class SdkReplicaSiteTransport(Func<HttpClient> openHttp, GeoServicesTarget target) : IReplicaSiteTransport
 {
-    public async Task<(string Id, long Generation)> CreateAsync(CancellationToken ct)
-    {
-        using var http = openHttp();
-        var result = await new ReplicaSyncClient(http).CreateReplicaAsync(target.ServiceId, $"field-site-{Guid.NewGuid():N}",
-            [target.LayerId], ct).ConfigureAwait(false);
-        return (result.ReplicaId, result.ServerGen);
-    }
-
-    public async Task<(string SiteName, long Generation)> DownloadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct)
+    public async Task<ReplicaSiteSnapshot> DownloadSiteAsync(long objectId, ReplicaSiteEdit? previous, CancellationToken ct)
     {
         using var http = openHttp();
         var replicas = new ReplicaSyncClient(http);
+        if (previous is { SiteName: not null, ObjectIdField: not null })
+            return await RefreshAsync(replicas, previous, ct).ConfigureAwait(false);
+
+        var features = new HonuaFeatureServerClient(http,
+            new HonuaFeatureServerClientOptions { RootAddress = new Uri(target.BaseUrl, UriKind.Absolute) });
+        var layer = await features.GetLayerInfoAsync(target.ServiceId, target.LayerId, ct).ConfigureAwait(false);
+        var idField = layer.ObjectIdField;
+        if (string.IsNullOrWhiteSpace(idField))
+            throw new InvalidOperationException("This layer does not declare an object ID field.");
+        var snapshot = await replicas.CreateFeatureReplicaAsync(new ReplicaFeatureRequest
+        {
+            ServiceId = target.ServiceId, ReplicaName = $"field-site-{Guid.NewGuid():N}",
+            LayerId = target.LayerId, ObjectId = objectId, ObjectIdField = idField,
+        }, ct).ConfigureAwait(false);
+        try
+        {
+            string? name = null;
+            if (!snapshot.ExceededTransferLimit && snapshot.FeatureJson is not null)
+                ApplyFeature(snapshot.FeatureJson, idField, objectId, ref name);
+            return new(snapshot.ReplicaId, snapshot.ServerGen, name ?? throw new InvalidOperationException(
+                "The replica must include the complete selected site and a text site_name field."), idField);
+        }
+        catch (InvalidOperationException)
+        {
+            await replicas.UnRegisterReplicaAsync(target.ServiceId, snapshot.ReplicaId, ct).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task<ReplicaSiteSnapshot> RefreshAsync(ReplicaSyncClient replicas, ReplicaSiteEdit edit, CancellationToken ct)
+    {
+        var name = edit.SiteName;
         var generation = edit.Generation;
         while (true)
         {
@@ -33,41 +58,69 @@ public sealed class SdkReplicaSiteTransport(Func<HttpClient> openHttp, GeoServic
                 generation, "download", ct).ConfigureAwait(false);
             if (page.ServerGen < generation || (page.ExceededTransferLimit && page.ServerGen == generation))
                 throw new InvalidOperationException("The server returned an invalid replica download generation.");
+            foreach (var layer in page.LayerChanges.Where(l => l.LayerId == target.LayerId))
+            {
+                foreach (var added in layer.AddFeaturesJson ?? [])
+                    ApplyFeature(added, edit.ObjectIdField!, edit.ObjectId, ref name);
+                foreach (var updated in layer.UpdateFeaturesJson ?? [])
+                    ApplyFeature(updated, edit.ObjectIdField!, edit.ObjectId, ref name);
+                if (layer.DeleteIds?.Contains(edit.ObjectId) == true)
+                    name = null;
+            }
             generation = page.ServerGen;
             if (!page.ExceededTransferLimit)
-                break;
+                return new(edit.ReplicaId, generation, name ?? throw new InvalidOperationException(
+                    "The selected site no longer exists in this replica."), edit.ObjectIdField!);
         }
-        var features = new HonuaFeatureServerClient(http,
-            new HonuaFeatureServerClientOptions { RootAddress = new Uri(target.BaseUrl, UriKind.Absolute) });
-        var feature = await features.GetFeatureAsync(target.ServiceId, target.LayerId, edit.ObjectId,
-            new FeatureServerQueryParams { OutFields = "objectid,site_name", ReturnGeometry = false }, ct).ConfigureAwait(false);
-        if (feature?.Attributes is not { } attributes || !attributes.TryGetValue("objectid", out var id)
-            || id.ValueKind != JsonValueKind.Number || !id.TryGetInt64(out var objectId) || objectId != edit.ObjectId
-            || !attributes.TryGetValue("site_name", out var name)
-            || name.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-            throw new InvalidOperationException("This layer must contain the selected object with a text site_name field.");
-        return (name.GetString() ?? string.Empty, generation);
+    }
+
+    private static void ApplyFeature(string json, string idField, long objectId, ref string? name)
+    {
+        using var document = JsonDocument.Parse(json);
+        var attributes = document.RootElement.GetProperty("attributes");
+        JsonElement id = default, siteName = default;
+        foreach (var field in attributes.EnumerateObject())
+        {
+            if (field.Name.Equals(idField, StringComparison.OrdinalIgnoreCase))
+                id = field.Value;
+            else if (field.Name.Equals("site_name", StringComparison.OrdinalIgnoreCase))
+                siteName = field.Value;
+        }
+        if (id.ValueKind != JsonValueKind.Number || !id.TryGetInt64(out var actualId) || actualId != objectId)
+            throw new InvalidOperationException("The replica returned an unexpected object ID.");
+        if (siteName.ValueKind != JsonValueKind.Undefined)
+            name = siteName.ValueKind is JsonValueKind.String or JsonValueKind.Null ? siteName.GetString() ?? string.Empty
+                : throw new InvalidOperationException("The layer must contain a text site_name field.");
     }
 
     public async Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct)
     {
         using var http = openHttp();
-        var result = await new ReplicaSyncClient(http).UploadUpdateAsync(new ReplicaUpdateRequest
+        try
         {
-            ServiceId = target.ServiceId,
-            LayerId = target.LayerId,
-            ReplicaId = edit.ReplicaId,
-            UploadId = edit.UploadId!,
-            Feature = new FeatureEditFeature
+            var result = await new ReplicaSyncClient(http).UploadUpdateAsync(new ReplicaUpdateRequest
             {
-                ObjectId = edit.ObjectId,
-                Attributes = new Dictionary<string, JsonElement>
+                ServiceId = target.ServiceId,
+                LayerId = target.LayerId,
+                ReplicaId = edit.ReplicaId,
+                ObjectIdField = edit.ObjectIdField ?? "objectid",
+                UploadId = edit.UploadId!,
+                Feature = new FeatureEditFeature
                 {
-                    ["site_name"] = JsonSerializer.SerializeToElement(edit.SiteName!, ReplicaSiteJson.Default.String),
+                    ObjectId = edit.ObjectId,
+                    Attributes = new Dictionary<string, JsonElement>
+                    {
+                        ["site_name"] = JsonSerializer.SerializeToElement(edit.SiteName!, ReplicaSiteJson.Default.String),
+                    },
                 },
-            },
-        }, ct).ConfigureAwait(false);
-        return result.ConflictId;
+            }, ct).ConfigureAwait(false);
+            return result.ConflictId;
+        }
+        catch (ReplicaSyncException ex) when (ex.StatusCode == HttpStatusCode.RequestEntityTooLarge
+            || (ex.StatusCode is null or HttpStatusCode.OK && ex.ServerErrorCode == 413))
+        {
+            throw new ReplicaSiteRejectedException("The site name exceeds the server's upload limit. Shorten it and save again.", ex);
+        }
     }
 }
 #endif

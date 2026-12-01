@@ -27,7 +27,7 @@ public sealed class ServerCredentialVerifier
     /// <summary>Creates the verifier.</summary>
     /// <param name="http">HTTP client pointed at the server (base address set).</param>
     /// <param name="tokenEndpoint">The token-issuing endpoint path.</param>
-    /// <param name="verifyAccount">Resolve the canonical bearer account for the Android push pilot.</param>
+    /// <param name="verifyAccount">Resolve the deployment and its canonical bearer account.</param>
     public ServerCredentialVerifier(HttpClient http, string tokenEndpoint = DefaultTokenEndpoint, bool verifyAccount = false)
     {
         _http = http ?? throw new ArgumentNullException(nameof(http));
@@ -71,7 +71,12 @@ public sealed class ServerCredentialVerifier
 
         var profile = await FieldServerActorProfile.ResolveAsync(_http, session.AccessToken, cancellationToken)
             .ConfigureAwait(false);
-        return session with { VerifiedAccountId = profile?.PersonalActorId };
+        return session with
+        {
+            VerifiedAccountId = profile?.PersonalActorId,
+            VerifiedReplicaActorId = profile?.ActorId,
+            VerifiedReplicaDeployment = profile is null ? null : EndpointSecurity.DeploymentBaseAddress(_http.BaseAddress!).AbsoluteUri,
+        };
     }
 
     /// <summary>

@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using Honua.Field.Core.Sync;
+
 namespace Honua.Field.Core.Enterprise;
 
 /// <summary>Local guards and durable checkpoints for one ordinary native replay operation.</summary>
@@ -9,8 +11,11 @@ public sealed class OrdinaryReplayRequest(string principal, string nativeOrigin,
     internal static readonly HttpRequestOptionsKey<OrdinaryReplayRequest> Option = new("Honua.OrdinaryReplay");
 
     internal string Principal { get; } = principal;
-    private string NativeOrigin { get; } = nativeOrigin;
+    internal string NativeOrigin { get; } = nativeOrigin;
     internal Func<bool> MatchesContext { get; } = matchesContext;
+
+    /// <summary>Requires a live bearer session verified by this deployment.</summary>
+    public bool RequiresWorkerSession { get; init; }
 
     /// <summary>Whether the authorization handler prevented dispatch.</summary>
     public bool WasBlocked { get; private set; }
@@ -58,7 +63,8 @@ public sealed class OrdinaryReplayRequest(string principal, string nativeOrigin,
             if (!Uri.TryCreate(binding.NativeOrigin, UriKind.Absolute, out var expected)
                 || request.RequestUri is not { IsAbsoluteUri: true } destination
                 || !StringComparer.OrdinalIgnoreCase.Equals(expected.GetLeftPart(UriPartial.Authority),
-                    destination.GetLeftPart(UriPartial.Authority)))
+                    destination.GetLeftPart(UriPartial.Authority))
+                || (binding.RequiresWorkerSession && !EndpointSecurity.DeploymentBaseAddress(expected).IsBaseOf(destination)))
             {
                 binding.Reject();
             }

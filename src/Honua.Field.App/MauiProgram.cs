@@ -343,10 +343,10 @@ public static class MauiProgram
 		builder.Services.AddSingleton<Func<OrdinaryReplayScope, Task<ReplicaSiteWorkspace>>>(sp => async scope =>
 		{
 			var replay = sp.GetRequiredService<OrdinaryRecordReplay>();
-			bool Matches() => replay.MatchesPullScope(scope);
+			bool Matches() => replay.MatchesReplicaScope(scope);
 			HttpClient OpenHttp()
 			{
-				var binding = new OrdinaryReplayRequest(scope.Principal, scope.Target.BaseUrl, Matches);
+				var binding = new OrdinaryReplayRequest(scope.Principal, scope.Target.BaseUrl, Matches) { RequiresWorkerSession = true };
 				var handler = sp.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(GrpcHttpClient);
 				return new HttpClient(binding.Bind(handler))
 				{

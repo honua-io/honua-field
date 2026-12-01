@@ -6,6 +6,7 @@ using System.Net;
 using System.Text;
 using System.Web;
 using Honua.Field.Core.Sync;
+using Honua.Sdk.Offline.Abstractions;
 using Xunit;
 
 namespace Honua.Field.Core.Tests.Sync;
@@ -20,15 +21,17 @@ public sealed class SdkReplicaSiteTransportTests
         var connection = new WorkerHandler(returnedId);
         HttpClient OpenHttp() => new(connection, disposeHandler: false) { BaseAddress = new Uri("https://field.example/") };
         var transport = new SdkReplicaSiteTransport(OpenHttp, new("https://field.example", "water", 9));
-        var (id, generation) = await transport.CreateAsync(default);
-        var edit = new ReplicaSiteEdit(41, id, generation, ReplicaSiteState.Downloading);
-        Assert.Equal(6, generation);
         if (!matches)
         {
-            await Assert.ThrowsAsync<InvalidOperationException>(() => transport.DownloadSiteAsync(edit, default));
+            await Assert.ThrowsAsync<ReplicaSyncException>(() => transport.DownloadSiteAsync(41, null, default));
             return;
         }
-        Assert.Equal(("Water station", 12L), await transport.DownloadSiteAsync(edit, default));
+        var snapshot = await transport.DownloadSiteAsync(41, null, default);
+        Assert.Equal(new ReplicaSiteSnapshot("r1", 6, "Water station", "FID"), snapshot);
+        Assert.Empty(connection.RequestedGenerations);
+        var edit = new ReplicaSiteEdit(41, snapshot.ReplicaId, snapshot.Generation, ReplicaSiteState.Downloading,
+            snapshot.SiteName, ObjectIdField: snapshot.ObjectIdField);
+        Assert.Equal(new ReplicaSiteSnapshot("r1", 12, "Pump rebuilt", "FID"), await transport.DownloadSiteAsync(41, edit, default));
         Assert.Equal(new[] { "6", "9" }, connection.RequestedGenerations);
         var upload = edit with { State = ReplicaSiteState.Uploading, UploadId = "durable-upload", SiteName = "Pump" };
         Assert.Equal("held-receipt", await transport.UploadSiteAsync(upload, default));
@@ -42,13 +45,43 @@ public sealed class SdkReplicaSiteTransportTests
         var connection = new WorkerHandler(41, generation, incomplete);
         HttpClient OpenHttp() => new(connection, disposeHandler: false) { BaseAddress = new Uri("https://field.example/") };
         var transport = new SdkReplicaSiteTransport(OpenHttp, new("https://field.example", "water", 9));
-        var edit = new ReplicaSiteEdit(41, "r1", 6, ReplicaSiteState.Downloading);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => transport.DownloadSiteAsync(edit, default));
+        var edit = new ReplicaSiteEdit(41, "r1", 6, ReplicaSiteState.Downloading, "Pump", ObjectIdField: "FID");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transport.DownloadSiteAsync(41, edit, default));
         Assert.Equal(new[] { "6" }, connection.RequestedGenerations);
     }
 
-    private sealed class WorkerHandler(long returnedId, long firstGeneration = 9, bool firstPageIncomplete = true) : HttpMessageHandler
+    [Fact]
+    public async Task Releases_registration_when_initial_site_name_is_malformed()
     {
+        var connection = new WorkerHandler(41, malformedSiteName: true);
+        HttpClient OpenHttp() => new(connection, disposeHandler: false) { BaseAddress = new Uri("https://field.example/") };
+        var transport = new SdkReplicaSiteTransport(OpenHttp, new("https://field.example", "water", 9));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transport.DownloadSiteAsync(41, null, default));
+        Assert.True(connection.Unregistered);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.RequestEntityTooLarge, 413, true)]
+    [InlineData(HttpStatusCode.OK, 413, true)]
+    [InlineData(HttpStatusCode.InternalServerError, 500, false)]
+    public async Task Only_a_definitive_size_rejection_returns_the_worker_to_editing(
+        HttpStatusCode status, int code, bool editable)
+    {
+        var connection = new WorkerHandler(41, uploadError: (status, code));
+        HttpClient OpenHttp() => new(connection, disposeHandler: false) { BaseAddress = new Uri("https://field.example/") };
+        var transport = new SdkReplicaSiteTransport(OpenHttp, new("https://field.example", "water", 9));
+        var upload = new ReplicaSiteEdit(41, "r1", 6, ReplicaSiteState.Uploading, "Pump", "durable-upload", ObjectIdField: "FID");
+        if (editable)
+            await Assert.ThrowsAsync<ReplicaSiteRejectedException>(() => transport.UploadSiteAsync(upload, default));
+        else
+            await Assert.ThrowsAsync<ReplicaSyncException>(() => transport.UploadSiteAsync(upload, default));
+    }
+
+    private sealed class WorkerHandler(long returnedId, long firstGeneration = 9, bool firstPageIncomplete = true,
+        bool malformedSiteName = false, (HttpStatusCode Status, int Code)? uploadError = null) : HttpMessageHandler
+    {
+        public bool Unregistered { get; private set; }
+
         public List<string> RequestedGenerations { get; } = new();
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -61,15 +94,17 @@ public sealed class SdkReplicaSiteTransportTests
             if (uri.AbsolutePath.EndsWith("/createReplica", StringComparison.Ordinal))
             {
                 Assert.Equal("9", parameters["layers"]);
-                json = """{"replicaID":"r1","syncModel":"perReplica","serverGen":6}""";
+                Assert.Contains("FID=41", parameters["layerQueries"]);
+                json = $$$"""{"replicaID":"r1","syncModel":"perReplica","serverGen":6,"layers":[{"id":9,"features":[{"attributes":{"fID":{{{returnedId}}},"site_name":{{{(malformedSiteName ? "false" : "\"Water station\"")}}}}}]}]}""";
             }
-            else if (uri.AbsolutePath.EndsWith("/9/query", StringComparison.Ordinal))
+            else if (uri.AbsolutePath.EndsWith("/unRegisterReplica", StringComparison.Ordinal))
             {
-                Assert.Equal("41", parameters["objectIds"]);
-                Assert.Equal("objectid,site_name", parameters["outFields"]);
-                json = """{"features":[{"attributes":{"objectid":OBJECT_ID,"site_name":"Water station"}}]}"""
-                    .Replace("OBJECT_ID", returnedId.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+                Assert.Equal("r1", parameters["replicaID"]);
+                Unregistered = true;
+                json = "{}";
             }
+            else if (uri.AbsolutePath.EndsWith("/9", StringComparison.Ordinal))
+                json = """{"id":9,"name":"Sites","objectIdField":"FID","fields":[{"name":"FID","type":"esriFieldTypeOID"}]}""";
             else
             {
                 Assert.EndsWith("/synchronizeReplica", uri.AbsolutePath);
@@ -78,7 +113,11 @@ public sealed class SdkReplicaSiteTransportTests
                 {
                     Assert.Equal("durable-upload", parameters["editsUploadID"]);
                     Assert.Equal("manualReview", parameters["conflictHandling"]);
-                    json = """{"success":true,"appliedUpdates":0,"conflicts":[{"layerId":9,"objectId":41,"applied":false,"conflictId":"held-receipt"}]}""";
+                    Assert.Contains("\"FID\":41", parameters["edits"]);
+                    if (uploadError is { } error)
+                        return new HttpResponseMessage(error.Status) { Content = new StringContent(
+                            $$$"""{"error":{"code":{{{error.Code}}},"message":"Upload rejected"}}""", Encoding.UTF8, "application/json") };
+                    json = """{"replicaID":"r1","syncDirection":"upload","editsUploadID":"durable-upload","success":true,"appliedAdds":0,"appliedDeletes":0,"appliedUpdates":0,"conflicts":[{"layerId":9,"objectId":41,"applied":false,"conflictId":"held-receipt"}]}""";
                 }
                 else
                 {
@@ -88,7 +127,7 @@ public sealed class SdkReplicaSiteTransportTests
                     json = generation switch
                     {
                         "6" => $$"""{"serverGen":{{firstGeneration}},"exceededTransferLimit":{{(firstPageIncomplete ? "true" : "false")}}}""",
-                        "9" => """{"serverGen":12}""",
+                        "9" => """{"serverGen":12,"edits":[{"id":9,"updateFeatures":[{"attributes":{"FID":41,"site_name":"Pump rebuilt"}}]}]}""",
                         _ => throw new InvalidOperationException("Unexpected generation window."),
                     };
                 }

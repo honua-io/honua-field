@@ -15,13 +15,19 @@ public enum ReplicaSiteState { Downloading, Ready, Saved, Uploading, Applied, He
 /// <summary>A device copy of one site with its acknowledged generation and upload receipt.</summary>
 public sealed record ReplicaSiteEdit(
     long ObjectId, string ReplicaId, long Generation, ReplicaSiteState State,
-    string? SiteName = null, string? UploadId = null, string? ConflictId = null);
+    string? SiteName = null, string? UploadId = null, string? ConflictId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ObjectIdField = null);
+
+/// <summary>The selected site's attributes and acknowledged generation from the same replica response.</summary>
+public sealed record ReplicaSiteSnapshot(string ReplicaId, long Generation, string SiteName, string ObjectIdField);
+
+/// <summary>The server definitively rejected this payload before applying it.</summary>
+public sealed class ReplicaSiteRejectedException(string message, Exception? inner = null) : Exception(message, inner);
 
 /// <summary>Authenticated, ordinary-worker operations for a replica on one service and layer.</summary>
 public interface IReplicaSiteTransport
 {
-    Task<(string Id, long Generation)> CreateAsync(CancellationToken ct);
-    Task<(string SiteName, long Generation)> DownloadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct);
+    Task<ReplicaSiteSnapshot> DownloadSiteAsync(long objectId, ReplicaSiteEdit? previous, CancellationToken ct);
     Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct);
 }
 
@@ -31,7 +37,13 @@ public sealed class ReplicaSiteWorkspace(
     Func<bool> matchesScope, IReplicaSiteTransport transport) : SqliteStoreBase(databasePath, encryptionKey)
 {
     // A second page opening the same previously unseen site must reuse its registration.
-    private static readonly SemaphoreSlim RegistrationGate = new(1, 1);
+    private sealed class Registration
+    {
+        public int Users;
+        public SemaphoreSlim Gate { get; } = new(1, 1);
+    }
+    private static readonly Dictionary<(string, string, long), Registration> Registrations = [];
+    private readonly string _registrationPath = Path.GetFullPath(databasePath);
     protected override string StoreDescription => "replica edit database";
 
     protected override async Task CreateSchemaAsync(SqliteConnection connection, CancellationToken ct)
@@ -50,32 +62,49 @@ public sealed class ReplicaSiteWorkspace(
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(objectId);
         EnsureScope();
-        await RegistrationGate.WaitAsync(ct).ConfigureAwait(false);
-        try
+        var edit = await ReadAsync(objectId, ct).ConfigureAwait(false);
+        if (edit is { State: not ReplicaSiteState.Downloading })
         {
-            var edit = await ReadAsync(objectId, ct).ConfigureAwait(false);
-            if (edit is null)
-            {
-                EnsureScope();
-                var replica = await transport.CreateAsync(ct).ConfigureAwait(false);
-                edit = await WriteAsync(null, new(objectId, replica.Id, replica.Generation, ReplicaSiteState.Downloading),
-                    CancellationToken.None).ConfigureAwait(false);
-            }
-            if (edit.State == ReplicaSiteState.Downloading)
-            {
-                EnsureScope();
-                var site = await transport.DownloadSiteAsync(edit, ct).ConfigureAwait(false);
-                edit = await WriteAsync(edit, edit with
-                {
-                    State = ReplicaSiteState.Ready, SiteName = site.SiteName, Generation = site.Generation,
-                }, ct).ConfigureAwait(false);
-            }
             EnsureScope();
             return edit;
         }
+        var key = (_registrationPath, scope.StorageKey(), objectId);
+        Registration registration;
+        lock (Registrations)
+        {
+            if (!Registrations.TryGetValue(key, out registration!))
+                Registrations.Add(key, registration = new Registration());
+            registration.Users++;
+        }
+        try
+        {
+            await registration.Gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                edit = await ReadAsync(objectId, ct).ConfigureAwait(false);
+                EnsureScope();
+                if (edit is null or { State: ReplicaSiteState.Downloading })
+                {
+                    var snapshot = await transport.DownloadSiteAsync(objectId, edit, ct).ConfigureAwait(false);
+                    edit = await WriteAsync(edit, new(objectId, snapshot.ReplicaId, snapshot.Generation,
+                        ReplicaSiteState.Ready, snapshot.SiteName, ObjectIdField: snapshot.ObjectIdField),
+                        CancellationToken.None).ConfigureAwait(false);
+                }
+                EnsureScope();
+                return edit;
+            }
+            finally { registration.Gate.Release(); }
+        }
         finally
         {
-            RegistrationGate.Release();
+            lock (Registrations)
+            {
+                if (--registration.Users == 0)
+                {
+                    Registrations.Remove(key);
+                    registration.Gate.Dispose();
+                }
+            }
         }
     }
 
@@ -101,7 +130,13 @@ public sealed class ReplicaSiteWorkspace(
         if (edit.State != ReplicaSiteState.Uploading || await ReadAsync(edit.ObjectId, ct).ConfigureAwait(false) != edit)
             throw new InvalidOperationException("Reopen the current saved edit before uploading.");
         EnsureScope();
-        var conflictId = await transport.UploadSiteAsync(edit, ct).ConfigureAwait(false);
+        string? conflictId;
+        try { conflictId = await transport.UploadSiteAsync(edit, ct).ConfigureAwait(false); }
+        catch (ReplicaSiteRejectedException)
+        {
+            await WriteAsync(edit, edit with { State = ReplicaSiteState.Saved }, CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
         var result = await WriteAsync(edit, edit with
         {
             State = conflictId is null ? ReplicaSiteState.Applied : ReplicaSiteState.Held, ConflictId = conflictId,
@@ -117,7 +152,7 @@ public sealed class ReplicaSiteWorkspace(
         if (edit.State != ReplicaSiteState.Applied || await ReadAsync(edit.ObjectId, ct).ConfigureAwait(false) != edit)
             throw new InvalidOperationException("Reopen the applied edit before refreshing.");
         await WriteAsync(edit, edit with { State = ReplicaSiteState.Downloading,
-            SiteName = null, UploadId = null, ConflictId = null }, ct).ConfigureAwait(false);
+            UploadId = null, ConflictId = null }, ct).ConfigureAwait(false);
         return await OpenSiteAsync(edit.ObjectId, ct).ConfigureAwait(false);
     }
 

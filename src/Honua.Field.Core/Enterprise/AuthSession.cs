@@ -53,6 +53,12 @@ public sealed record AuthSession
     /// <summary>Canonical account identifier resolved using the server-issued bearer credential.</summary>
     public string? VerifiedAccountId { get; init; }
 
+    /// <summary>Server-verified actor for worker-scoped replica access.</summary>
+    public string? VerifiedReplicaActorId { get; init; }
+
+    /// <summary>Deployment that verified the replica actor's bearer token.</summary>
+    public string? VerifiedReplicaDeployment { get; init; }
+
     internal string? AssignedWorkActorId { get; init; }
 
     internal string? AssignedWorkOwnerId { get; init; }

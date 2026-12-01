@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Sync;
 
 namespace Honua.Field.App.Views;
@@ -20,12 +21,15 @@ internal sealed class ReplicaSitePage : ContentPage
     private readonly Label _status = new() { AutomationId = "ReplicaStatus" };
     private readonly Label _baseline = new() { AutomationId = "ReplicaBaseline" };
     private readonly Label _conflict = new() { AutomationId = "ReplicaConflictId" };
+    private readonly IAuthSessionStore _sessions;
+    private IDispatcherTimer? _expiry;
     private CancellationTokenSource? _lifetime;
     private ReplicaSiteEdit? _edit;
     private bool _busy;
 
-    internal ReplicaSitePage(ReplicaSiteWorkspace workspace, Func<bool> matchesScope)
+    internal ReplicaSitePage(ReplicaSiteWorkspace workspace, Func<bool> matchesScope, IAuthSessionStore sessions)
     {
+        _sessions = sessions;
         _workspace = workspace;
         _matchesScope = matchesScope;
         Title = "Edit a replica site";
@@ -64,11 +68,49 @@ internal sealed class ReplicaSitePage : ContentPage
     {
         base.OnAppearing();
         _lifetime = new CancellationTokenSource();
+        _sessions.Changed += OnSessionChanged;
+        _expiry = Dispatcher.CreateTimer();
+        _expiry.IsRepeating = false;
+        _expiry.Tick += OnSessionChanged;
+        UpdateSession();
+    }
+
+    private void OnSessionChanged(object? sender, EventArgs e) => Dispatcher.Dispatch(UpdateSession);
+
+    private void UpdateSession()
+    {
+        if (_lifetime is null || _expiry is null)
+            return;
+        _expiry.Stop();
+        if (!_matchesScope() || _sessions.Current is not { } session)
+        {
+            _lifetime.Cancel();
+            _objectId.Text = string.Empty;
+            Display(null);
+            _status.Text = "Reconnect to the original layer and account to resume.";
+            return;
+        }
+        if (_lifetime.IsCancellationRequested)
+        {
+            _lifetime.Dispose();
+            _lifetime = new CancellationTokenSource();
+            _busy = false;
+        }
+        var remaining = session.ExpiresAtUtc - DateTimeOffset.UtcNow;
+        _expiry.Interval = remaining > TimeSpan.Zero ? remaining : TimeSpan.FromMilliseconds(1);
+        _expiry.Start();
         EnableActions();
     }
 
     protected override void OnDisappearing()
     {
+        _sessions.Changed -= OnSessionChanged;
+        if (_expiry is { } expiry)
+        {
+            expiry.Stop();
+            expiry.Tick -= OnSessionChanged;
+            _expiry = null;
+        }
         var lifetime = _lifetime;
         _lifetime = null;
         lifetime?.Cancel();
@@ -89,17 +131,17 @@ internal sealed class ReplicaSitePage : ContentPage
             if (!_matchesScope())
                 throw new InvalidOperationException();
             var result = await action(lifetime.Token);
-            if (lifetime == _lifetime && _matchesScope())
+            if (lifetime == _lifetime && !lifetime.IsCancellationRequested && _matchesScope())
                 Display(result);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             if (lifetime == _lifetime)
             {
                 Display(null);
-                _status.Text = _matchesScope()
-                    ? "Could not complete the operation. Open the site again to resume the saved edit."
-                    : "Reconnect to the original layer and account to resume.";
+                _status.Text = !_matchesScope() ? "Reconnect to the original layer and account to resume."
+                    : ex is ReplicaSiteRejectedException ? "Open the site again, shorten the site name, and save the edit."
+                    : "Could not complete the operation. Open the site again to resume the saved edit.";
             }
         }
         finally
@@ -132,7 +174,7 @@ internal sealed class ReplicaSitePage : ContentPage
 
     private void EnableActions()
     {
-        var active = !_busy && _lifetime is not null && _matchesScope();
+        var active = !_busy && _lifetime is { IsCancellationRequested: false } && _matchesScope();
         _objectId.IsEnabled = _open.IsEnabled = active;
         _name.IsEnabled = active && _edit?.State is ReplicaSiteState.Ready or ReplicaSiteState.Saved;
         _save.IsEnabled = _name.IsEnabled && !string.IsNullOrWhiteSpace(_name.Text);

@@ -52,6 +52,46 @@ public class AuthTransportTests
     }
 
     [Fact]
+    public async Task Replica_request_requires_the_live_verified_actor_and_deployment_at_dispatch()
+    {
+        const string deployment = "https://field.example/tenants/water/";
+        var now = DateTimeOffset.UtcNow;
+        var original = Session("first") with
+        {
+            VerifiedReplicaActorId = "issuer-a/123",
+            VerifiedReplicaDeployment = deployment,
+        };
+        var principal = AuthHeaderHandler.CaptureReplicaPrincipal(original, deployment, now);
+        Assert.NotNull(principal);
+        var refreshed = original with { UserId = "new alias", AccessToken = "renewed" };
+        Assert.Equal(principal, AuthHeaderHandler.CaptureReplicaPrincipal(refreshed, deployment, now));
+        var otherActor = original with { VerifiedReplicaActorId = "issuer-b/123" };
+        Assert.NotEqual(principal, AuthHeaderHandler.CaptureReplicaPrincipal(otherActor, deployment, now));
+        Assert.Null(AuthHeaderHandler.CaptureReplicaPrincipal(original, deployment + "another/", now));
+        Assert.Null(AuthHeaderHandler.CaptureReplicaPrincipal(original with { ExpiresAtUtc = now.AddMinutes(-1) }, deployment, now));
+        Assert.Null(AuthHeaderHandler.CaptureReplicaPrincipal(null, deployment, now));
+
+        var sessions = new AuthSessionStore("fallback-key");
+        var guard = new OrdinaryReplayRequest(principal, deployment, () => true,
+            () => { sessions.Set(null); return Task.CompletedTask; }) { RequiresWorkerSession = true };
+        var wire = new CapturingInner();
+        using var http = new HttpClient(guard.Bind(new AuthHeaderHandler(sessions) { InnerHandler = wire }));
+        sessions.Set(refreshed);
+        using var ok = await http.GetAsync(deployment + "snapshot");
+        var dispatched = wire.Last;
+        Assert.Equal("renewed", dispatched?.Headers.Authorization?.Parameter);
+        await Assert.ThrowsAsync<HttpRequestException>(() => http.GetAsync("https://field.example/tenants/water-other/read"));
+        sessions.Set(otherActor);
+        await Assert.ThrowsAsync<HttpRequestException>(() => http.GetAsync(deployment + "snapshot"));
+        sessions.Set(refreshed);
+        await Assert.ThrowsAsync<HttpRequestException>(() => http.GetAsync(deployment + "ApplyEdits"));
+        await Assert.ThrowsAsync<HttpRequestException>(() => http.GetAsync(deployment + "snapshot"));
+        Assert.Same(dispatched, wire.Last);
+        Assert.True(guard.WasBlocked);
+        Assert.False(guard.WasFeatureEditDispatched);
+    }
+
+    [Fact]
     public void Store_exposes_session_and_fallback_independently()
     {
         var store = new AuthSessionStore("demo-key");

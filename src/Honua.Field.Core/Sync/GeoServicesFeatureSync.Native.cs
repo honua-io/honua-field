@@ -168,6 +168,28 @@ public sealed partial class GeoServicesFeatureSync
     private static bool IsNativeWgs84(Native.SpatialReference? reference) =>
         reference is { Wkid: 4326, LatestWkid: 0 or 4326 } or { Wkid: 0, LatestWkid: 4326 };
 
+    /// <summary>Downloads one native page inside the worker's WGS84 download envelope.</summary>
+    public Task<InboxPage> QueryDownloadPageAsync(
+        GeoServicesTarget target, int offset, int pageSize, LayerSyncScope selection, CancellationToken ct)
+    {
+        if (!selection.Enabled)
+            return Task.FromResult(new InboxPage([], false, offset));
+        var areas = selection.Areas;
+        var filter = areas.Count == 0 ? null : new Native.SpatialFilter
+        {
+            Geometry = new Dictionary<string, object?>
+            {
+                ["xmin"] = areas.Min(area => area.MinLongitude),
+                ["ymin"] = areas.Min(area => area.MinLatitude),
+                ["xmax"] = areas.Max(area => area.MaxLongitude),
+                ["ymax"] = areas.Max(area => area.MaxLatitude),
+            },
+            SpatialReference = new Native.SpatialReference { Wkid = 4326 },
+            SpatialRelationship = Native.SpatialRelationship.Intersects,
+        };
+        return QueryNativePageAsync(target, offset, pageSize, selection.Where?.Where ?? "1=1", ct, filter);
+    }
+
     private async Task<FeatureQueryResult> QueryAllNativeAsync(
         GeoServicesTarget target, string where, CancellationToken cancellationToken)
     {
@@ -197,7 +219,8 @@ public sealed partial class GeoServicesFeatureSync
     }
 
     private async Task<InboxPage> QueryNativePageAsync(
-        GeoServicesTarget target, int offset, int pageSize, string where, CancellationToken cancellationToken)
+        GeoServicesTarget target, int offset, int pageSize, string where, CancellationToken cancellationToken,
+        Native.SpatialFilter? filter = null)
     {
         var client = GetNativeClient(RequireNativeAddress(target));
         try
@@ -207,6 +230,7 @@ public sealed partial class GeoServicesFeatureSync
                 ServiceId = target.ServiceId,
                 LayerId = target.LayerId,
                 Where = string.IsNullOrWhiteSpace(where) ? "1=1" : where,
+                SpatialFilter = filter,
                 OutSr = new Native.SpatialReference { Wkid = 4326 },
                 OutFields = ["*"],
                 ReturnGeometry = true,

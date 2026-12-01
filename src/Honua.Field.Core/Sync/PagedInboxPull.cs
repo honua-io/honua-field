@@ -163,11 +163,17 @@ public sealed class PagedInboxPull
 {
     private readonly FeaturePullService _merge = new();
     private readonly IInboxPullProgressStore _progress;
+    private readonly Func<InboxPullCursor, PullMergeResult, Task>? _onPageSaved;
 
     /// <summary>Creates the pull over a durable progress store.</summary>
     /// <param name="progress">Persists the cursor and merged pages after each page.</param>
     public PagedInboxPull(IInboxPullProgressStore progress)
         => _progress = progress ?? throw new ArgumentNullException(nameof(progress));
+
+    /// <summary>Streams each successfully checkpointed page and its durable cursor to the observer.</summary>
+    public PagedInboxPull(IInboxPullProgressStore progress, Func<InboxPullCursor, PullMergeResult, Task> onPageSaved)
+        : this(progress)
+        => _onPageSaved = onPageSaved ?? throw new ArgumentNullException(nameof(onPageSaved));
 
     /// <summary>
     /// Pulls pages starting from the persisted cursor until the dataset is exhausted,
@@ -180,10 +186,9 @@ public sealed class PagedInboxPull
     /// <param name="fetchPageAsync">Fetches one page for a given offset.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <param name="onPageMerged">
-    /// Optional per-page sink. When supplied, each page's merge result is handed to it
-    /// and is NOT retained in the returned result — so a million-row run completes in
-    /// O(page) memory. When null, this run's classifications are buffered into the
-    /// result for caller convenience (O(total-this-run)).
+    /// Receives each merged page before the checkpoint write. A per-page sink or
+    /// post-checkpoint observer streams classifications in O(page) memory. Without
+    /// either callback the result contains the classifications for the entire run.
     /// </param>
     /// <returns>This run's result (classifications from this run only; cursor reflects all runs).</returns>
     public async Task<InboxPullResult> ResumeAsync(
@@ -239,7 +244,7 @@ public sealed class PagedInboxPull
         // In streaming mode (a per-page callback) we never accumulate the whole run, so a
         // million-row layer stays O(page); the running counts are kept either way so the
         // result is informative in both modes.
-        var streaming = onPageMerged is not null;
+        var streaming = onPageMerged is not null || _onPageSaved is not null;
         var runClassifications = streaming ? null : new List<PullClassification>();
         long classified = 0, newCount = 0, conflictCount = 0;
 
@@ -293,13 +298,13 @@ public sealed class PagedInboxPull
             newCount += pageMerge.NewRecords.Count;
             conflictCount += pageMerge.Conflicts.Count;
 
-            if (streaming)
+            if (onPageMerged is not null)
             {
-                await onPageMerged!(pageMerge, ct).ConfigureAwait(false);
+                await onPageMerged(pageMerge, ct).ConfigureAwait(false);
             }
             else
             {
-                runClassifications!.AddRange(pageMerge.Classifications);
+                runClassifications?.AddRange(pageMerge.Classifications);
             }
 
             // Forward-progress guard: if the server claims more but doesn't advance the
@@ -314,6 +319,10 @@ public sealed class PagedInboxPull
             // fetch fault can't lose it.
             await _progress.SaveProgressAsync(nextCursor, pageMerge.Classifications, ct).ConfigureAwait(false);
             cursor = nextCursor;
+            if (_onPageSaved is not null)
+            {
+                await _onPageSaved(cursor, pageMerge).ConfigureAwait(false);
+            }
 
             if (cursor.Completed)
             {

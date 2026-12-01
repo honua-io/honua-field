@@ -18,10 +18,13 @@ public sealed class PagedInboxPullViewModelTests
     private sealed class InMemoryProgressStore : IInboxPullProgressStore
     {
         public InboxPullCursor Cursor { get; set; } = InboxPullCursor.Start;
+        public int? RejectAtOffset { get; set; }
         public List<IReadOnlyList<PullClassification>> SavedPages { get; } = [];
 
         public Task SaveProgressAsync(InboxPullCursor cursor, IReadOnlyList<PullClassification> page, CancellationToken ct = default)
         {
+            if (cursor.NextOffset == RejectAtOffset)
+                throw new InvalidOperationException("The download changed.");
             Cursor = cursor;
             SavedPages.Add(page);
             return Task.CompletedTask;
@@ -131,6 +134,37 @@ public sealed class PagedInboxPullViewModelTests
         Assert.Single(resumedVm.LatestPageRows);
         Assert.Contains("Complete:", resumedVm.StatusSummary);
         Assert.Equal([0, 1, 1], requestedOffsets);
+    }
+
+    [Fact]
+    public async Task Rejected_checkpoint_keeps_the_last_committed_rows_counts_and_cursor()
+    {
+        var store = new InMemoryProgressStore { RejectAtOffset = 2 };
+        var offline = false;
+        var view = new PagedInboxPullViewModel(store, CreateForm(), () => new Dictionary<long, FieldRecord>(),
+            (offset, _) => offline
+                ? throw new IOException("Offline")
+                : Task.FromResult(new InboxPage([ServerRecord(offset + 1, "new")], true, offset + 1)));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => view.ResumePullAsync());
+        Assert.Equal(new InboxPullCursor(1, 1, false), view.Cursor);
+        Assert.Equal(view.Cursor, store.Cursor);
+        Assert.Equal(1, view.NewCount);
+        Assert.Equal(1, Assert.Single(view.LatestPageRows).ObjectId);
+        Assert.Single(store.SavedPages);
+
+        offline = true;
+        Assert.True((await view.PullFromStartAsync())!.Faulted);
+        Assert.Equal(store.Cursor, view.Cursor);
+        Assert.Equal(1, view.NewCount);
+        Assert.Equal(1, Assert.Single(view.LatestPageRows).ObjectId);
+
+        offline = false;
+        store.RejectAtOffset = 1;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => view.PullFromStartAsync());
+        Assert.Equal(store.Cursor, view.Cursor);
+        Assert.Equal(1, view.NewCount);
+        Assert.Equal(1, Assert.Single(view.LatestPageRows).ObjectId);
     }
 
     [Fact]

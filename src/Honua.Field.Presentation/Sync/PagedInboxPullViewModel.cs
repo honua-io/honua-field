@@ -24,7 +24,6 @@ public delegate Task<InboxPage> PagedInboxPageFetcher(int offset, CancellationTo
 /// </summary>
 public sealed class PagedInboxPullViewModel : ObservableObject
 {
-    private readonly PagedInboxPull _pull;
     private readonly IInboxPullProgressStore _progressStore;
     private readonly FormDefinition _form;
     private readonly Func<IReadOnlyDictionary<long, FieldRecord>> _localIndexProvider;
@@ -51,7 +50,6 @@ public sealed class PagedInboxPullViewModel : ObservableObject
         _form = form ?? throw new ArgumentNullException(nameof(form));
         _localIndexProvider = localIndexProvider ?? throw new ArgumentNullException(nameof(localIndexProvider));
         _fetchPageAsync = fetchPageAsync ?? throw new ArgumentNullException(nameof(fetchPageAsync));
-        _pull = new PagedInboxPull(_progressStore);
 
         LatestPageRows = [];
         Conflicts = [];
@@ -175,7 +173,7 @@ public sealed class PagedInboxPullViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Classifications from the most recently merged page (kept bounded to O(page)
+    /// Classifications from the most recently checkpointed page (kept bounded to O(page)
     /// memory even on million-row layers; cumulative counts are in
     /// <see cref="PulledCount"/>, <see cref="NewCount"/>, and <see cref="ConflictCount"/>).
     /// </summary>
@@ -219,22 +217,34 @@ public sealed class PagedInboxPullViewModel : ObservableObject
         IsPulling = true;
         IsFaulted = false;
         LastError = null;
-        if (fromStart)
-        {
-            LatestPageRows.Clear();
-            Conflicts.Clear();
-            NewCount = 0;
-            ConflictCount = 0;
-        }
-
         try
         {
+            var scheduler = SynchronizationContext.Current is null
+                ? TaskScheduler.Current
+                : TaskScheduler.FromCurrentSynchronizationContext();
+            var resetCounts = fromStart;
+            var pull = new PagedInboxPull(_progressStore, (cursor, page) =>
+                Task.Factory.StartNew(() =>
+                {
+                    if (resetCounts)
+                    {
+                        Conflicts.Clear();
+                        NewCount = 0;
+                        ConflictCount = 0;
+                        resetCounts = false;
+                    }
+                    OnPageSaved(cursor, page);
+                }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, scheduler));
             var localIndex = _localIndexProvider();
             var result = fromStart
-                ? await _pull.PullAllAsync(_form, localIndex, FetchAsync, ct, OnPageMergedAsync)
-                : await _pull.ResumeAsync(_form, localIndex, FetchAsync, ct, OnPageMergedAsync);
+                ? await pull.PullAllAsync(_form, localIndex, FetchAsync, ct)
+                : await pull.ResumeAsync(_form, localIndex, FetchAsync, ct);
 
-            Cursor = result.Cursor;
+            // A refresh has no new durable cursor until its first checkpoint succeeds.
+            if (!fromStart || !result.Faulted)
+            {
+                Cursor = result.Cursor;
+            }
             IsFaulted = result.Faulted;
             LastError = result.Error;
             return result;
@@ -248,7 +258,7 @@ public sealed class PagedInboxPullViewModel : ObservableObject
     private Task<InboxPage> FetchAsync(int offset, CancellationToken ct)
         => _fetchPageAsync(offset, ct);
 
-    private Task OnPageMergedAsync(PullMergeResult page, CancellationToken ct)
+    private void OnPageSaved(InboxPullCursor cursor, PullMergeResult page)
     {
         LatestPageRows.Clear();
         foreach (var item in page.Classifications)
@@ -263,7 +273,7 @@ public sealed class PagedInboxPullViewModel : ObservableObject
 
         NewCount += page.NewRecords.Count;
         ConflictCount += page.Conflicts.Count;
-        return Task.CompletedTask;
+        Cursor = cursor;
     }
 
     private async Task RunCommandAsync(Func<Task> action)

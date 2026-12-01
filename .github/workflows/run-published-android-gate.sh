@@ -198,6 +198,14 @@ if "$workspace/scripts/e2e/seed-feature-sync.sh" "$candidate" "$container" postg
             "$serial" "$report_root/downloaded-snap" "$working_dir/admin-key"; then
         fail_gate "Installed Android downloaded feature snapping failed"
     fi
+    if ! "$workspace/scripts/e2e/create-fixture-worker.sh" "http://127.0.0.1:$HONUA_E2E_HTTP_PORT" "$working_dir/admin-key" \
+            "mobile_offline_demo/Offline Field Sites" "$working_dir/ordinary-worker-key"; then
+        fail_gate "Installed Android ordinary replay worker setup failed"
+    elif ! prepare_candidate_check 1080x2400 240 ||
+        ! python3 "$workspace/scripts/e2e/check-download-scope.py" \
+            "$serial" "$report_root/download-scope" "$working_dir/ordinary-worker-key"; then
+        fail_gate "Installed Android selective download scope failed"
+    fi
     feature_sync_log_offset=$(wc -c < "$working_dir/server.log")
     if ! HONUA_E2E_SERVER="http://127.0.0.1:${HONUA_E2E_HTTP_PORT:?}" \
         HONUA_E2E_GRPC_SERVER="http://127.0.0.1:${HONUA_E2E_GRPC_PORT:?}" HONUA_E2E_APIKEY="$(cat "$working_dir/admin-key")" \
@@ -266,10 +274,7 @@ PYTEST
     then
         fail_gate "Live feature sync integration evidence is incomplete"
     fi
-    if ! "$workspace/scripts/e2e/create-fixture-worker.sh" "http://127.0.0.1:$HONUA_E2E_HTTP_PORT" "$working_dir/admin-key" \
-            "mobile_offline_demo/Offline Field Sites" "$working_dir/ordinary-worker-key"; then
-        fail_gate "Installed Android ordinary replay worker setup failed"
-    else
+    if [[ -s "$working_dir/ordinary-worker-key" ]]; then
         if ! prepare_candidate_check 822x1782 320 ||
             ! "${HONUA_E2E_UPLOAD_PYTHON:-python3}" "$workspace/scripts/e2e/run-ordinary-photo-android.py" "$serial" "$report_root/ordinary-photo" \
                 "$working_dir/ordinary-worker-key" --server-log "$HONUA_E2E_SERVER_STATE/server.log" --resumable; then

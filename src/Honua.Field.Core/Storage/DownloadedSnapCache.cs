@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Field.Core.Field.Geometry;
@@ -34,7 +33,7 @@ public sealed class DownloadedSnapCache(string databasePath, string encryptionKe
         await using var connection = await OpenAsync(CancellationToken.None).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT paths FROM field_downloaded_snapshots WHERE scope = $scope;";
-        command.Parameters.AddWithValue("$scope", ScopeKey(scope));
+        command.Parameters.AddWithValue("$scope", scope.StorageKey());
         return await command.ExecuteScalarAsync().ConfigureAwait(false) is string paths
             ? JsonSerializer.Deserialize(paths, DownloadedSnapJson.Default.SnapTargetArray) ?? []
             : [];
@@ -49,20 +48,11 @@ public sealed class DownloadedSnapCache(string databasePath, string encryptionKe
             INSERT INTO field_downloaded_snapshots (scope, paths) VALUES ($scope, $paths)
             ON CONFLICT(scope) DO UPDATE SET paths = excluded.paths;
             """;
-        command.Parameters.AddWithValue("$scope", ScopeKey(scope));
+        command.Parameters.AddWithValue("$scope", scope.StorageKey());
         command.Parameters.AddWithValue("$paths", JsonSerializer.Serialize(targets, DownloadedSnapJson.Default.SnapTargetArray));
         cancellationToken.ThrowIfCancellationRequested();
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
-
-    private static string ScopeKey(OrdinaryReplayScope scope) => JsonSerializer.Serialize(
-        new[] {
-            new Uri(scope.Target.BaseUrl.TrimEnd('/')).AbsoluteUri,
-            new Uri(scope.NativeOrigin).AbsoluteUri,
-            scope.Target.ServiceId,
-            scope.Target.LayerId.ToString(CultureInfo.InvariantCulture),
-            scope.Principal,
-        }, DownloadedSnapJson.Default.StringArray);
 
     private static string RequireEncryptionKey(string key)
     {
@@ -72,5 +62,4 @@ public sealed class DownloadedSnapCache(string databasePath, string encryptionKe
 }
 
 [JsonSerializable(typeof(SnapTarget[]))]
-[JsonSerializable(typeof(string[]))]
 internal sealed partial class DownloadedSnapJson : JsonSerializerContext;

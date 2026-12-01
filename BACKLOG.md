@@ -16,12 +16,14 @@ for the platform, form and server versions exercised by each installed test.
 
 | Priority | Next acceptance check | Tracker |
 | --- | --- | --- |
-| P1 · Field engineering | In a published XLSForm, use the offline map to apply a snapped or unsnapped geopoint on phone and tablet. Cancel a change on an existing draft and verify the saved answer survives reopening. Compare the applied coordinate with the server after reconnect. | [Geopoint capture](https://github.com/honua-io/honua-field/issues/223) |
+| P1 · Shell decision | Measure offline tile loading, 50,000-point pans, cold start and shutter-to-outbox time. Use TalkBack to reach every field, then record the shell choice before production screens start. | [Shell spike](https://github.com/honua-io/honua-field/issues/168) · [Decision](https://github.com/honua-io/honua-field/issues/169) |
 | Release gate · founder device | Upgrade the signed app on the founder’s Android phone and iPhone with existing drafts, photos and queued edits. Compare record IDs, media hashes and outbox states before adopting the shared store. | [Signed upgrade](https://github.com/honua-io/honua-field/issues/173) |
 | Device qualification | Receive a push from the approved Firebase sender on an enrolled device. Record a physical satellite fix for the location check. Photo, markup, audio and video already have physical iPhone evidence. | [Device checks](https://github.com/honua-io/honua-field/issues/35) · [Media evidence](https://github.com/honua-io/honua-field/issues/126#issuecomment-7236873292) |
-| P2 · Field engineering | Apply a worker’s saved sync scope in both Sync Center and the paged inbox. After restart, check which records the device can open offline. | [Selective sync](https://github.com/honua-io/honua-field/issues/258) |
+| Partner validation | Walk through the Today, inspection and work-request flows with 3–5 partner staff before implementing the native screens. | [Today workflow](https://github.com/honua-io/honua-field/issues/165) · [Partner research](https://github.com/honua-io/honua-console/issues/671) |
 
-The 2027.1 shell decision still needs the 50,000-point workload and TalkBack checks. The existing capture-map comparison covers editing after an offline restart on a Pixel 8. For Core cleanup, use the 69-file inventory to check production callers and compatibility before removing an API. [Shell decision](https://github.com/honua-io/honua-field/issues/168) · [Pixel 8 comparison](https://github.com/honua-io/honua-field/pull/253#issuecomment-7323617532) · [Core disposition](docs/field-core-disposition.md)
+The installed Android geopoint test covers snapping, free placement, draft reopening and server readback on phone and tablet. Selective-download acceptance covers both sync entry points and reads the saved features after restart. [Geopoint implementation](https://github.com/honua-io/honua-field/pull/260) · [Phone and tablet gate](https://github.com/honua-io/honua-field/actions/runs/46748043251/job/143003167711) · [Selective-download implementation and device gate](https://github.com/honua-io/honua-field/pull/262)
+
+The Pixel 8 capture-map comparison covers editing after an offline restart. The installed Android emulator also exercised the packages published to NuGet.org. For Core cleanup, use the 69-file inventory to check production callers and compatibility before removing an API. [Pixel 8 comparison](https://github.com/honua-io/honua-field/pull/253#issuecomment-7323617532) · [Published package comparison](https://github.com/honua-io/honua-field/pull/261) · [Core disposition](docs/field-core-disposition.md)
 
 ## Implemented so far — `Honua.Field.Core` (platform-neutral, unit-tested)
 
@@ -40,8 +42,8 @@ testable without a device and unblocks every widget and screen above it:
 - **`Export/RecordExporter`** — CSV + GeoJSON bulk export. Backs **R2**.
 - **`Sync/RecordConflictDetector` + `RecordConflict`** — field-level diff and
   merge for the manual conflict-review screen. Backs **S1**.
-- **`Sync/SelectiveSyncPlan`** — per-layer / per-area sync opt-in decision.
-  Backs **S2**.
+- **`Sync/SelectiveSyncPlan` and `ScopedLayerDownload`** — per-layer download settings,
+  WGS84 area filtering and an offline feature cache scoped to the worker and deployment. Backs **S2**.
 - **`Assignments/FieldAssignment` + `AssignmentInbox` + `AssignmentService`** —
   dispatch → capture → submit task loop, the worker inbox, and the operator-scoped
   dispatch service (auth-session identity, assignee-only + role guards, SQLite
@@ -171,7 +173,7 @@ qualification remain open. [Android readback](docs/verification/e2e/background-o
 | # | Item | Status | Owner |
 |---|---|---|---|
 | S1 | Manual conflict-review UI | 🧱✅ Workers can compare fields and save their chosen values. The two-installed-client replica test remains open. [Review screen](docs/verification/followups/README.md) · [Replica gate](https://github.com/honua-io/honua-field/issues/4) | field |
-| S2 | Selective feature sync | 🧱 Core persists scopes and filters records during merge. Sync Center and the paged inbox still need to load the active worker’s scope. [Implementation and installed acceptance](https://github.com/honua-io/honua-field/issues/258) | field |
+| S2 | Selective feature sync | ✅ In Sync Center, workers choose a layer and optional area. Both pull actions use that choice and save matching records for offline viewing. [Installed Android gate](scripts/e2e/check-download-scope.py) · [Acceptance](https://github.com/honua-io/honua-field/issues/258) | field |
 | S3 | Per-record sync status | 🧱✅ Records and Sync show queued, sent and rejected items. [Installed Android checks](docs/verification/e2e/README.md) | field |
 | S4 | Drafts / Outbox / Sent | 🧱✅ Workers can reopen drafts, recover queued inspections and inspect sent records. [Installed Android checks](docs/verification/e2e/README.md) | field |
 

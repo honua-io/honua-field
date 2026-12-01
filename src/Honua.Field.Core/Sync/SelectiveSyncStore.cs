@@ -62,6 +62,12 @@ internal sealed record LayerSyncScopeDto
     public IReadOnlyList<string>? RecordIds { get; init; }
 }
 
+[JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(LayerSyncScopeDto))]
+internal sealed partial class SelectiveSyncJsonContext : JsonSerializerContext
+{
+}
+
 /// <summary>
 /// An <see cref="ISelectiveSyncStore"/> backed by a single SQLite database file,
 /// sharing the encrypted-at-rest posture of the other Collect stores (an optional
@@ -69,14 +75,9 @@ internal sealed record LayerSyncScopeDto
 /// lazily, so a fresh device file is usable immediately and an existing record
 /// database can be reused — the selective-sync table is independent of the others.
 /// </summary>
-public sealed class SqliteSelectiveSyncStore : SqliteStoreBase, ISelectiveSyncStore
+public sealed partial class SqliteSelectiveSyncStore : SqliteStoreBase, ISelectiveSyncStore
 {
     private const string TableName = "collect_selective_sync";
-
-    private static readonly JsonSerializerOptions ConfigJsonOptions = new(JsonSerializerDefaults.General)
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
 
     /// <summary>Creates a store over the given connection string or database file path.</summary>
     /// <param name="connectionStringOrPath">A SQLite connection string, or a path to the database file.</param>
@@ -102,7 +103,7 @@ public sealed class SqliteSelectiveSyncStore : SqliteStoreBase, ISelectiveSyncSt
             ON CONFLICT(layer_key) DO UPDATE SET config_json = excluded.config_json;
             """;
         command.Parameters.AddWithValue("$layer_key", scope.LayerKey);
-        command.Parameters.AddWithValue("$config_json", JsonSerializer.Serialize(ToDto(scope), ConfigJsonOptions));
+        command.Parameters.AddWithValue("$config_json", JsonSerializer.Serialize(ToDto(scope), SelectiveSyncJsonContext.Default.LayerSyncScopeDto));
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
@@ -147,7 +148,7 @@ public sealed class SqliteSelectiveSyncStore : SqliteStoreBase, ISelectiveSyncSt
 
     private static LayerSyncScope FromDto(string layerKey, string configJson)
     {
-        var dto = JsonSerializer.Deserialize<LayerSyncScopeDto>(configJson, ConfigJsonOptions)
+        var dto = JsonSerializer.Deserialize(configJson, SelectiveSyncJsonContext.Default.LayerSyncScopeDto)
             ?? new LayerSyncScopeDto();
 
         return new LayerSyncScope
@@ -173,8 +174,17 @@ public sealed class SqliteSelectiveSyncStore : SqliteStoreBase, ISelectiveSyncSt
                 layer_key TEXT PRIMARY KEY,
                 config_json TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS field_download_state (
+                scope TEXT PRIMARY KEY, revision TEXT NOT NULL,
+                next_offset INTEGER NOT NULL DEFAULT 0, pulled_count INTEGER NOT NULL DEFAULT 0,
+                completed INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS field_download_features (
+                scope TEXT NOT NULL, object_id INTEGER NOT NULL, attributes TEXT NOT NULL,
+                latitude REAL, longitude REAL, geometry_wkb BLOB,
+                PRIMARY KEY (scope, object_id)
+            );
             """;
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
-
 }

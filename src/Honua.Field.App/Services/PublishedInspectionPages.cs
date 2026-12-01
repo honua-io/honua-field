@@ -27,7 +27,9 @@ public sealed class PublishedInspectionPages(AppSettings settings, RecordBook bo
         }
 
         var model = new FormPageViewModel(session, package.OfflineEnabled);
-        var page = new FormPage(model, clients, related, book);
+        var page = new FormPage(model, clients, related, book, () =>
+            settings.BaseUri == server && settings.FormId == package.Definition.FormId
+            && AuthHeaderHandler.CaptureReplayPrincipal(sessions) == principal);
         var busy = false;
         PublishedFormSubmission? pending = null;
         string? attemptKey = null;

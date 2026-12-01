@@ -30,6 +30,10 @@ public partial class FormPage : ContentPage
     private readonly HttpClient _aiHttp;
     private readonly IRelatedRecordStore? _relatedStore;
     private readonly RecordBook? _book;
+    private readonly Func<bool>? _locationScopeIsCurrent;
+
+    /// <summary>Published inspection forms support offline location selection.</summary>
+    public bool CanPickLocationOnMap => _locationScopeIsCurrent is not null;
     private Func<string, OrdinaryReplayScope?>? _captureChildScope;
 
     /// <summary>Creates the page for a form view-model.</summary>
@@ -37,16 +41,19 @@ public partial class FormPage : ContentPage
     /// <param name="httpClientFactory">Factory supplying the configured AI HTTP client.</param>
     /// <param name="relatedStore">Optional durable store for record-link relationships (BACKLOG F4).</param>
     /// <param name="book">Optional record book used to persist newly created related child drafts.</param>
+    /// <param name="locationScopeIsCurrent">Checks the originating published form, server, and account.</param>
     public FormPage(
         FormPageViewModel viewModel,
         IHttpClientFactory httpClientFactory,
         IRelatedRecordStore? relatedStore = null,
-        RecordBook? book = null)
+        RecordBook? book = null,
+        Func<bool>? locationScopeIsCurrent = null)
     {
         ArgumentNullException.ThrowIfNull(httpClientFactory);
         _aiHttp = httpClientFactory.CreateClient(MauiProgram.AnthropicHttpClient);
         _relatedStore = relatedStore;
         _book = book;
+        _locationScopeIsCurrent = locationScopeIsCurrent;
         InitializeComponent();
 #if IOS
         // Keep the floating Shell tab bar away from the editor actions. The
@@ -150,7 +157,8 @@ public partial class FormPage : ContentPage
             return;
         }
 
-        button.IsEnabled = false;
+        var editor = button.Parent as VisualElement ?? button;
+        editor.IsEnabled = false;
         try
         {
             var location = await Geolocation.Default.GetLocationAsync(
@@ -174,6 +182,34 @@ public partial class FormPage : ContentPage
         catch (FeatureNotSupportedException)
         {
             await DisplayAlert(field.Label, "Location capture is unavailable on this device.", "OK");
+        }
+        finally
+        {
+            editor.IsEnabled = true;
+        }
+    }
+
+    private async void OnPickLocation(object? sender, EventArgs e)
+    {
+        if (sender is not Button { BindingContext: FieldViewModel field } button ||
+            _locationScopeIsCurrent is not { } scopeIsCurrent ||
+            Handler?.MauiContext?.Services is not { } services)
+        {
+            return;
+        }
+
+        if (!scopeIsCurrent())
+        {
+            await DisplayAlertAsync(field.Label, "Return to the original account and form to pick a location.", "OK");
+            return;
+        }
+
+        button.IsEnabled = false;
+        try
+        {
+            var picker = services.GetRequiredService<GeometryCapturePage>();
+            picker.ConfigureLocationPicker(field.Location, point => field.Value = point, scopeIsCurrent);
+            await Navigation.PushAsync(picker);
         }
         finally
         {

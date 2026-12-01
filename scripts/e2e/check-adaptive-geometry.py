@@ -391,18 +391,19 @@ def run(device, directory, serial):
         check(not failures, "Could not restore Android settings. See adaptive-geometry.json")
 
 
-def read_draft_location(device, directory):
-    def read(root):
-        for node in root.iter("node"):
-            if node.get("package") != PACKAGE:
-                continue
-            match = re.match(r"^(-?\d+\.\d{5}),\s*(-?\d+\.\d{5})(?:\s|$)", node.get("text", ""))
-            if match and Android.bounds(node):
-                latitude, longitude = map(float, match.groups())
-                return {"coordinates": [longitude, latitude], "label": node.get("text")}
-        return None
+def visible_location(root):
+    for node in root.iter("node"):
+        if node.get("package") != PACKAGE:
+            continue
+        match = re.match(r"^(-?\d+\.\d{5}),\s*(-?\d+\.\d{5})(?:\s|$)", node.get("text", ""))
+        if match and Android.bounds(node):
+            latitude, longitude = map(float, match.groups())
+            return {"coordinates": [longitude, latitude], "label": node.get("text")}
+    return None
 
-    location = device.screen(read, "persisted GPS point on the reopened offline draft")
+
+def read_draft_location(device, directory):
+    location = device.screen(visible_location, "persisted GPS point on the reopened offline draft")
     (directory / "draft-location.json").write_text(json.dumps(location) + "\n")
 
 
@@ -465,6 +466,127 @@ def check_saved_snap(device, directory, draft_location):
         (directory / "offline-saved-point-snap.json").write_text(json.dumps(report, indent=2) + "\n")
 
 
+def check_published_picker(device, directory, mode, original):
+    """Exercise the actual form editor on the installed app while its endpoint is disconnected."""
+    sizes = {prop: read_override(device, prop) for prop in ("size", "density")}
+    rotations = {key: device.shell("settings", "get", "system", key)
+                 for key in ("accelerometer_rotation", "user_rotation")}
+    prior_radios = radio_settings(device)
+    report = {"original": original, "layouts": {}}
+
+    def form_element(size, read, description):
+        # MAUI can retain the form scroll offset or remeasure from its first
+        # row when the display changes. Search the visible location section first.
+        def visible():
+            root = device.screen(
+                lambda root: root if node_bounds(root, "GeometryCanvas", "Geometry drawing area") is None else None,
+                "published form after leaving the map")
+            return read(root)
+
+        result = visible()
+        if result is not None:
+            return result
+        width, height = size
+        def scroll(top, bottom):
+            device.shell("input", "swipe", str(width // 2), str(int(height * top)),
+                         str(width // 2), str(int(height * bottom)), "250")
+        for _ in range(5):
+            scroll(.27, .80)
+        for _ in range(12):
+            result = visible()
+            if result is not None:
+                return result
+            scroll(.75, .45)
+        raise RuntimeError(f"Could not find {description} in the published form")
+
+    def open_picker(size):
+        bounds = form_element(size, lambda root: node_bounds(root, "Pick location on map"), "map picker")
+        tap_center(bounds)
+        device.screen(visible_location, "staged map location")
+        return device.screen(lambda root: node_bounds(root, "Apply location"), "Apply location")
+
+    def tap_center(bounds, offset=0):
+        left, top, right, bottom = bounds
+        device.shell("input", "tap", str((left + right) // 2 + offset), str((top + bottom) // 2))
+
+    def canvas():
+        return device.screen(lambda root: node_bounds(root, "GeometryCanvas", "Geometry drawing area"), "picker map")
+
+    def zoom_in():
+        bounds = device.screen(lambda root: node_bounds(root, "Zoom in", "+"), "Zoom in")
+        for _ in range(6):
+            tap_center(bounds)
+
+    try:
+        device.shell("cmd", "connectivity", "airplane-mode", "enable")
+        device.shell("svc", "wifi", "disable")
+        device.shell("svc", "data", "disable")
+        report["offlineRadios"] = wait_offline(device)
+        device.shell("settings", "put", "system", "accelerometer_rotation", "0")
+        device.shell("settings", "put", "system", "user_rotation", "0")
+        device.shell("wm", "density", "240")
+        for name, size in (("phone", PHONE), ("tablet", TABLET)):
+            device.shell("wm", "size", f"{size[0]}x{size[1]}")
+            current = form_element(size, visible_location, "reopened location")
+            check(current["coordinates"] == original["coordinates"], f"Wrong original point on {name}")
+            if mode == "cancel" or name == "phone":
+                check(current == original, f"Persisted GPS accuracy or location changed on {name}")
+            apply_bounds = open_picker(size)
+            bounds = canvas()
+            check(apply_bounds[0] >= bounds[2] if name == "tablet" else apply_bounds[1] >= bounds[3],
+                  f"{name} picker action overlaps its map: {apply_bounds}, {bounds}")
+            evidence = report["layouts"][name] = {"map": bounds, "apply": apply_bounds}
+            if mode == "cancel":
+                device.tap("Clear")
+                device.element("Tap the map to pick a location.")
+                tap_center(canvas(), 45)
+                device.screen(visible_location, "staged map location")
+                device.tap("Cancel")
+                evidence["cancelled"] = form_element(size, visible_location, "cancelled answer")
+                check(evidence["cancelled"] == original, "Cancel changed the saved location or its accuracy")
+                continue
+            zoom_in()
+            tap_center(canvas(), 8)
+            device.tap("Apply location")
+            unsnapped = evidence["unsnapped"] = form_element(size, visible_location, "applied unsnapped answer")
+            check(unsnapped["coordinates"] != original["coordinates"], "Unsnapped map answer did not move")
+            open_picker(size)
+            zoom_in()
+            device.tap("Enable snapping")
+            device.element("Disable snapping")
+            # This new picker is centered on the just-applied unsnapped location.
+            tap_center(canvas())
+            device.element("Snapped to a saved inspection point.")
+            snapshot(device, directory, f"published-geopoint-{name}-snap")
+            device.tap("Apply location")
+            snapped = evidence["snapped"] = form_element(size, visible_location, "applied snapped answer")
+            check(snapped["coordinates"] == original["coordinates"], "Snapped answer missed the saved inspection")
+
+        if mode == "apply":
+            open_picker(TABLET)
+            tap_center(canvas(), 45)
+            device.tap("Apply location")
+            answer = report["acceptedAnswer"] = form_element(TABLET, visible_location, "answer for submission")
+            check(answer["coordinates"] != original["coordinates"], "Submission still carries the GPS position")
+        report["passed"] = True
+    except Exception as error:
+        report.update(passed=False, error=str(error))
+        raise
+    finally:
+        (directory / f"published-geopoint-{mode}.json").write_text(json.dumps(report, indent=2) + "\n")
+        for prop, match in sizes.items():
+            device.shell("wm", prop, match[1] if match else "reset")
+        for key, value in rotations.items():
+            if value == "null":
+                device.shell("settings", "delete", "system", key)
+            else:
+                device.shell("settings", "put", "system", key, value)
+        device.shell("cmd", "connectivity", "airplane-mode",
+                     "enable" if prior_radios["airplane_mode_on"] == "1" else "disable")
+        device.shell("svc", "wifi", "enable" if prior_radios["wifi_on"] in {"1", "2"} else "disable")
+        device.shell("svc", "data", "enable" if prior_radios["mobile_data"] == "1" else "disable")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("serial")
@@ -472,11 +594,17 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--saved-snap-target", type=Path, help="Check snapping against the offline draft location report")
     mode.add_argument("--read-draft-location", action="store_true", help="Read the currently displayed persisted GPS point")
+    mode.add_argument("--published-picker", choices=("cancel", "apply"), help="Exercise the reopened published form")
+    parser.add_argument("--original", type=Path, help="Original location saved on the draft")
     args = parser.parse_args()
+    if args.published_picker and not args.original:
+        parser.error("--published-picker requires --original")
     args.artifacts.mkdir(parents=True, exist_ok=True)
     device = Android(os.environ.get("ADB", "adb"), args.serial)
     if args.read_draft_location:
         read_draft_location(device, args.artifacts)
+    elif args.published_picker:
+        check_published_picker(device, args.artifacts, args.published_picker, json.loads(args.original.read_text()))
     elif args.saved_snap_target:
         check_saved_snap(device, args.artifacts, json.loads(args.saved_snap_target.read_text()))
     else:

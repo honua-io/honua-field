@@ -88,8 +88,8 @@ def main():
     require(json.loads(attrs["visits"]) == [{"note": note} for note in args.repeat_note],
             "Unexpected repeat rows")
     geometry = feature["geometry"]
-    require(math.isclose(geometry["x"], args.longitude, abs_tol=0.00001) and
-            math.isclose(geometry["y"], args.latitude, abs_tol=0.00001),
+    require(math.isclose(geometry["x"], args.longitude, rel_tol=0, abs_tol=0.0000050001) and
+            math.isclose(geometry["y"], args.latitude, rel_tol=0, abs_tol=0.0000050001),
             "Stored geometry differs from the captured WGS84 point")
 
     attachment_path = f"{layer}/{object_id}/attachments"
@@ -137,7 +137,7 @@ def main():
             "formId": args.form, "formVersion": version, "featureId": object_id,
             "attachmentId": attachment_id, "attachmentSha256": expected_hash.hex(),
             "matchedFeatures": len(features), "acceptedReceipts": len(receipts),
-            "repeatRows": len(args.repeat_note),
+            "repeatRows": len(args.repeat_note), "coordinates": [geometry["x"], geometry["y"]],
         }
         if args.expected_idempotency_key is not None:
             evidence["idempotencyKey"] = rows[0][2]

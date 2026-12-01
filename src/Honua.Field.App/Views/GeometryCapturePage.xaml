@@ -53,7 +53,8 @@
                     <Button Grid.Column="1" Text="Clear" Clicked="OnClear" />
                     <Button Grid.Column="2" x:Name="DoneButton" AutomationId="GeometryDone" Text="Done" Clicked="OnDone" />
                 </Grid>
-                <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
+                <Button x:Name="CancelLocationButton" Text="Cancel" IsVisible="False" Clicked="OnCancelLocation" />
+                <Grid x:Name="SavedGeometryActions" ColumnDefinitions="*,*" ColumnSpacing="4">
                     <Button AutomationId="GeometryReopen" Text="Reopen saved geometry" Clicked="OnReopen" />
                     <Button Grid.Column="1" x:Name="DownloadSnapFeaturesButton" Text="Download snap features"
                             Clicked="OnDownloadSnapFeatures" />

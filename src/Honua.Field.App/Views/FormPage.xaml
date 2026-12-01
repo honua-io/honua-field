@@ -67,6 +67,8 @@
                     <Label Text="{Binding Label}" />
                     <Label Text="{Binding LocationText, TargetNullValue='No location captured'}" />
                     <Button Text="Capture current location" HorizontalOptions="Start" Clicked="OnCaptureLocation" />
+                    <Button Text="Pick location on map" HorizontalOptions="Start" Clicked="OnPickLocation"
+                            IsVisible="{Binding CanPickLocationOnMap, Source={RelativeSource AncestorType={x:Type views:FormPage}}}" />
                     <Label Text="{Binding ErrorText}" IsVisible="{Binding HasError}" TextColor="Red" FontSize="12" />
                 </VerticalStackLayout>
             </DataTemplate>

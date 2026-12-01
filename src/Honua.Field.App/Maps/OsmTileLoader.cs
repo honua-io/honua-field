@@ -100,37 +100,10 @@ public sealed class OsmTileLoader : IDisposable
     {
         try
         {
-            if (_disposed)
-            {
-                return;
-            }
-
-            // A cached tile can load while all the network slots are busy.
-            var tile = new TileCoordinate(zoom, x, y);
-            if (await _disk.TryReadAsync(tile, bytes => TryDecodeInto(key, bytes)).ConfigureAwait(false))
+            if (await ReadVisibleTileAsync(new(zoom, x, y), bytes => TryDecodeInto(key, bytes), CancellationToken.None)
+                .ConfigureAwait(false) is not null)
             {
                 TileLoaded?.Invoke(this, EventArgs.Empty);
-                return;
-            }
-
-            await _gate.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                if (_disposed)
-                {
-                    return;
-                }
-
-                var bytes = await DownloadAsync(_http, zoom, x, y).ConfigureAwait(false);
-                if (bytes is not null && TryDecodeInto(key, bytes))
-                {
-                    TileLoaded?.Invoke(this, EventArgs.Empty);
-                    await _disk.TryWriteAsync(tile, bytes).ConfigureAwait(false);
-                }
-            }
-            finally
-            {
-                _gate.Release();
             }
         }
         catch
@@ -141,6 +114,51 @@ public sealed class OsmTileLoader : IDisposable
         finally
         {
             _inFlight.TryRemove(key, out _);
+        }
+    }
+
+    internal Task<byte[]?> ReadVisibleTileAsync(TileCoordinate tile, CancellationToken ct) =>
+        ReadVisibleTileAsync(tile, IsValidImage, ct);
+
+    private async Task<byte[]?> ReadVisibleTileAsync(TileCoordinate tile, Func<byte[], bool> accept, CancellationToken ct)
+    {
+        if (_disposed)
+        {
+            return null;
+        }
+
+        byte[]? cached = null;
+        bool AcceptCached(byte[] bytes)
+        {
+            if (!accept(bytes))
+            {
+                return false;
+            }
+
+            cached = bytes;
+            return true;
+        }
+
+        if (await _disk.TryReadAsync(tile, AcceptCached, ct).ConfigureAwait(false))
+        {
+            return cached;
+        }
+
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var bytes = await DownloadAsync(_http, tile.Zoom, tile.X, tile.Y, ct).ConfigureAwait(false);
+            if (bytes is null || !accept(bytes))
+            {
+                return null;
+            }
+
+            await _disk.TryWriteAsync(tile, bytes, ct).ConfigureAwait(false);
+            return bytes;
+        }
+        finally
+        {
+            _gate.Release();
         }
     }
 

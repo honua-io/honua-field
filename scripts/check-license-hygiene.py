@@ -25,6 +25,7 @@ TABLE_START = "<!-- nuget-table:start (verified by scripts/check-license-hygiene
 TABLE_END = "<!-- nuget-table:end -->"
 PROP_REF_RE = re.compile(r"\$\(([^)]+)\)")
 SKIP_DIRS = {"bin", "obj"}
+MAPVIEW_CONDITION = "'$(FieldMapViewCapture)' == 'true'"
 
 
 def iter_cs_files(repo_root: Path) -> list[Path]:
@@ -68,12 +69,12 @@ def check_spdx_headers(repo_root: Path) -> list[str]:
     return errors
 
 
-def parse_package_versions(props_path: Path) -> dict[str, str]:
+def parse_package_versions(props_path: Path, mapview: bool = False) -> dict[str, str]:
     root = ET.fromstring(props_path.read_text("utf-8-sig"))
     props: dict[str, str] = {}
     for group in root.findall("PropertyGroup"):
         for elem in group:
-            if elem.text is not None:
+            if elem.text is not None and (mapview or elem.get("Condition") != MAPVIEW_CONDITION):
                 props[elem.tag] = elem.text.strip()
 
     def expand(value: str) -> str:
@@ -88,7 +89,7 @@ def parse_package_versions(props_path: Path) -> dict[str, str]:
     return versions
 
 
-def find_shipping_packages(repo_root: Path) -> set[str]:
+def find_shipping_packages(repo_root: Path, mapview: bool = False) -> set[str]:
     src_dir = repo_root / "src"
     packages: set[str] = set()
     if not src_dir.is_dir():
@@ -96,6 +97,8 @@ def find_shipping_packages(repo_root: Path) -> set[str]:
     for csproj in sorted(src_dir.rglob("*.csproj")):
         root = ET.fromstring(csproj.read_text("utf-8-sig"))
         for ref in root.findall(".//PackageReference"):
+            if not mapview and ref.get("Condition") == MAPVIEW_CONDITION:
+                continue
             include = ref.attrib.get("Include")
             excluded = ref.attrib.get("ExcludeAssets", "")
             exclude_element = ref.find("ExcludeAssets")
@@ -132,21 +135,25 @@ def check_third_party_notices(repo_root: Path) -> list[str]:
     except ValueError as exc:
         return [str(exc)]
 
-    pinned = parse_package_versions(props_path)
-    shipping = find_shipping_packages(repo_root)
+    shipping: dict[str, list[str]] = {}
     errors: list[str] = []
-    for pkg in sorted(shipping):
-        expected_version = pinned.get(pkg)
-        if expected_version is None:
-            errors.append(f"Shipping package missing from Directory.Packages.props: {pkg}")
-        elif pkg not in listed:
-            errors.append(f"Shipping package missing from docs/THIRD-PARTY-NOTICES.md: {pkg} ({expected_version})")
-        elif listed[pkg] != expected_version:
-            errors.append(
-                f"Version mismatch in docs/THIRD-PARTY-NOTICES.md for {pkg}: "
-                f"found {listed[pkg]}, expected {expected_version}"
-            )
-    for extra in sorted(set(listed) - shipping):
+    for mapview in (False, True):
+        pinned = parse_package_versions(props_path, mapview)
+        for pkg in sorted(find_shipping_packages(repo_root, mapview)):
+            versions = shipping.setdefault(pkg, [])
+            if pkg not in pinned:
+                errors.append(f"Shipping package missing from Directory.Packages.props: {pkg}")
+            elif pinned[pkg] not in versions:
+                versions.append(pinned[pkg])
+
+    for pkg, versions in shipping.items():
+        expected = ", ".join(versions)
+        if pkg not in listed:
+            errors.append(f"Shipping package missing from docs/THIRD-PARTY-NOTICES.md: {pkg} ({expected})")
+        elif listed[pkg] != expected:
+            errors.append(f"Version mismatch in docs/THIRD-PARTY-NOTICES.md for {pkg}: "
+                          f"found {listed[pkg]}, expected {expected}")
+    for extra in sorted(set(listed) - shipping.keys()):
         errors.append(f"Non-shipping package listed in docs/THIRD-PARTY-NOTICES.md: {extra}")
     return errors
 
@@ -193,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"License hygiene check failed with {len(errors)} issue(s).", file=sys.stderr)
         return 1
     cs_count = len(iter_cs_files(repo_root))
-    pkg_count = len(find_shipping_packages(repo_root))
+    pkg_count = len(find_shipping_packages(repo_root, mapview=True))
     print(f"License hygiene OK ({cs_count} C# files verified, {pkg_count} shipping packages aligned).")
     return 0
 

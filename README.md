@@ -112,6 +112,8 @@ dotnet build src/Honua.Field.App/Honua.Field.App.csproj -f net11.0-android -t:In
 adb shell monkey -p io.honua.collect -c android.intent.category.LAUNCHER 1
 ```
 
+For the opt-in HonuaMapView capture build and the two-renderer offline device gate, see the [capture verification guide](docs/verification/mapview-capture.md).
+
 ### Local end-to-end server
 
 [`scripts/e2e/up.sh`](scripts/e2e/up.sh) brings up an isolated Honua server +

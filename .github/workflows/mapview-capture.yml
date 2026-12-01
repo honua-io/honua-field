@@ -42,46 +42,56 @@ jobs:
   installed:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      PACKAGE_SOURCE: ${{ inputs.package_source || vars.FIELD_MAPVIEW_PACKAGE_SOURCE || 'artifact' }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Verify Mobile candidate provenance and source map
+      - name: Prepare candidate and evidence directories
+        run: mkdir -p "$RUNNER_TEMP/mapview-evidence" "$RUNNER_TEMP/mobile-candidate"
+      - name: Download the exact Mobile CI artifact before checking out Field
+        if: env.PACKAGE_SOURCE == 'artifact'
         env:
           GH_TOKEN: ${{ secrets.MOBILE_CANDIDATE_READ_TOKEN || github.token }}
-          PACKAGE_SOURCE: ${{ inputs.package_source || vars.FIELD_MAPVIEW_PACKAGE_SOURCE || 'artifact' }}
-          MOBILE_SHA: ${{ inputs.mobile_sha || vars.FIELD_MAPVIEW_MOBILE_SHA }}
-          MOBILE_RUN_ID: ${{ inputs.mobile_run_id || vars.FIELD_MAPVIEW_MOBILE_RUN_ID }}
+          INPUT_SHA: ${{ inputs.mobile_sha }}
+          INPUT_RUN: ${{ inputs.mobile_run_id }}
+          CONFIGURED_SHA: ${{ vars.FIELD_MAPVIEW_MOBILE_SHA }}
+          CONFIGURED_RUN: ${{ vars.FIELD_MAPVIEW_MOBILE_RUN_ID }}
         run: |
           set -euo pipefail
           repo=honua-io/honua-mobile
           report="$RUNNER_TEMP/mapview-evidence"
-          mkdir -p "$report" "$RUNNER_TEMP/mobile-candidate"
-          if [[ "$PACKAGE_SOURCE" == nuget.org ]]; then
-            python3 scripts/e2e/mapview-candidate-feed.py --published "$RUNNER_TEMP/mobile-candidate" "$RUNNER_TEMP/mapview.config" \
-              | tee "$report/package-sha256.txt"
-            echo "nuget.org 0.1.0-alpha.3" > "$report/package-source.txt"
-            exit 0
+          if [[ -n "$INPUT_SHA$INPUT_RUN" ]]; then
+            sha=$INPUT_SHA
+            run=$INPUT_RUN
+          elif [[ -n "$CONFIGURED_SHA$CONFIGURED_RUN" ]]; then
+            sha=$CONFIGURED_SHA
+            run=$CONFIGURED_RUN
+          else
+            sha=0e1684243d3777f064d622047ed3c299f2a41043
+            run=46680753283
           fi
-          [[ "$PACKAGE_SOURCE" == artifact ]]
-          if [[ -z "$MOBILE_SHA" && -z "$MOBILE_RUN_ID" ]]; then
-            # Resolve the coordinated Mobile PR once, and bind the artifact to its precise head.
-            MOBILE_SHA=$(gh api -X GET "repos/$repo/pulls" -f state=all -f head=honua-io:feat/mapview-native-handlers \
-              --jq 'first | if .merged_at then .merge_commit_sha else .head.sha end')
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ || ! "$run" =~ ^[0-9]+$ ]]; then
+            echo "::error::Provide the Mobile CI numeric run ID and its full 40-character commit SHA together."
+            exit 1
           fi
-          [[ "$MOBILE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          if [[ -z "$MOBILE_RUN_ID" ]]; then
-            MOBILE_RUN_ID=$(gh api -X GET "repos/$repo/actions/workflows/ci.yml/runs" -f head_sha="$MOBILE_SHA" -f status=success \
-              --jq '.workflow_runs[0].id')
-          fi
-          [[ "$MOBILE_RUN_ID" =~ ^[0-9]+$ ]]
-          gh api "repos/$repo/actions/runs/$MOBILE_RUN_ID" > "$report/mobile-run.json"
-          jq -e --arg sha "$MOBILE_SHA" --arg repo "$repo" \
+          gh api "repos/$repo/actions/runs/$run" > "$report/mobile-run.json"
+          jq -e --arg sha "$sha" --arg repo "$repo" \
             '.head_sha == $sha and .head_repository.full_name == $repo and .path == ".github/workflows/ci.yml" and .conclusion == "success"' \
             "$report/mobile-run.json"
-          gh run download "$MOBILE_RUN_ID" --repo "$repo" --name mobile-mapview-candidate --dir "$RUNNER_TEMP/mobile-candidate"
-          python3 scripts/e2e/mapview-candidate-feed.py "$RUNNER_TEMP/mobile-candidate" "$RUNNER_TEMP/mapview.config" \
-            | tee "$report/package-sha256.txt"
+          gh run download "$run" --repo "$repo" --name mobile-mapview-candidate --dir "$RUNNER_TEMP/mobile-candidate"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify package IDs, exact versions and Maps target assemblies
+        run: |
+          set -euo pipefail
+          case "$PACKAGE_SOURCE" in
+            artifact) source=() ;;
+            nuget.org) source=(--published) ;;
+            *) echo "::error::Unknown candidate source"; exit 1 ;;
+          esac
+          python3 scripts/e2e/mapview-candidate-feed.py "${source[@]}" "$RUNNER_TEMP/mobile-candidate" "$RUNNER_TEMP/mapview.config" \
+            | tee "$RUNNER_TEMP/mapview-evidence/package-sha256.txt"
+          echo "$PACKAGE_SOURCE 0.1.0-alpha.3" > "$RUNNER_TEMP/mapview-evidence/package-source.txt"
 
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
@@ -118,6 +128,8 @@ jobs:
         run: |
           sudo chmod a+rw /dev/kvm
           /usr/bin/python3 -c 'import PIL' || (sudo apt-get update && sudo apt-get install -y python3-pil)
+      - name: Check frame aggregation and renderer memory attribution
+        run: /usr/bin/python3 scripts/e2e/test-mapview-device-metrics.py
       - name: Run offline polygon and renderer comparison on one dedicated emulator
         uses: reactivecircus/android-emulator-runner@1dcd0090116d15e7c562f8db72807de5e036a4ed # v2.34.0
         with:

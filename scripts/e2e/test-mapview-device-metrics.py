@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+# Copyright (c) Honua Geo Inc.
+# SPDX-License-Identifier: Apache-2.0
+"""Check Android timing and process attribution against stable dumpsys examples."""
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+
+capture = runpy.run_path(str(Path(__file__).with_name("check-offline-mapview-capture.py")))
+PACKAGE = capture["PACKAGE"]
+
+
+class Device:
+    def __init__(self):
+        self.frame = 0
+
+    def shell(self, *args):
+        if args == ("dumpsys", "gfxinfo", PACKAGE, "reset") or args[:2] == ("input", "swipe"):
+            return ""
+        if args == ("dumpsys", "gfxinfo", PACKAGE, "framestats"):
+            self.frame += 1
+            base = self.frame * 1_000_000_000
+            block = "Flags,IntendedVsync,FrameCompleted\n" + "\n".join(
+                f"0,{base + i * 10_000_000},{base + i * 10_000_000 + 5_000_000}" for i in range(4)
+            )
+            return f"---PROFILEDATA---\n{block}\n---PROFILEDATA---\n" * 2
+        if args[0] == "ps":
+            return f"""PID PPID NAME ARGS
+100 1 {PACKAGE} {PACKAGE}
+250 1 com.android.webview:sandboxed_process0 --type=renderer
+251 100 com.android.webview:privileged_process0 --type=gpu-process
+350 1 com.android.webview:sandboxed_process1 --type=renderer"""
+        if args == ("dumpsys", "activity", "services"):
+            return f"""  * ServiceRecord{{...}}
+    app=ProcessRecord{{abcd 250:com.android.webview:sandboxed_process0/u0i0}}
+    Client AppBindRecord{{def ProcessRecord{{aaa 100:{PACKAGE}/u0a123}}}}
+  * ServiceRecord{{...}}
+    app=ProcessRecord{{dcba 350:com.android.webview:sandboxed_process1/u0i1}}
+    Client AppBindRecord{{fed ProcessRecord{{bbb 99:other.app/u0a123}}}}
+"""
+        if args[:3] == ("dumpsys", "meminfo", "-s") and args[3] in {"250", "251"}:
+            return "TOTAL PSS: 1,234"
+        raise AssertionError(args)
+
+
+class DeviceMetricsTests(unittest.TestCase):
+    def test_samples_each_swipe_and_excludes_inter_gesture_delay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = capture["sample_gestures"](Device(), Path(tmp), "pan", (10, 20), (60, 50))
+            self.assertEqual(6, len(list(Path(tmp).glob("pan-*-framestats.txt"))))
+        self.assertEqual([4] * 6, result["framesPerGesture"])
+        self.assertEqual(24, result["sampledWindowFrames"])
+        self.assertEqual(100.0, result["windowFramesPerSecond"])
+        self.assertEqual(5.0, result["p95WindowFrameMs"])
+
+    def test_only_counts_process_memory_with_evidence_of_field_ownership(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = capture["webview_processes"](Device(), Path(tmp))
+        self.assertEqual([], result["attributionLimits"])
+        renderer, gpu, unrelated = result["processes"]
+        self.assertEqual(("renderer", "Field service binding", 1234),
+                         (renderer["role"], renderer["attribution"], renderer["pssKiB"]))
+        self.assertEqual(("gpu", "Field child process", 1234), (gpu["role"], gpu["attribution"], gpu["pssKiB"]))
+        self.assertIsNone(unrelated["pssKiB"])
+
+    def test_explicitly_records_when_android_exposes_no_renderer_or_gpu(self):
+        class EmptyDevice:
+            def shell(self, *args):
+                return ""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = capture["webview_processes"](EmptyDevice(), Path(tmp))
+        self.assertEqual([], result["processes"])
+        self.assertEqual(2, len(result["attributionLimits"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

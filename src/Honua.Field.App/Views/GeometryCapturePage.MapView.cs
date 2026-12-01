@@ -3,6 +3,7 @@
 
 #if HONUA_FIELD_MAPVIEW
 using Honua.Field.App.Maps;
+using Honua.Field.Core.Maps;
 using Honua.Mobile.Maui.Controls;
 using Honua.Mobile.Maui.Maps;
 using Honua.Mobile.Maui.Maps.VirtualBridge;
@@ -84,6 +85,16 @@ public partial class GeometryCapturePage
         var coordinate = viewport.ScreenToCoordinate(new(point.X * viewport.ViewportWidthDips / Canvas.Width,
             point.Y * viewport.ViewportHeightDips / Canvas.Height));
         return new(coordinate.Latitude, coordinate.Longitude);
+    }
+
+    private (GeoBoundingBox Bounds, int Zoom) VisibleTileArea()
+    {
+        var viewport = _sdkMap.CurrentViewportTransform!;
+        var topLeft = viewport.ScreenToCoordinate(new(0, 0));
+        var bottomRight = viewport.ScreenToCoordinate(new(viewport.ViewportWidthDips, viewport.ViewportHeightDips));
+        var bounds = GeoBoundingBox.FromCorners(new(topLeft.Latitude, topLeft.Longitude),
+            new(bottomRight.Latitude, bottomRight.Longitude));
+        return (bounds, Math.Clamp((int)Math.Round(viewport.Zoom) + 1, MinZoom, MaxZoom));
     }
 
     private void PanMapView(float dx, float dy)

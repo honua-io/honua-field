@@ -36,6 +36,7 @@ public partial class GeometryCapturePage : ContentPage
     private readonly IAuthSessionStore _sessions;
     private readonly OsmTileLoader _tiles;
     private readonly SlippyMapDrawable _map;
+    private bool _reopening;
     private MapCaptureViewModel _vm = new(CapturedGeometryType.Point);
 
     private CaptureScope _draftScope;
@@ -124,7 +125,7 @@ public partial class GeometryCapturePage : ContentPage
     private void OnStart(object? sender, TouchEventArgs e)
     {
         ResetGesture();
-        if (!VerifyDraftScope() || !ViewportReady || e.Touches.Length != 1)
+        if (_reopening || !VerifyDraftScope() || !ViewportReady || e.Touches.Length != 1)
         {
             return;
         }
@@ -449,7 +450,14 @@ public partial class GeometryCapturePage : ContentPage
     }
 
 #if !HONUA_FIELD_MAPVIEW
-    private bool ViewportReady => true;
+    private bool ViewportReady => Canvas.Width > 0 && Canvas.Height > 0;
+
+    private (GeoBoundingBox Bounds, int Zoom) VisibleTileArea()
+    {
+        var topLeft = ScreenToGeo(new PointF(0, 0));
+        var bottomRight = ScreenToGeo(new PointF((float)Canvas.Width, (float)Canvas.Height));
+        return (GeoBoundingBox.FromCorners(topLeft, bottomRight), _map.Zoom);
+    }
 
     private FieldGeoPoint ScreenToGeo(PointF point) =>
         WebMercator.FromScreen(point.X, point.Y, _map.Center, _map.Zoom, Canvas.Width, Canvas.Height);
@@ -487,17 +495,12 @@ public partial class GeometryCapturePage : ContentPage
             return;
         }
 
-        var w = Canvas.Width;
-        var h = Canvas.Height;
-        if (!ViewportReady || w <= 0 || h <= 0)
+        if (!ViewportReady)
         {
             return;
         }
 
-        var zoom = _map.Zoom;
-        var topLeft = ScreenToGeo(new PointF(0, 0));
-        var bottomRight = ScreenToGeo(new PointF((float)w, (float)h));
-        var bbox = GeoBoundingBox.FromCorners(topLeft, bottomRight);
+        var (bbox, zoom) = VisibleTileArea();
         using var cancellation = new CancellationTokenSource();
         _areaDownload = cancellation;
         OfflineAreaButton.Text = "Cancel";
@@ -623,7 +626,16 @@ public partial class GeometryCapturePage : ContentPage
 
     private async void OnReopen(object? sender, EventArgs e)
     {
+        if (_reopening)
+        {
+            return;
+        }
+
         var scope = CurrentCaptureScope();
+        _reopening = true;
+        Workspace.IsEnabled = false;
+        ResetGesture();
+        StopGpsCapture();
         try
         {
             var saved = await (await _openCaptureStore()).ReadAsync(scope);
@@ -659,6 +671,11 @@ public partial class GeometryCapturePage : ContentPage
         catch (Exception ex) when (IsCaptureStorageError(ex))
         {
             StatusLabel.Text = "Could not reopen geometry on this device.";
+        }
+        finally
+        {
+            Workspace.IsEnabled = true;
+            _reopening = false;
         }
     }
 

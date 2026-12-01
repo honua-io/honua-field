@@ -10,6 +10,7 @@ import json
 import math
 import re
 import runpy
+import subprocess
 from pathlib import Path
 
 here = Path(__file__).parent
@@ -72,12 +73,7 @@ def move(device, before, density, pan=(0, 0)):
     return moved
 
 
-def sample_gestures(device, directory, name, a, b):
-    device.shell("dumpsys", "gfxinfo", PACKAGE, "reset")
-    commands = [f"input swipe {p[0]} {p[1]} {q[0]} {q[1]} 550" for p, q in [(a, b), (b, a)]*3]
-    device.shell(" && ".join(commands))
-    timing = device.shell("dumpsys", "gfxinfo", PACKAGE, "framestats")
-    (directory / f"{name}-framestats.txt").write_text(timing)
+def frame_timings(timing):
     frames = {}
     for block in timing.split("---PROFILEDATA---")[1::2]:
         for row in csv.DictReader(block.strip().splitlines()):
@@ -85,11 +81,70 @@ def sample_gestures(device, directory, name, a, b):
                 start, end = int(row["IntendedVsync"]), int(row["FrameCompleted"])
                 if 0 < start < end < 2**63-1:
                     frames[start] = max(end, frames.get(start, end))
-    check(len(frames) > 1, "Android did not report comparable window frame timings")
-    latency = sorted((end-start)/1e6 for start, end in frames.items())
-    return {"sampledWindowFrames": len(frames),
-            "windowFramesPerSecond": (len(frames)-1)*1e9/(max(frames)-min(frames)),
-            "p95WindowFrameMs": latency[math.ceil(len(latency)*0.95)-1]}
+    return frames
+
+
+def sample_gestures(device, directory, name, a, b):
+    latencies, counts, elapsed_ns = [], [], 0
+    for index, (start, end) in enumerate([(a, b), (b, a)] * 3, 1):
+        device.shell("dumpsys", "gfxinfo", PACKAGE, "reset")
+        swipe(device, start, end)
+        timing = device.shell("dumpsys", "gfxinfo", PACKAGE, "framestats")
+        (directory / f"{name}-{index}-framestats.txt").write_text(timing)
+        frames = frame_timings(timing)
+        check(len(frames) > 1, f"Android did not report window frames for {name} gesture {index}")
+        counts.append(len(frames))
+        elapsed_ns += max(frames) - min(frames)
+        latencies.extend((end - start) / 1e6 for start, end in frames.items())
+    latencies.sort()
+    return {"framesPerGesture": counts, "sampledWindowFrames": sum(counts),
+            "windowFramesPerSecond": (sum(counts) - len(counts)) * 1e9 / elapsed_ns,
+            "p95WindowFrameMs": latencies[math.ceil(len(latencies) * 0.95) - 1]}
+
+
+def total_pss(memory):
+    match = re.search(r"TOTAL PSS:\s*([\d,]+)", memory)
+    return int(match[1].replace(",", "")) if match else None
+
+
+def webview_processes(device, directory):
+    processes = device.shell("ps", "-A", "-o", "PID,PPID,NAME,ARGS")
+    services = device.shell("dumpsys", "activity", "services")
+    (directory / "processes.txt").write_text(processes)
+    (directory / "activity-services.txt").write_text(services)
+    rows = [parts for line in processes.splitlines() if len(parts := line.split(None, 3)) >= 3 and parts[0].isdigit()]
+    app_pids = {pid for pid, _, name, *_ in rows if name == PACKAGE}
+    # ActivityManager identifies the serving process and its client in each service record.
+    bound_pids = set()
+    for block in re.split(r"(?m)^\s*\* ServiceRecord\{", services)[1:]:
+        if re.search(r"(?:client|Client).*?ProcessRecord\{[^}]*:\s*" + re.escape(PACKAGE) + r"/", block):
+            serving = re.search(r"(?m)^\s*app=ProcessRecord\{\S+\s+(\d+):", block)
+            if serving:
+                bound_pids.add(serving[1])
+    evidence = []
+    for pid, parent, name, *args in rows:
+        command = " ".join([name, *args]).lower()
+        if not re.search(r"sandboxed_process|privileged_process|org\.chromium|--type=(renderer|gpu-process)", command):
+            continue
+        if pid in app_pids:
+            continue
+        reason = ("Field child process" if parent in app_pids else
+                  "Field service binding" if pid in bound_pids else
+                  "Field package process" if name.startswith(PACKAGE + ":") else None)
+        role = ("gpu" if "--type=gpu-process" in command else "renderer" if "--type=renderer" in command else
+                "sandboxed WebView process" if "sandboxed" in command else "WebView subprocess (role undisclosed)")
+        entry = {"pid": int(pid), "name": name, "role": role, "attribution": reason, "pssKiB": None}
+        if reason:
+            try:
+                memory = device.shell("dumpsys", "meminfo", "-s", pid)
+                (directory / f"meminfo-{pid}.txt").write_text(memory)
+                entry["pssKiB"] = total_pss(memory)
+            except subprocess.CalledProcessError:
+                pass  # A renderer can exit between process and memory snapshots.
+        evidence.append(entry)
+    notes = [f"No separately attributable {role} PSS exposed by Android."
+             for role in ("renderer", "gpu") if not any(x["role"] == role and x["pssKiB"] is not None for x in evidence)]
+    return {"processes": evidence, "attributionLimits": notes}
 
 
 def performance(device, directory, vertex, density, pan):
@@ -106,9 +161,10 @@ def performance(device, directory, vertex, density, pan):
     (directory / "app-meminfo.txt").write_text(memory)
     # Include all processes so the separate WebView renderer is visible on a dedicated device.
     (directory / "device-meminfo.txt").write_text(device.shell("dumpsys", "meminfo"))
-    pss = re.search(r"TOTAL PSS:\s*([\d,]+)", memory)
+    pss = total_pss(memory)
     check(pss is not None, "Android did not report total app PSS")
-    return {"pan": pan_frames, "vertexDrag": drag_frames, "appProcessPssKiB": int(pss[1].replace(",", ""))}
+    return {"pan": pan_frames, "vertexDrag": drag_frames, "appProcessPssKiB": pss,
+            "webViewProcesses": webview_processes(device, directory)}
 
 
 def exercise(device, apk, directory, candidate, result):

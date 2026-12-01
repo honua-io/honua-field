@@ -1,0 +1,161 @@
+// Copyright (c) Honua Geo Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Honua.Field.Core.Records;
+using Honua.Field.Core.Storage;
+using Microsoft.Data.Sqlite;
+
+namespace Honua.Field.Core.Sync;
+
+/// <summary>The durable state of a worker's single-site replica update.</summary>
+public enum ReplicaSiteState { Downloading, Ready, Saved, Uploading, Applied, Held }
+
+/// <summary>A device copy of one site with its acknowledged generation and upload receipt.</summary>
+public sealed record ReplicaSiteEdit(
+    long ObjectId, string ReplicaId, long Generation, ReplicaSiteState State,
+    string? SiteName = null, string? UploadId = null, string? ConflictId = null);
+
+/// <summary>Authenticated, ordinary-worker operations for a replica on one service and layer.</summary>
+public interface IReplicaSiteTransport
+{
+    Task<(string Id, long Generation)> CreateAsync(CancellationToken ct);
+    Task<string> DownloadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct);
+    Task<long> CurrentGenerationAsync(ReplicaSiteEdit edit, CancellationToken ct);
+    Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct);
+}
+
+/// <summary>Stores the replica, edit and retry identity in the encrypted Field database.</summary>
+public sealed class ReplicaSiteWorkspace(
+    string databasePath, string? encryptionKey, OrdinaryReplayScope scope,
+    Func<bool> matchesScope, IReplicaSiteTransport transport) : SqliteStoreBase(databasePath, encryptionKey)
+{
+    // A second page opening the same previously unseen site must reuse its registration.
+    private static readonly SemaphoreSlim RegistrationGate = new(1, 1);
+    protected override string StoreDescription => "replica edit database";
+
+    protected override async Task CreateSchemaAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS field_replica_site_edits (
+                scope TEXT NOT NULL, object_id INTEGER NOT NULL, edit TEXT NOT NULL,
+                PRIMARY KEY (scope, object_id));
+            """;
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Resumes an existing local copy offline, or downloads the identified site.</summary>
+    public async Task<ReplicaSiteEdit> OpenSiteAsync(long objectId, CancellationToken ct = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(objectId);
+        EnsureScope();
+        await RegistrationGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var edit = await ReadAsync(objectId, ct).ConfigureAwait(false);
+            if (edit is null)
+            {
+                EnsureScope();
+                var replica = await transport.CreateAsync(ct).ConfigureAwait(false);
+                edit = await WriteAsync(null, new(objectId, replica.Id, replica.Generation, ReplicaSiteState.Downloading),
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+            if (edit.State == ReplicaSiteState.Downloading)
+            {
+                EnsureScope();
+                var name = await transport.DownloadSiteAsync(edit, ct).ConfigureAwait(false);
+                edit = await WriteAsync(edit, edit with { State = ReplicaSiteState.Ready, SiteName = name }, ct).ConfigureAwait(false);
+            }
+            EnsureScope();
+            return edit;
+        }
+        finally
+        {
+            RegistrationGate.Release();
+        }
+    }
+
+    /// <summary>Saves a new payload and retry identity before the worker leaves the page.</summary>
+    public async Task<ReplicaSiteEdit> SaveAsync(ReplicaSiteEdit edit, string siteName, CancellationToken ct = default)
+    {
+        EnsureScope();
+        ArgumentException.ThrowIfNullOrWhiteSpace(siteName);
+        if (edit.State is not (ReplicaSiteState.Ready or ReplicaSiteState.Saved))
+            throw new InvalidOperationException("This upload has already started.");
+        return await WriteAsync(edit, edit with
+        {
+            State = ReplicaSiteState.Saved, SiteName = siteName, UploadId = Guid.NewGuid().ToString("D"),
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Records an applied or held receipt, reusing the frozen payload after an uncertain response.</summary>
+    public async Task<ReplicaSiteEdit> UploadAsync(ReplicaSiteEdit edit, CancellationToken ct = default)
+    {
+        EnsureScope();
+        if (edit.State == ReplicaSiteState.Saved)
+            edit = await WriteAsync(edit, edit with { State = ReplicaSiteState.Uploading }, ct).ConfigureAwait(false);
+        if (edit.State != ReplicaSiteState.Uploading || await ReadAsync(edit.ObjectId, ct).ConfigureAwait(false) != edit)
+            throw new InvalidOperationException("Reopen the current saved edit before uploading.");
+        EnsureScope();
+        var conflictId = await transport.UploadSiteAsync(edit, ct).ConfigureAwait(false);
+        var result = await WriteAsync(edit, edit with
+        {
+            State = conflictId is null ? ReplicaSiteState.Applied : ReplicaSiteState.Held, ConflictId = conflictId,
+        }, CancellationToken.None).ConfigureAwait(false);
+        EnsureScope();
+        return result;
+    }
+
+    /// <summary>Starts another edit only after the server accepted the previous upload.</summary>
+    public async Task<ReplicaSiteEdit> RefreshAppliedAsync(ReplicaSiteEdit edit, CancellationToken ct = default)
+    {
+        EnsureScope();
+        if (edit.State != ReplicaSiteState.Applied || await ReadAsync(edit.ObjectId, ct).ConfigureAwait(false) != edit)
+            throw new InvalidOperationException("Reopen the applied edit before refreshing.");
+        var generation = await transport.CurrentGenerationAsync(edit, ct).ConfigureAwait(false);
+        EnsureScope();
+        await WriteAsync(edit, edit with { Generation = generation, State = ReplicaSiteState.Downloading,
+            SiteName = null, UploadId = null, ConflictId = null }, ct).ConfigureAwait(false);
+        return await OpenSiteAsync(edit.ObjectId, ct).ConfigureAwait(false);
+    }
+
+    private void EnsureScope()
+    {
+        if (!matchesScope())
+            throw new InvalidOperationException("Reconnect to the original layer and sign in with the original account.");
+    }
+
+    private async Task<ReplicaSiteEdit?> ReadAsync(long objectId, CancellationToken ct)
+    {
+        await using var conn = await OpenAsync(ct).ConfigureAwait(false);
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT edit FROM field_replica_site_edits WHERE scope = $scope AND object_id = $id;";
+        cmd.Parameters.AddWithValue("$scope", scope.StorageKey());
+        cmd.Parameters.AddWithValue("$id", objectId);
+        return await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) is string json
+            ? JsonSerializer.Deserialize(json, ReplicaSiteJson.Default.ReplicaSiteEdit) : null;
+    }
+
+    private async Task<ReplicaSiteEdit> WriteAsync(ReplicaSiteEdit? previous, ReplicaSiteEdit next, CancellationToken ct)
+    {
+        await using var conn = await OpenAsync(ct).ConfigureAwait(false);
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = previous is null
+            ? "INSERT OR IGNORE INTO field_replica_site_edits (scope, object_id, edit) VALUES ($scope, $id, $next);"
+            : "UPDATE field_replica_site_edits SET edit = $next WHERE scope = $scope AND object_id = $id AND edit = $previous;";
+        cmd.Parameters.AddWithValue("$scope", scope.StorageKey());
+        cmd.Parameters.AddWithValue("$id", next.ObjectId);
+        cmd.Parameters.AddWithValue("$next", JsonSerializer.Serialize(next, ReplicaSiteJson.Default.ReplicaSiteEdit));
+        if (previous is not null)
+            cmd.Parameters.AddWithValue("$previous", JsonSerializer.Serialize(previous, ReplicaSiteJson.Default.ReplicaSiteEdit));
+        if (await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)
+            throw new InvalidOperationException("The saved replica edit changed. Reopen the site to continue.");
+        return next;
+    }
+}
+
+[JsonSerializable(typeof(ReplicaSiteEdit))]
+[JsonSerializable(typeof(string))]
+internal sealed partial class ReplicaSiteJson : JsonSerializerContext;

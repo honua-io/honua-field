@@ -29,6 +29,7 @@
             <Button x:Name="SyncButton" Text="Sync now" />
             <Button Text="Review conflicts" IsVisible="{Binding HasReviewableConflicts}" Clicked="OnReviewConflicts" />
             <Button AutomationId="SyncDownloadScopeButton" Text="Download scope" Clicked="OnOpenDownloadScope" />
+            <Button x:Name="ReplicaEditorButton" AutomationId="SyncReplicaEditorButton" Text="Edit a replica site" Clicked="OnOpenReplicaEditor" />
             <Button Text="Pull from server" Clicked="OnPull" />
             <Button Text="Resilient paged inbox pull" Clicked="OnOpenPagedInboxPull" />
         </VerticalStackLayout>

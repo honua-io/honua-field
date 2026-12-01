@@ -1,0 +1,118 @@
+// Copyright (c) Honua Geo Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+using Honua.Field.Core.Records;
+using Honua.Field.Core.Sync;
+using Xunit;
+
+namespace Honua.Field.Core.Tests.Sync;
+
+public sealed class ReplicaSiteWorkspaceTests : IDisposable
+{
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"field-replica-{Guid.NewGuid():N}.db");
+    private static readonly OrdinaryReplayScope Worker = new(new("https://first.example", "sites", 3), "operator-a");
+    private readonly Transport _server = new();
+
+    private ReplicaSiteWorkspace Open(OrdinaryReplayScope? scope = null, Func<bool>? matches = null)
+        => new(_path, null, scope ?? Worker, matches ?? (() => true), _server);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Restart_preserves_offline_edit_and_durable_receipt(bool held)
+    {
+        var edit = await Open().OpenSiteAsync(17);
+        Assert.Equal("Alpha", edit.SiteName);
+        Assert.Equal(6, edit.Generation);
+        var saved = await Open().SaveAsync(edit, "Local change");
+        Assert.Equal(saved, await Open().OpenSiteAsync(17));
+        _server.ConflictId = held ? Guid.NewGuid().ToString() : null;
+        var result = await Open().UploadAsync(saved);
+        Assert.Equal(held ? ReplicaSiteState.Held : ReplicaSiteState.Applied, result.State);
+        Assert.Equal(_server.ConflictId, result.ConflictId);
+        Assert.Equal(result, await Open().OpenSiteAsync(17));
+        Assert.Equal(1, _server.Created);
+        Assert.Equal(1, _server.Downloaded);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Open().SaveAsync(result, "Discard receipt"));
+        if (held)
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Open().RefreshAppliedAsync(result));
+        else
+        {
+            var fresh = await Open().RefreshAppliedAsync(result);
+            Assert.Equal(9, fresh.Generation);
+            Assert.Equal(ReplicaSiteState.Ready, fresh.State);
+            Assert.Null(fresh.UploadId);
+            Assert.Equal(result.ReplicaId, fresh.ReplicaId);
+        }
+    }
+
+    [Fact]
+    public async Task Lost_response_retries_frozen_upload_and_stale_pages_cannot_replace_it()
+    {
+        var ready = await Open().OpenSiteAsync(19);
+        var saved = await Open().SaveAsync(ready, "Original edit");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Open().SaveAsync(ready, "Stale page"));
+        _server.ThrowAfterDispatch = true;
+        await Assert.ThrowsAsync<HttpRequestException>(() => Open().UploadAsync(saved));
+        var pending = await Open().OpenSiteAsync(19);
+        Assert.Equal(ReplicaSiteState.Uploading, pending.State);
+        Assert.Equal(saved.UploadId, pending.UploadId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Open().SaveAsync(pending, "Other edit"));
+        _server.ThrowAfterDispatch = false;
+        await Open().UploadAsync(pending);
+        Assert.Equal(new[] { pending, pending }, _server.Uploads);
+    }
+
+    [Fact]
+    public async Task Identical_object_ids_are_isolated_by_account_layer_and_deployment()
+    {
+        var original = await Open().SaveAsync(await Open().OpenSiteAsync(1), "Original local name");
+        foreach (var scope in new[]
+        {
+            Worker with { Principal = "operator-b" },
+            Worker with { Target = Worker.Target with { BaseUrl = "https://second.example" } },
+            Worker with { Target = Worker.Target with { ServiceId = "other" } },
+            Worker with { Target = Worker.Target with { LayerId = 4 } },
+        })
+        {
+            Assert.Equal(ReplicaSiteState.Ready, (await Open(scope).OpenSiteAsync(1)).State);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Open(scope).UploadAsync(original));
+        }
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Open(matches: () => false).OpenSiteAsync(1));
+        Assert.Equal(original, await Open().OpenSiteAsync(1));
+        Assert.Empty(_server.Uploads);
+    }
+
+    private sealed class Transport : IReplicaSiteTransport
+    {
+        public int Created { get; private set; }
+        public int Downloaded { get; private set; }
+        public List<ReplicaSiteEdit> Uploads { get; } = new();
+        public string? ConflictId { get; set; }
+        public bool ThrowAfterDispatch { get; set; }
+        public Task<(string Id, long Generation)> CreateAsync(CancellationToken ct)
+        {
+            Created++;
+            return Task.FromResult((Guid.NewGuid().ToString(), 6L));
+        }
+        public Task<string> DownloadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct)
+        {
+            Downloaded++;
+            return Task.FromResult("Alpha");
+        }
+        public Task<long> CurrentGenerationAsync(ReplicaSiteEdit edit, CancellationToken ct) => Task.FromResult(9L);
+        public Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct)
+        {
+            Uploads.Add(edit);
+            if (ThrowAfterDispatch)
+                throw new HttpRequestException("Receipt lost");
+            return Task.FromResult(ConflictId);
+        }
+    }
+
+    public void Dispose()
+    {
+        foreach (var file in new[] { _path, _path + "-wal", _path + "-shm" })
+            File.Delete(file);
+    }
+}

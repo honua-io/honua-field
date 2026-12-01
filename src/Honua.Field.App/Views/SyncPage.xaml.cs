@@ -23,18 +23,22 @@ public partial class SyncPage : ContentPage
     private readonly OrdinaryRecordReplay _ordinaryReplay;
     private readonly ILogger<SyncCenterViewModel>? _logger;
     private bool _syncRequested;
+    private readonly Func<OrdinaryReplayScope, Task<ReplicaSiteWorkspace>>? _openReplica;
 
     public SyncPage(
         RecordBook book,
         PublishedOutboxReplay publishedReplay,
         OrdinaryRecordReplay ordinaryReplay,
-        ILogger<SyncCenterViewModel>? logger = null)
+        ILogger<SyncCenterViewModel>? logger = null,
+        Func<OrdinaryReplayScope, Task<ReplicaSiteWorkspace>>? openReplica = null)
     {
         _publishedReplay = publishedReplay;
         _book = book ?? throw new ArgumentNullException(nameof(book));
         _ordinaryReplay = ordinaryReplay;
         _logger = logger;
+        _openReplica = openReplica;
         InitializeComponent();
+        ReplicaEditorButton.IsVisible = _openReplica is not null;
     }
 
     protected override async void OnAppearing()
@@ -153,6 +157,25 @@ public partial class SyncPage : ContentPage
         if (BindingContext is SyncCenterViewModel { HasReviewableConflicts: true } vm)
         {
             await Navigation.PushAsync(new ConflictReviewPage(vm.Conflicts.ToList(), _book.SaveAsync));
+        }
+    }
+
+    private async void OnOpenReplicaEditor(object? sender, EventArgs e)
+    {
+        if (_ordinaryReplay.CapturePullScope() is not { } scope || _openReplica is null)
+        {
+            ResultLabel.Text = "Sign in before editing a replica site.";
+            return;
+        }
+        try
+        {
+            var workspace = await _openReplica(scope);
+            if (_ordinaryReplay.MatchesPullScope(scope))
+                await Navigation.PushAsync(new ReplicaSitePage(workspace, () => _ordinaryReplay.MatchesPullScope(scope)));
+        }
+        catch (Exception)
+        {
+            ResultLabel.Text = "The encrypted replica workspace could not be opened.";
         }
     }
 

@@ -62,6 +62,23 @@ class DeviceMetricsTests(unittest.TestCase):
         self.assertEqual([1_100_000_000, 1_650_000_000], result["gestureMonotonicNs"][0])
         self.assertEqual(5.0, result["p95WindowFrameMs"])
 
+    def test_includes_full_duration_of_zero_frame_swipe(self):
+        class StalledDevice(Device):
+            def shell(self, *args):
+                if self.frame == 3 and args[-1] == "framestats":
+                    return "---PROFILEDATA---\nFlags,IntendedVsync,FrameCompleted,\n---PROFILEDATA---"
+                return super().shell(*args)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = capture["sample_gestures"](StalledDevice(), Path(tmp), "pan", (10, 20), (60, 50))
+        self.assertEqual([4, 4, 0, 4, 4, 4], result["framesPerGesture"])
+        self.assertAlmostEqual(20 / 3.3, result["windowFramesPerSecond"])
+
+    def test_rejects_missing_and_malformed_profile(self):
+        for dump in ("", "---PROFILEDATA---", "---PROFILEDATA---\nFlags,OtherColumn\n---PROFILEDATA---"):
+            with self.subTest(dump=dump), self.assertRaises(RuntimeError):
+                capture["frame_timings"](dump)
+
     def test_only_counts_process_memory_with_evidence_of_field_ownership(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = capture["webview_processes"](Device(), Path(tmp))

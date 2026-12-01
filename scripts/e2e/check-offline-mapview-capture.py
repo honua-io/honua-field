@@ -76,8 +76,13 @@ def move(device, before, density, pan=(0, 0)):
 
 def frame_timings(timing):
     frames = {}
-    for block in timing.split("---PROFILEDATA---")[1::2]:
-        for row in csv.DictReader(block.strip().splitlines()):
+    blocks = timing.split("---PROFILEDATA---")
+    check(len(blocks) > 1 and len(blocks) % 2 == 1, "Missing Android gfxinfo profile data")
+    for block in blocks[1::2]:
+        rows = csv.DictReader(block.strip().splitlines())
+        check({"Flags", "IntendedVsync", "FrameCompleted"}.issubset(rows.fieldnames or []),
+              "Malformed Android gfxinfo profile header")
+        for row in rows:
             if row.get("Flags") == "0":
                 start, end = int(row["IntendedVsync"]), int(row["FrameCompleted"])
                 if 0 < start < end < 2**63-1:
@@ -108,7 +113,6 @@ def sample_gestures(device, directory, name, a, b):
         timing = device.shell("dumpsys", "gfxinfo", PACKAGE, "framestats")
         (directory / f"{name}-{index}-framestats.txt").write_text(timing)
         frames = frame_timings(timing)
-        check(bool(frames), f"Android did not report gfxinfo frame timestamps for {name} gesture {index}")
         active = [(start, end) for start, end in frames.items() if begin_ns <= start < end_ns]
         counts.append(len(active))
         windows.append([begin_ns, end_ns])

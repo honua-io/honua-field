@@ -22,13 +22,21 @@ public sealed class SdkReplicaSiteTransport(Func<HttpClient> openHttp, GeoServic
         return (result.ReplicaId, result.ServerGen);
     }
 
-    public async Task<string> DownloadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct)
+    public async Task<(string SiteName, long Generation)> DownloadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct)
     {
         using var http = openHttp();
-        var result = await new ReplicaSyncClient(http).SynchronizeReplicaAsync(target.ServiceId, edit.ReplicaId,
-            edit.Generation, "download", ct).ConfigureAwait(false);
-        if (result.ExceededTransferLimit)
-            throw new InvalidOperationException("The server returned an incomplete replica download.");
+        var replicas = new ReplicaSyncClient(http);
+        var generation = edit.Generation;
+        while (true)
+        {
+            var page = await replicas.SynchronizeReplicaAsync(target.ServiceId, edit.ReplicaId,
+                generation, "download", ct).ConfigureAwait(false);
+            if (page.ServerGen < generation || (page.ExceededTransferLimit && page.ServerGen == generation))
+                throw new InvalidOperationException("The server returned an invalid replica download generation.");
+            generation = page.ServerGen;
+            if (!page.ExceededTransferLimit)
+                break;
+        }
         var features = new HonuaFeatureServerClient(http,
             new HonuaFeatureServerClientOptions { RootAddress = new Uri(target.BaseUrl, UriKind.Absolute) });
         var feature = await features.GetFeatureAsync(target.ServiceId, target.LayerId, edit.ObjectId,
@@ -38,17 +46,7 @@ public sealed class SdkReplicaSiteTransport(Func<HttpClient> openHttp, GeoServic
             || !attributes.TryGetValue("site_name", out var name)
             || name.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
             throw new InvalidOperationException("This layer must contain the selected object with a text site_name field.");
-        return name.GetString() ?? string.Empty;
-    }
-
-    public async Task<long> CurrentGenerationAsync(ReplicaSiteEdit edit, CancellationToken ct)
-    {
-        using var http = openHttp();
-        var result = await new ReplicaSyncClient(http).SynchronizeReplicaAsync(target.ServiceId, edit.ReplicaId,
-            "download", ct).ConfigureAwait(false);
-        if (result.ExceededTransferLimit)
-            throw new InvalidOperationException("The server returned an incomplete replica download.");
-        return result.ServerGen;
+        return (name.GetString() ?? string.Empty, generation);
     }
 
     public async Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct)

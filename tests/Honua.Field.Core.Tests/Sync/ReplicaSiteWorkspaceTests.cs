@@ -10,11 +10,12 @@ namespace Honua.Field.Core.Tests.Sync;
 public sealed class ReplicaSiteWorkspaceTests : IDisposable
 {
     private readonly string _path = Path.Combine(Path.GetTempPath(), $"field-replica-{Guid.NewGuid():N}.db");
+    private readonly string _encryptionKey = Guid.NewGuid().ToString("N");
     private static readonly OrdinaryReplayScope Worker = new(new("https://first.example", "sites", 3), "operator-a");
     private readonly Transport _server = new();
 
     private ReplicaSiteWorkspace Open(OrdinaryReplayScope? scope = null, Func<bool>? matches = null)
-        => new(_path, null, scope ?? Worker, matches ?? (() => true), _server);
+        => new(_path, _encryptionKey, scope ?? Worker, matches ?? (() => true), _server);
 
     [Theory]
     [InlineData(false)]
@@ -38,6 +39,7 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
             await Assert.ThrowsAsync<InvalidOperationException>(() => Open().RefreshAppliedAsync(result));
         else
         {
+            _server.Generation = 9;
             var fresh = await Open().RefreshAppliedAsync(result);
             Assert.Equal(9, fresh.Generation);
             Assert.Equal(ReplicaSiteState.Ready, fresh.State);
@@ -85,6 +87,7 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
 
     private sealed class Transport : IReplicaSiteTransport
     {
+        public long Generation { get; set; } = 6;
         public int Created { get; private set; }
         public int Downloaded { get; private set; }
         public List<ReplicaSiteEdit> Uploads { get; } = new();
@@ -95,12 +98,11 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
             Created++;
             return Task.FromResult((Guid.NewGuid().ToString(), 6L));
         }
-        public Task<string> DownloadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct)
+        public Task<(string SiteName, long Generation)> DownloadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct)
         {
             Downloaded++;
-            return Task.FromResult("Alpha");
+            return Task.FromResult(("Alpha", Generation));
         }
-        public Task<long> CurrentGenerationAsync(ReplicaSiteEdit edit, CancellationToken ct) => Task.FromResult(9L);
         public Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct)
         {
             Uploads.Add(edit);

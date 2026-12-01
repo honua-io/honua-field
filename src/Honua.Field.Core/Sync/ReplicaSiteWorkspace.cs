@@ -21,8 +21,7 @@ public sealed record ReplicaSiteEdit(
 public interface IReplicaSiteTransport
 {
     Task<(string Id, long Generation)> CreateAsync(CancellationToken ct);
-    Task<string> DownloadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct);
-    Task<long> CurrentGenerationAsync(ReplicaSiteEdit edit, CancellationToken ct);
+    Task<(string SiteName, long Generation)> DownloadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct);
     Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct);
 }
 
@@ -65,8 +64,11 @@ public sealed class ReplicaSiteWorkspace(
             if (edit.State == ReplicaSiteState.Downloading)
             {
                 EnsureScope();
-                var name = await transport.DownloadSiteAsync(edit, ct).ConfigureAwait(false);
-                edit = await WriteAsync(edit, edit with { State = ReplicaSiteState.Ready, SiteName = name }, ct).ConfigureAwait(false);
+                var site = await transport.DownloadSiteAsync(edit, ct).ConfigureAwait(false);
+                edit = await WriteAsync(edit, edit with
+                {
+                    State = ReplicaSiteState.Ready, SiteName = site.SiteName, Generation = site.Generation,
+                }, ct).ConfigureAwait(false);
             }
             EnsureScope();
             return edit;
@@ -114,9 +116,7 @@ public sealed class ReplicaSiteWorkspace(
         EnsureScope();
         if (edit.State != ReplicaSiteState.Applied || await ReadAsync(edit.ObjectId, ct).ConfigureAwait(false) != edit)
             throw new InvalidOperationException("Reopen the applied edit before refreshing.");
-        var generation = await transport.CurrentGenerationAsync(edit, ct).ConfigureAwait(false);
-        EnsureScope();
-        await WriteAsync(edit, edit with { Generation = generation, State = ReplicaSiteState.Downloading,
+        await WriteAsync(edit, edit with { State = ReplicaSiteState.Downloading,
             SiteName = null, UploadId = null, ConflictId = null }, ct).ConfigureAwait(false);
         return await OpenSiteAsync(edit.ObjectId, ct).ConfigureAwait(false);
     }

@@ -28,13 +28,29 @@ public sealed class SdkReplicaSiteTransportTests
             await Assert.ThrowsAsync<InvalidOperationException>(() => transport.DownloadSiteAsync(edit, default));
             return;
         }
-        Assert.Equal("Water station", await transport.DownloadSiteAsync(edit, default));
+        Assert.Equal(("Water station", 12L), await transport.DownloadSiteAsync(edit, default));
+        Assert.Equal(new[] { "6", "9" }, connection.RequestedGenerations);
         var upload = edit with { State = ReplicaSiteState.Uploading, UploadId = "durable-upload", SiteName = "Pump" };
         Assert.Equal("held-receipt", await transport.UploadSiteAsync(upload, default));
     }
 
-    private sealed class WorkerHandler(long returnedId) : HttpMessageHandler
+    [Theory]
+    [InlineData(6, true)]
+    [InlineData(5, false)]
+    public async Task Refuses_non_advancing_or_regressing_replica_windows(long generation, bool incomplete)
     {
+        var connection = new WorkerHandler(41, generation, incomplete);
+        HttpClient OpenHttp() => new(connection, disposeHandler: false) { BaseAddress = new Uri("https://field.example/") };
+        var transport = new SdkReplicaSiteTransport(OpenHttp, new("https://field.example", "water", 9));
+        var edit = new ReplicaSiteEdit(41, "r1", 6, ReplicaSiteState.Downloading);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transport.DownloadSiteAsync(edit, default));
+        Assert.Equal(new[] { "6" }, connection.RequestedGenerations);
+    }
+
+    private sealed class WorkerHandler(long returnedId, long firstGeneration = 9, bool firstPageIncomplete = true) : HttpMessageHandler
+    {
+        public List<string> RequestedGenerations { get; } = new();
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var uri = request.RequestUri!;
@@ -67,7 +83,14 @@ public sealed class SdkReplicaSiteTransportTests
                 else
                 {
                     Assert.Equal("download", parameters["syncDirection"]);
-                    json = """{"serverGen":6}""";
+                    var generation = parameters["replicaServerGen"]!;
+                    RequestedGenerations.Add(generation);
+                    json = generation switch
+                    {
+                        "6" => $$"""{"serverGen":{{firstGeneration}},"exceededTransferLimit":{{(firstPageIncomplete ? "true" : "false")}}}""",
+                        "9" => """{"serverGen":12}""",
+                        _ => throw new InvalidOperationException("Unexpected generation window."),
+                    };
                 }
             }
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };

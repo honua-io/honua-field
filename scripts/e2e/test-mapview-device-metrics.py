@@ -61,6 +61,32 @@ class Device:
 
 
 class DeviceMetricsTests(unittest.TestCase):
+    def test_standalone_retains_primary_failure_when_final_screenshot_fails(self):
+        def adb(command, **kwargs):
+            args = command[3:]
+            if args == ["shell", "getprop", "ro.kernel.qemu"]:
+                return b"1"
+            if args[:3] == ["shell", "cmd", "connectivity"]:
+                raise subprocess.CalledProcessError(31, command, stderr=b"offline denied")
+            if args == ["exec-out", "screencap", "-p"]:
+                raise subprocess.TimeoutExpired(command, 120, stderr=b"screenshot unavailable")
+            return b""
+
+        script = str(Path(__file__).with_name("run-installed-android-basemap.py"))
+        with tempfile.TemporaryDirectory() as scratch:
+            report = Path(scratch)
+            apk = report / "test.apk"
+            apk.write_bytes(b"fixture")
+            argv = [script, "--previous", str(apk), "--candidate", str(apk), "--report", scratch, "--profile", "test"]
+            with (patch("sys.argv", argv), patch("subprocess.check_output", side_effect=adb),
+                  patch("sys.stderr", new_callable=io.StringIO) as stderr, self.assertRaises(SystemExit) as failure):
+                runpy.run_path(script, run_name="__main__")
+            evidence = json.loads((report / "results.json").read_text())
+            self.assertIn("offline denied", str(failure.exception))
+            self.assertIn("offline denied", evidence["error"])
+            self.assertIn("screenshot unavailable", stderr.getvalue())
+            self.assertIn("screenshot unavailable", evidence["screenshotError"])
+
     def test_standalone_reports_nonzero_pipeline_and_partial_utf8(self):
         device = Mock()
         device.shell.side_effect = [

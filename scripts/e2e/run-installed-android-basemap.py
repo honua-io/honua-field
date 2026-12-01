@@ -14,6 +14,7 @@ import shlex
 import sqlite3
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -304,9 +305,19 @@ def main():
     try:
         evidence["legacyUpgrade"] = test_upgrade(device, args)
         evidence["download"] = test_download(device, args)
+    except Exception as error:
+        evidence["error"] = error_detail(error)
+        raise
     finally:
-        (args.report / "results.json").write_text(json.dumps(evidence, indent=2) + "\n")
-        (args.report / "last-screen.png").write_bytes(device.adb("exec-out", "screencap", "-p"))
+        try:
+            (args.report / "last-screen.png").write_bytes(device.adb("exec-out", "screencap", "-p"))
+        except (subprocess.SubprocessError, OSError) as error:
+            evidence["screenshotError"] = error_detail(error)
+            if "error" not in evidence:
+                raise
+            print(f"Final screenshot failed: {evidence['screenshotError']}", file=sys.stderr)
+        finally:
+            (args.report / "results.json").write_text(json.dumps(evidence, indent=2) + "\n")
     print(json.dumps(evidence, indent=2))
 
 

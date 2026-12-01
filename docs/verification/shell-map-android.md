@@ -32,7 +32,7 @@ native-shell startup were outside this comparison.
 | Other adoption gate | Installed result |
 | --- | --- |
 | Pan at ≥30 fps with 50,000 local points | The SQLite fixture reached 50,000. The map timed out waiting for its initial style before installing the points layer. No qualifying FPS sample. |
-| Visible offline vector tile in <300 ms | A representative 2.03 GB archive was verified on the emulator. No archive-backed visible-frame marker was recorded. |
+| Visible offline vector tile in <300 ms | One selection of the 2.03 GB archive reached its first MapLibre render event with archive features in **1,425.7 ms** (754 features in the viewport). The next animation-frame callback occurred at 1,437.1 ms. |
 | Native shutter to persisted outbox in <2 s | Five installed camera captures took 9.251, 8.138, 10.163, 8.700 and 10.030 s. Median **9.251 s**. Each added one pending inspection. |
 | Reachable, labelled fields using TalkBack focus | TalkBack 14.2.0.618048417 and a passive focus observer were bound, and touch exploration was enabled. Thirty injected gestures yielded no app field-focus events. Android recorded a 5,033 ms input-dispatch timeout in the app. Field reachability and labels remain unverified. |
 | Browser inspection and hosted iOS build | The same Razor screens passed the browser inspection journey and the iOS simulator build. [Throwaway spike](https://github.com/honua-io/honua-field/pull/171) · [iOS build](https://github.com/honua-io/honua-field/actions/runs/43545399915/job/132295431767) |
@@ -61,6 +61,10 @@ The local PMTiles v3 vector archive contains 2,191,093 addressed tiles at
 zooms 0–15. `go-pmtiles` 1.31.2 extracted the 2026-11-30 Protomaps build within
 longitude/latitude bounds `-125,37,-113,49`. The archive header selects
 Portland, Oregon (−122.67°, 45.52°, zoom 11). The host and device copies had
-the same SHA-256 and length recorded in the results file. The basemap includes
+the same SHA-256 and length recorded in the results file. For the archive
+trial, the WebView file input selected an app-private copy while the device
+was offline. Timing began at file selection and ended at the first render
+event with a completed tile read and a rendered archive feature in the
+viewport. The probe observes MapLibre and does not measure display scanout. The basemap includes
 OpenStreetMap data under ODbL and public-domain Natural Earth data.
 [Protomaps downloads](https://docs.protomaps.com/basemaps/downloads) · [OpenStreetMap licence](https://www.openstreetmap.org/copyright) · [Natural Earth terms](https://www.naturalearthdata.com/about/terms-of-use/)

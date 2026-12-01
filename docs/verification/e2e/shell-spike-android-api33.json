@@ -14,7 +14,10 @@
     "sizeBytes": 2032001232,
     "sha256": "e705ddb2ed7254034c9634582261e4ee47f924085294207eeceb9e0a01075b88",
     "addressedTiles": 2191093,
-    "firstVisibleTileMs": null
+    "firstVisibleTileMs": 1425.7,
+    "nextAnimationFrameMs": 1437.1,
+    "renderedFeaturesInViewport": 754,
+    "samples": 1
   },
   "coldStarts": [
     {

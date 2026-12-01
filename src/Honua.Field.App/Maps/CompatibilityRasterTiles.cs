@@ -79,6 +79,12 @@ public sealed class CompatibilityRasterTiles(FieldBasemapTiles tiles) : IDisposa
     private bool TryDecodeInto(string key, byte[] bytes) =>
         Decode(bytes) is { } image && _cache.TrySet(key, image);
 
+    internal static bool CanDecode(byte[] bytes)
+    {
+        using var image = Decode(bytes);
+        return image is not null;
+    }
+
     private static IImage? Decode(byte[] bytes)
     {
         try

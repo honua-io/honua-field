@@ -14,7 +14,11 @@ public sealed class FieldBasemapTiles : IDisposable
     private readonly HttpClient _http;
     private readonly HttpClient _offlineHttp;
     private readonly BasemapTileCache _disk;
-    private readonly RasterTileValidator _validator = new();
+#if HONUA_FIELD_MAPVIEW
+    private readonly Func<byte[], bool> _acceptRaster = new RasterTileValidator().Accept;
+#else
+    private readonly Func<byte[], bool> _acceptRaster = CompatibilityRasterTiles.CanDecode;
+#endif
     private readonly string _template;
     private readonly SemaphoreSlim _gate = new(6); // be polite to the tile server
     private volatile bool _disposed;
@@ -44,7 +48,7 @@ public sealed class FieldBasemapTiles : IDisposable
     }
 
     internal Task<byte[]?> ReadVisibleTileAsync(TileCoordinate tile, CancellationToken ct) =>
-        ReadVisibleTileAsync(tile, _validator.Accept, ct);
+        ReadVisibleTileAsync(tile, _acceptRaster, ct);
 
     internal async Task<byte[]?> ReadVisibleTileAsync(TileCoordinate tile, Func<byte[], bool> accept, CancellationToken ct)
     {
@@ -122,7 +126,7 @@ public sealed class FieldBasemapTiles : IDisposable
     {
         try
         {
-            if (await _disk.TryReadAsync(tile, _validator.Accept, cancellationToken).ConfigureAwait(false))
+            if (await _disk.TryReadAsync(tile, _acceptRaster, cancellationToken).ConfigureAwait(false))
             {
                 return true;
             }
@@ -136,7 +140,7 @@ public sealed class FieldBasemapTiles : IDisposable
             try
             {
                 var bytes = await DownloadAsync(_offlineHttp, tile.Zoom, tile.X, tile.Y, cancellationToken).ConfigureAwait(false);
-                return bytes is not null && _validator.Accept(bytes)
+                return bytes is not null && _acceptRaster(bytes)
                     && await _disk.TryWriteAsync(tile, bytes, cancellationToken).ConfigureAwait(false);
             }
             finally

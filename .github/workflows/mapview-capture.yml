@@ -76,8 +76,8 @@ jobs:
             sha=$CONFIGURED_SHA
             run=$CONFIGURED_RUN
           else
-            sha=78072c7282891781c0a21177bf2a3bcaad5064c2
-            run=46697068985
+            sha=7d769e695f8172dce94574575c0de5d843ad9f12
+            run=46705060426
           fi
           if [[ ! "$sha" =~ ^[0-9a-f]{40}$ || ! "$run" =~ ^[0-9]+$ ]]; then
             echo "::error::Provide the Mobile CI numeric run ID and its full 40-character commit SHA together."

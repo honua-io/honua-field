@@ -12,6 +12,7 @@ import re
 import runpy
 import subprocess
 import uuid
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 here = Path(__file__).parent
@@ -233,9 +234,12 @@ def exercise(device, apk, directory, candidate, result):
         result["error"] = str(error)
         try:
             geometry["snapshot"](device, directory, "failure")
+            device.shell("rm", "-f", device.xml_path)
             device.shell("uiautomator", "dump", device.xml_path)
-            (directory / "failure.xml").write_bytes(device.adb("exec-out", "cat", device.xml_path))
-        except (OSError, RuntimeError, subprocess.SubprocessError) as diagnostic_error:
+            hierarchy = device.adb("exec-out", "cat", device.xml_path)
+            check(ET.fromstring(hierarchy).tag == "hierarchy", "Failure dump did not contain an Android UI hierarchy")
+            (directory / "failure.xml").write_bytes(hierarchy)
+        except (OSError, RuntimeError, subprocess.SubprocessError, ET.ParseError) as diagnostic_error:
             result["diagnosticError"] = str(diagnostic_error)
         raise
     finally:

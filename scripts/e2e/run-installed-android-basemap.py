@@ -53,10 +53,9 @@ def error_detail(error):
     if isinstance(error, (subprocess.CalledProcessError, subprocess.TimeoutExpired)):
         for label, stream in (("stdout", error.stdout), ("stderr", error.stderr)):
             if stream:
-                try:
-                    excerpt = stream[:4096].decode() if isinstance(stream, bytes) else stream[:4096]
-                except UnicodeDecodeError:
-                    excerpt = f"<binary data, {len(stream)} bytes>"
+                excerpt = stream[:4096]
+                if isinstance(excerpt, bytes):
+                    excerpt = excerpt.decode(errors="backslashreplace")
                 detail += f" {label}={excerpt!r}"
     return detail
 
@@ -312,4 +311,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        raise SystemExit(error_detail(error)) from error

@@ -61,6 +61,20 @@ class Device:
 
 
 class DeviceMetricsTests(unittest.TestCase):
+    def test_standalone_reports_nonzero_pipeline_and_partial_utf8(self):
+        device = Mock()
+        device.shell.side_effect = [
+            subprocess.CalledProcessError(23, ["adb", "shell"], output=b"copy\xff", stderr=b"x" * 4095 + "é".encode()),
+            "",
+        ]
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            capture["basemap"]["write_private"](device, "cat > fixture", b"fixture")
+        detail = capture["basemap"]["error_detail"](failure.exception)
+        self.assertIn("exit status 23", detail)
+        self.assertIn(r"copy\\xff", detail)
+        self.assertIn("x" * 4095 + r"\\xc3", detail)
+        self.assertEqual(("rm", "-f"), device.shell.call_args.args[:2])
+
     def test_staging_reports_original_timeout_and_remote_cleanup_failure(self):
         device = Mock()
         stalled = subprocess.TimeoutExpired(["adb", "push"], 120, output=b"copying", stderr=b"device offline")

@@ -83,10 +83,12 @@ def frame_timings(timing):
         check({"Flags", "IntendedVsync", "FrameCompleted"}.issubset(rows.fieldnames or []),
               "Malformed Android gfxinfo profile header")
         for row in rows:
-            if row.get("Flags") == "0":
-                start, end = int(row["IntendedVsync"]), int(row["FrameCompleted"])
-                if 0 < start < end < 2**63-1:
-                    frames[start] = max(end, frames.get(start, end))
+            try:
+                flags, start, end = (int(row[key]) for key in ("Flags", "IntendedVsync", "FrameCompleted"))
+            except (TypeError, ValueError) as error:
+                raise RuntimeError(f"Malformed Android gfxinfo row {rows.line_num}") from error
+            if flags == 0 and 0 < start < end < 2**63-1:
+                frames[start] = max(end, frames.get(start, end))
     return frames
 
 

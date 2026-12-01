@@ -75,7 +75,10 @@ class DeviceMetricsTests(unittest.TestCase):
         self.assertAlmostEqual(20 / 3.3, result["windowFramesPerSecond"])
 
     def test_rejects_missing_and_malformed_profile(self):
-        for dump in ("", "---PROFILEDATA---", "---PROFILEDATA---\nFlags,OtherColumn\n---PROFILEDATA---"):
+        invalid_rows = ("garbled", "0,,", "0,123,no-timestamp", "1,malformed,215")
+        profile = "---PROFILEDATA---\nFlags,IntendedVsync,FrameCompleted,\n{}\n---PROFILEDATA---"
+        for dump in ("", "---PROFILEDATA---", "---PROFILEDATA---\nFlags,OtherColumn\n---PROFILEDATA---",
+                     *(profile.format(row) for row in invalid_rows)):
             with self.subTest(dump=dump), self.assertRaises(RuntimeError):
                 capture["frame_timings"](dump)
 

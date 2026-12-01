@@ -120,6 +120,23 @@ public sealed class ScopedLayerDownloadTests : IDisposable
     }
 
     [Fact]
+    public async Task Both_pulls_display_and_cache_the_first_eligible_row_for_a_repeated_page_id()
+    {
+        var download = await Store().OpenDownloadAsync(_alice);
+        Task<InboxPage> Fetch(int offset, CancellationToken ct) => Final(Feature(7, 10, 20), Feature(7, 11, 21));
+        var full = await download.PullAsync(Fetch, default);
+        Assert.Equal(10, Assert.Single(full.Records).Record.Location!.Latitude);
+        Assert.Equal(10, Assert.Single(await download.ReadFeaturesAsync()).Latitude);
+
+        var form = new FormDefinition { FormId = "sites", Name = "Sites" };
+        var paged = await new PagedInboxPull(download).PullAllAsync(form, new Dictionary<long, FieldRecord>(),
+            (offset, ct) => download.FetchPageAsync(offset, Fetch, ct));
+        Assert.Equal(1, paged.Cursor.PulledCount);
+        Assert.Equal(10, Assert.Single(paged.NewRecords).Server.Location!.Latitude);
+        Assert.Equal(10, Assert.Single(await (await Store().OpenDownloadAsync(_alice)).ReadFeaturesAsync()).Latitude);
+    }
+
+    [Fact]
     public async Task Failed_and_stale_refreshes_cannot_replace_the_saved_snapshot()
     {
         var current = await Store().OpenDownloadAsync(_alice);

@@ -53,13 +53,15 @@ public sealed class ScopedLayerDownload : IInboxPullProgressStore
         var selection = Selection;
         var revision = _revision;
         var offset = 0;
-        var features = new List<PulledRecord>();
+        var byObjectId = new Dictionary<long, PulledRecord>();
         for (var index = 0; index < 10_000; index++)
         {
             var page = await FetchAsync(selection, offset, fetch, ct);
-            features.AddRange(page.Records);
+            foreach (var feature in page.Records)
+                byObjectId[feature.ObjectId] = feature;
             if (!page.HasMore)
             {
+                var features = byObjectId.Values.ToArray();
                 _revision = await _store.WriteDownloadAsync(selection, revision, features, InboxPullCursor.Start, true, false, ct);
                 _cursor = InboxPullCursor.Start;
                 return new FeatureQueryResult(true, features, null);
@@ -88,7 +90,9 @@ public sealed class ScopedLayerDownload : IInboxPullProgressStore
             throw new InvalidOperationException("The server did not advance the download cursor.");
         // Test the precise areas too. The server envelope can cover gaps between areas.
         var otherRules = new SelectiveSyncFilter(new SelectiveSyncPlan([selection with { Areas = [] }]), selection.LayerKey);
-        return page with { Records = page.Records.Where(row => otherRules.IncludesPulled(row) && InArea(row, selection)).ToArray() };
+        var records = page.Records.Where(row => otherRules.IncludesPulled(row) && InArea(row, selection))
+            .DistinctBy(row => row.ObjectId).ToArray();
+        return page with { Records = records };
     }
 
     private static bool InArea(PulledRecord row, LayerSyncScope selection) => selection.Areas.Count == 0 || selection.Areas.Any(area =>

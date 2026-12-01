@@ -48,6 +48,8 @@ class Device:
 """
         if args[:3] == ("dumpsys", "meminfo", "-s") and args[3] in {"250", "251"}:
             return "TOTAL PSS: 1,234"
+        if args == ("dumpsys", "meminfo"):
+            return ""
         raise AssertionError(args)
 
 
@@ -101,6 +103,23 @@ class DeviceMetricsTests(unittest.TestCase):
             result = capture["webview_processes"](EmptyDevice(), Path(tmp))
         self.assertEqual([], result["processes"])
         self.assertEqual(2, len(result["attributionLimits"]))
+
+    def test_isolated_process_falls_back_to_its_own_pss_only(self):
+        class IsolatedDevice(Device):
+            def shell(self, *args):
+                if args == ("dumpsys", "meminfo"):
+                    return ("Total RSS by process:\n 9,999K: com.android.webview:sandboxed_process0 (pid 250)\n\n"
+                            "Total PSS by process:\n 6,789K: com.android.webview:sandboxed_process0:service (pid 250)\n"
+                            " 7,000K: unrelated.app (pid 251)\n"
+                            " 4,000K: com.android.webview:sandboxed_process1 (pid 350)\n\n"
+                            "Total PSS by OOM adjustment:\n 8,888K: com.android.webview:sandboxed_process0 (pid 250)\n")
+                if args[:3] == ("dumpsys", "meminfo", "-s"):
+                    return "Applications Memory Usage (in Kilobytes):"
+                return super().shell(*args)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = capture["webview_processes"](IsolatedDevice(), Path(tmp))
+        self.assertEqual([6789, None, None], [entry["pssKiB"] for entry in result["processes"]])
 
 
 if __name__ == "__main__":

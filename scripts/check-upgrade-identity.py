@@ -50,14 +50,15 @@ def check_source():
     stable_values = {
         APP / "Platforms/Android/MainActivity.cs": [f'Name = "{ANDROID_LAUNCHER}"'],
         APP / "Platforms/Windows/app.manifest": ['name="Honua.Collect.App.WinUI.app"'],
-        APP / "MauiProgram.cs": ['"collect-records.db"', '"collect-audit.db"'],
+        APP / "MauiProgram.cs": [
+            '"collect-records.db"', '"collect-audit.db"', 'Path.Combine(FileSystem.AppDataDirectory, "tiles")',
+        ],
         APP / "Capture/CaptureFiles.cs": ['"media"'],
         APP / "Services/DbKeyProvider.cs": ['"collect_db_key"'],
         APP / "Services/SecureStorageSessionPersistence.cs": ['"collect_auth_session"'],
         APP / "Services/PreferencesInboxPullProgressStore.cs": ['"honua_collect_inbox_pull:'],
         APP / "Services/AppSettings.cs": ['"appsettings.local.json"'],
         APP / "Views/FormPage.xaml.cs": ['"anthropic_api_key"'],
-        APP / "Views/GeometryCapturePage.xaml.cs": ['"tiles"'],
         ROOT / "src/Honua.Field.Core/Storage/SqliteRecordStore.cs": ['"collect_records"'],
     }
     for path, values in stable_values.items():

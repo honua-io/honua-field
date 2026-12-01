@@ -139,6 +139,12 @@ def total_pss(memory):
 def webview_processes(device, directory):
     processes = device.shell("ps", "-A", "-o", "PID,PPID,NAME,ARGS")
     services = device.shell("dumpsys", "activity", "services")
+    memory = device.shell("dumpsys", "meminfo")
+    (directory / "device-meminfo.txt").write_text(memory)
+    # Isolated WebView processes can omit their per-PID App Summary on Android 13.
+    pss_section = memory.partition("Total PSS by process:\n")[2].partition("\n\n")[0]
+    pss_by_pid = {pid: (name, int(kib.replace(",", ""))) for kib, name, pid in re.findall(
+        r"(?m)^\s*([\d,]+)K:\s+([^\n]+?) \(pid (\d+)(?: / [^)]*)?\)$", pss_section)}
     (directory / "processes.txt").write_text(processes)
     (directory / "activity-services.txt").write_text(services)
     rows = [parts for line in processes.splitlines() if len(parts := line.split(None, 3)) >= 3 and parts[0].isdigit()]
@@ -165,11 +171,14 @@ def webview_processes(device, directory):
         entry = {"pid": int(pid), "name": name, "role": role, "attribution": reason, "pssKiB": None}
         if reason:
             try:
-                memory = device.shell("dumpsys", "meminfo", "-s", pid)
-                (directory / f"meminfo-{pid}.txt").write_text(memory)
-                entry["pssKiB"] = total_pss(memory)
+                summary = device.shell("dumpsys", "meminfo", "-s", pid)
+                (directory / f"meminfo-{pid}.txt").write_text(summary)
+                entry["pssKiB"] = total_pss(summary)
             except subprocess.CalledProcessError:
                 pass  # A renderer can exit between process and memory snapshots.
+            aggregate = pss_by_pid.get(pid)
+            if entry["pssKiB"] is None and aggregate and aggregate[0].startswith(name):
+                entry["pssKiB"] = aggregate[1]  # ps may truncate a long WebView process name.
         evidence.append(entry)
     notes = [f"No separately attributable {role} PSS exposed by Android."
              for role in ("renderer", "gpu") if not any(x["role"] == role and x["pssKiB"] is not None for x in evidence)]
@@ -188,8 +197,6 @@ def performance(device, directory, vertex, density, pan):
     drag_frames = sample_gestures(device, directory, "vertex", a, b)
     memory = device.shell("dumpsys", "meminfo", "-s", PACKAGE)
     (directory / "app-meminfo.txt").write_text(memory)
-    # Include all processes so the separate WebView renderer is visible on a dedicated device.
-    (directory / "device-meminfo.txt").write_text(device.shell("dumpsys", "meminfo"))
     pss = total_pss(memory)
     check(pss is not None, "Android did not report total app PSS")
     return {"pan": pan_frames, "vertexDrag": drag_frames, "appProcessPssKiB": pss,

@@ -84,28 +84,55 @@ def check_android_camera_visibility(aapt2, apk):
     )
 
 
-def check_android(args):
+def check_android(args, previous_apk):
     result = badging(args.aapt2, args.apk)
     package = re.search(r"^package: name='([^']+)' versionCode='(\d+)'", result, re.M)
     require(package and package[1] == APP_ID, "Built Android application ID changed")
     require(f"application-label:'{APP_TITLE}'" in result, "Built Android launcher title changed")
     require(f"launchable-activity: name='{ANDROID_LAUNCHER}'" in result, "Built Android launcher component changed")
     check_android_camera_visibility(args.aapt2, args.apk)
-    prior_version = LEGACY_VERSION
-    if args.previous_apk:
-        prior = re.search(
-            r"^package: name='([^']+)' versionCode='(\d+)'",
-            badging(args.aapt2, args.previous_apk),
-            re.M,
-        )
-        require(prior and prior[1] == APP_ID, "Previous APK has a different application ID")
-        prior_version = int(prior[2])
-        require(
-            signing_certificates(args.apksigner, args.apk)
-            == signing_certificates(args.apksigner, args.previous_apk),
-            "APK signing certificates differ",
-        )
+    if previous_apk is None:
+        require(int(package[2]) > LEGACY_VERSION, "Built Android upgrade version must increase")
+        return
+    prior = re.search(
+        r"^package: name='([^']+)' versionCode='(\d+)'",
+        badging(args.aapt2, previous_apk),
+        re.M,
+    )
+    require(prior and prior[1] == APP_ID, "Previous APK has a different application ID")
+    prior_version = int(prior[2])
+    certificates = signing_certificates(args.apksigner, args.apk)
+    require(certificates == signing_certificates(args.apksigner, previous_apk), "APK signing certificates differ")
     require(int(package[2]) > prior_version, "Built Android upgrade version must increase")
+    if args.android_report:
+        return {
+            "check": "installed-apk-preflight",
+            "package": APP_ID,
+            "signingCertificateSha256": sorted(certificates),
+            "installed": {"versionCode": prior_version, "apkSha256": file_sha256(previous_apk)},
+            "candidate": {"versionCode": int(package[2]), "apkSha256": file_sha256(args.apk)},
+        }
+
+
+def file_sha256(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def check_installed_android(args):
+    adb = [args.adb, "-s", args.android_serial]
+    output = subprocess.check_output([*adb, "shell", "pm", "path", APP_ID], text=True)
+    paths = output.splitlines()
+    require(paths, f"No installed Android baseline for {APP_ID}")
+    require(len(paths) == 1 and re.fullmatch(r"package:/[^\r\n]+/base\.apk", paths[0]),
+            "Expected one installed base.apk for a standalone APK upgrade; check the original distribution")
+    with tempfile.TemporaryDirectory(prefix="field-apk-") as directory:
+        installed = Path(directory) / "base.apk"
+        subprocess.run([*adb, "pull", paths[0].removeprefix("package:"), str(installed)],
+                       check=True, stdout=subprocess.DEVNULL)
+        report = check_android(args, installed)
+    with args.android_report.open("x", encoding="utf-8") as stream:
+        stream.write(json.dumps(report, indent=2) + "\n")
 
 
 def inspect_ipa(ipa, device_udid):
@@ -144,15 +171,13 @@ def inspect_ipa(ipa, device_udid):
         require(profile["ExpirationDate"] > datetime.now(timezone.utc).replace(tzinfo=None), "Provisioning profile expired")
         require(device_udid.casefold() in {device.casefold() for device in profile.get("ProvisionedDevices", [])},
                 "Provisioning profile does not list the target iPhone")
-    with ipa.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
     return {
         "bundleId": APP_ID,
         "applicationIdentifier": app_identifier,
         "teamIdentifier": team,
         "version": info["CFBundleShortVersionString"],
         "build": info["CFBundleVersion"],
-        "ipaSha256": digest,
+        "ipaSha256": file_sha256(ipa),
         "signingCertificateSha256": hashlib.sha256(certificate).hexdigest(),
     }
 
@@ -179,7 +204,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apk")
     parser.add_argument("--aapt2", default="aapt2")
-    parser.add_argument("--previous-apk")
+    previous_android = parser.add_mutually_exclusive_group()
+    previous_android.add_argument("--previous-apk")
+    previous_android.add_argument("--android-serial", help="Read the installed standalone APK from this device")
+    parser.add_argument("--android-report", type=Path, help="Write installed Android preflight evidence")
+    parser.add_argument("--adb", default="adb")
     parser.add_argument("--apksigner", default="apksigner")
     parser.add_argument("--apple-info-plist", type=Path)
     parser.add_argument("--previous-ipa", type=Path)
@@ -190,12 +219,16 @@ def main():
     iphone_options = (args.previous_ipa, args.candidate_ipa, args.iphone_udid, args.iphone_report)
     if any(iphone_options) and not all(iphone_options):
         parser.error("--previous-ipa, --candidate-ipa, --iphone-udid and --iphone-report are required together")
-    if args.previous_apk and not args.apk:
-        parser.error("--previous-apk requires --apk")
+    if (args.previous_apk or args.android_serial) and not args.apk:
+        parser.error("--previous-apk and --android-serial require --apk")
+    if bool(args.android_serial) != bool(args.android_report):
+        parser.error("--android-serial and --android-report are required together")
 
     check_source()
-    if args.apk:
-        check_android(args)
+    if args.android_serial:
+        check_installed_android(args)
+    elif args.apk:
+        check_android(args, args.previous_apk)
     if args.apple_info_plist:
         with args.apple_info_plist.open("rb") as stream:
             plist = plistlib.load(stream)

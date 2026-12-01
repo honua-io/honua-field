@@ -17,7 +17,7 @@ for the platform, form and server versions exercised by each installed test.
 | Priority | Next acceptance check | Tracker |
 | --- | --- | --- |
 | P1 · Field engineering | In a published XLSForm, use the offline map to apply a snapped or unsnapped geopoint on phone and tablet. Cancel a change on an existing draft and verify the saved answer survives reopening. Compare the applied coordinate with the server after reconnect. | [Geopoint capture](https://github.com/honua-io/honua-field/issues/223) |
-| Release gate · founder device | Upgrade the signed app on an enrolled phone with existing drafts, photos and queued edits. Compare record IDs, media hashes and outbox states before adopting the shared store. | [Signed upgrade](https://github.com/honua-io/honua-field/issues/173) |
+| Release gate · founder device | Upgrade the signed app on the founder’s Android phone and iPhone with existing drafts, photos and queued edits. Compare record IDs, media hashes and outbox states before adopting the shared store. | [Signed upgrade](https://github.com/honua-io/honua-field/issues/173) |
 | Device qualification | Receive a push from the approved Firebase sender on an enrolled device. Record a physical satellite fix for the location check. Photo, markup, audio and video already have physical iPhone evidence. | [Device checks](https://github.com/honua-io/honua-field/issues/35) · [Media evidence](https://github.com/honua-io/honua-field/issues/126#issuecomment-7236873292) |
 | P2 · Field engineering | Apply a worker’s saved sync scope in both Sync Center and the paged inbox. After restart, check which records the device can open offline. | [Selective sync](https://github.com/honua-io/honua-field/issues/258) |
 

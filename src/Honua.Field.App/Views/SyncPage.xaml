@@ -28,6 +28,7 @@
             <Label x:Name="ResultLabel" />
             <Button x:Name="SyncButton" Text="Sync now" />
             <Button Text="Review conflicts" IsVisible="{Binding HasReviewableConflicts}" Clicked="OnReviewConflicts" />
+            <Button AutomationId="SyncDownloadScopeButton" Text="Download scope" Clicked="OnOpenDownloadScope" />
             <Button Text="Pull from server" Clicked="OnPull" />
             <Button Text="Resilient paged inbox pull" Clicked="OnOpenPagedInboxPull" />
         </VerticalStackLayout>

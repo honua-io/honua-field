@@ -333,6 +333,8 @@ public static class MauiProgram
 				nativeOnly: true, signedDownloadHttp: clients.CreateClient(FeatureAttachmentDownloadHttpClient),
 				nativeReplay: binding);
 		});
+		builder.Services.AddSingleton<Func<Task<SqliteSelectiveSyncStore>>>(_ => async () =>
+			new SqliteSelectiveSyncStore(dbPath, await databaseKey.GetOrCreateAsync().ConfigureAwait(false)));
 		builder.Services.AddSingleton<OrdinaryRecordReplay>();
 
 		// The shared, thread-safe record book over a SQLCipher-encrypted store. The

@@ -56,9 +56,9 @@ def check_source():
         APP / "Capture/CaptureFiles.cs": ['"media"'],
         APP / "Services/DbKeyProvider.cs": ['"collect_db_key"'],
         APP / "Services/SecureStorageSessionPersistence.cs": ['"collect_auth_session"'],
-        APP / "Services/PreferencesInboxPullProgressStore.cs": ['"honua_collect_inbox_pull:'],
         APP / "Services/AppSettings.cs": ['"appsettings.local.json"'],
         APP / "Views/FormPage.xaml.cs": ['"anthropic_api_key"'],
+        ROOT / "src/Honua.Field.Core/Sync/SelectiveSyncStore.cs": ['"collect_selective_sync"', "field_download_state", "field_download_features"],
         ROOT / "src/Honua.Field.Core/Storage/SqliteRecordStore.cs": ['"collect_records"'],
     }
     for path, values in stable_values.items():

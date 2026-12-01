@@ -40,8 +40,8 @@ testable without a device and unblocks every widget and screen above it:
 - **`Export/RecordExporter`** — CSV + GeoJSON bulk export. Backs **R2**.
 - **`Sync/RecordConflictDetector` + `RecordConflict`** — field-level diff and
   merge for the manual conflict-review screen. Backs **S1**.
-- **`Sync/SelectiveSyncPlan`** — per-layer / per-area sync opt-in decision.
-  Backs **S2**.
+- **`Sync/SelectiveSyncPlan` and `ScopedLayerDownload`** — per-layer download settings,
+  WGS84 area filtering and an offline feature cache scoped to the worker and deployment. Backs **S2**.
 - **`Assignments/FieldAssignment` + `AssignmentInbox` + `AssignmentService`** —
   dispatch → capture → submit task loop, the worker inbox, and the operator-scoped
   dispatch service (auth-session identity, assignee-only + role guards, SQLite
@@ -171,7 +171,7 @@ qualification remain open. [Android readback](docs/verification/e2e/background-o
 | # | Item | Status | Owner |
 |---|---|---|---|
 | S1 | Manual conflict-review UI | 🧱✅ Workers can compare fields and save their chosen values. The two-installed-client replica test remains open. [Review screen](docs/verification/followups/README.md) · [Replica gate](https://github.com/honua-io/honua-field/issues/4) | field |
-| S2 | Selective feature sync | 🧱 Core persists scopes and filters records during merge. Sync Center and the paged inbox still need to load the active worker’s scope. [Implementation and installed acceptance](https://github.com/honua-io/honua-field/issues/258) | field |
+| S2 | Selective feature sync | ✅ In Sync Center, workers choose a layer and optional area. Both pull actions use that choice and save matching records for offline viewing. [Installed Android gate](scripts/e2e/check-download-scope.py) · [Acceptance](https://github.com/honua-io/honua-field/issues/258) | field |
 | S3 | Per-record sync status | 🧱✅ Records and Sync show queued, sent and rejected items. [Installed Android checks](docs/verification/e2e/README.md) | field |
 | S4 | Drafts / Outbox / Sent | 🧱✅ Workers can reopen drafts, recover queued inspections and inspect sent records. [Installed Android checks](docs/verification/e2e/README.md) | field |
 

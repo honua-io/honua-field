@@ -731,6 +731,27 @@ public class GeoServicesGrpcFeatureAddsTests
     }
 
     [Fact]
+    public async Task Native_download_query_transmits_the_selected_Wgs84_envelope_in_longitude_latitude_order()
+    {
+        using var wire = new EditWire((_, _) => throw new InvalidOperationException("Unexpected edit."), query: request =>
+        {
+            Assert.Equal(17, request.ResultRecordCountLong);
+            Assert.Equal(6, request.ResultOffsetLong);
+            var filter = request.SpatialFilter;
+            Assert.Equal(4326, filter.SpatialReference.Wkid);
+            Assert.Equal(SpatialRelationship.Intersects, filter.SpatialRelationship);
+            var ring = Assert.Single(filter.Geometry.Polygon.Rings).Coords;
+            Assert.Contains(ring, p => p.X == -158 && p.Y == 20);
+            Assert.Contains(ring, p => p.X == -157 && p.Y == 21);
+            return new QueryFeaturesResponse { ObjectIdFieldName = "FID" };
+        });
+        using var http = new HttpClient(wire);
+        using var sync = new GeoServicesFeatureSync(http, nativeOnly: true);
+        var selection = new LayerSyncScope { LayerKey = "sites", Areas = [new SyncAreaBounds(20, -158, 21, -157)] };
+        Assert.Empty((await sync.QueryDownloadPageAsync(Target, 6, 17, selection, default)).Records);
+    }
+
+    [Fact]
     public async Task Phone_pull_pages_with_the_layer_object_id_and_preserves_other_attributes()
     {
         var offsets = new List<long>();

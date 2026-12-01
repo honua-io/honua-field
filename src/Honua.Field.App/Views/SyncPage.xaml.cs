@@ -156,6 +156,17 @@ public partial class SyncPage : ContentPage
         }
     }
 
+    private async void OnOpenDownloadScope(object? sender, EventArgs e)
+    {
+        if (_ordinaryReplay.CapturePullScope() is not { } scope)
+        {
+            ResultLabel.Text = "Sign in before selecting a download scope.";
+            return;
+        }
+
+        await Navigation.PushAsync(new DownloadScopePage(_ordinaryReplay, scope));
+    }
+
     private async void OnOpenPagedInboxPull(object? sender, EventArgs e)
     {
         const int pageSize = 100;
@@ -165,13 +176,21 @@ public partial class SyncPage : ContentPage
             return;
         }
 
-        var form = SampleForms.FieldSite();
-        var pagedVm = new PagedInboxPullViewModel(
-            new PreferencesInboxPullProgressStore(scope),
-            form,
-            () => SyncCenterViewModel.IndexFeatureLayerRecords(_book.All, form.FormId, scope),
-            (offset, ct) => _ordinaryReplay.PullPageAsync(scope, offset, pageSize, ct));
+        try
+        {
+            var download = await _ordinaryReplay.OpenDownloadAsync(scope);
+            var form = SampleForms.FieldSite();
+            var pagedVm = new PagedInboxPullViewModel(
+                download,
+                form,
+                () => SyncCenterViewModel.IndexFeatureLayerRecords(_book.All, form.FormId, scope),
+                (offset, ct) => _ordinaryReplay.PullInboxPageAsync(scope, download, offset, pageSize, ct));
 
-        await Navigation.PushAsync(new PagedInboxPullPage(pagedVm));
+            await Navigation.PushAsync(new PagedInboxPullPage(pagedVm));
+        }
+        catch (Exception ex)
+        {
+            ResultLabel.Text = ex.Message;
+        }
     }
 }

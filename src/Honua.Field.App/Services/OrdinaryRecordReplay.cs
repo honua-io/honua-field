@@ -15,7 +15,8 @@ public sealed class OrdinaryRecordReplay(
     AppSettings settings,
     IAuthSessionStore sessions,
     RecordBook book,
-    Func<OrdinaryReplayRequest, GeoServicesFeatureSync> syncFactory)
+    Func<OrdinaryReplayRequest, GeoServicesFeatureSync> syncFactory,
+    Func<Task<SqliteSelectiveSyncStore>> downloadStore)
 {
     private const string BlockedMessage = "Reconnect to the original layer and sign in with the original account.";
     private static readonly FeatureSyncResult Blocked = FeatureSyncResult.Fail(BlockedMessage) with { ReplayBlocked = true };
@@ -162,12 +163,57 @@ public sealed class OrdinaryRecordReplay(
             CaptureFiles.MediaDirectory, book.SaveAsync, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<ScopedLayerDownload> OpenDownloadAsync(OrdinaryReplayScope scope, CancellationToken ct = default)
+    {
+        EnsurePullScope(scope);
+        var download = await (await downloadStore()).OpenDownloadAsync(scope, ct);
+        EnsurePullScope(scope);
+        return download;
+    }
+
+    private void EnsurePullScope(OrdinaryReplayScope scope)
+    {
+        if (!MatchesPullScope(scope))
+            throw new InvalidOperationException(BlockedMessage);
+    }
+
     public async Task<FeatureQueryResult> PullAsync(OrdinaryReplayScope scope, CancellationToken ct)
     {
+        try
+        {
+            var download = await OpenDownloadAsync(scope, ct);
+            var request = new OrdinaryReplayRequest(scope.Principal, scope.NativeOrigin, () => MatchesPullScope(scope));
+            using var sync = syncFactory(request);
+            var result = await download.PullAsync((offset, token) =>
+                FetchDownloadPageAsync(sync, scope, download.Selection, offset, 1000, token), ct);
+            EnsurePullScope(scope);
+            return result;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return FeatureQueryResult.Fail(ex.Message);
+        }
+    }
+
+    public async Task<InboxPage> PullInboxPageAsync(OrdinaryReplayScope scope, ScopedLayerDownload download,
+        int offset, int pageSize, CancellationToken ct)
+    {
+        EnsurePullScope(scope);
+        if (!download.MatchesScope(scope))
+            throw new InvalidOperationException(BlockedMessage);
         var request = new OrdinaryReplayRequest(scope.Principal, scope.NativeOrigin, () => MatchesPullScope(scope));
         using var sync = syncFactory(request);
-        var result = await sync.QueryAsync(scope.Target, "1=1", ct);
-        return MatchesPullScope(scope) ? result : FeatureQueryResult.Fail(BlockedMessage);
+        return await download.FetchPageAsync(offset, (start, token) =>
+            FetchDownloadPageAsync(sync, scope, download.Selection, start, pageSize, token), ct);
+    }
+
+    private async Task<InboxPage> FetchDownloadPageAsync(GeoServicesFeatureSync sync, OrdinaryReplayScope scope,
+        LayerSyncScope selection, int offset, int pageSize, CancellationToken ct)
+    {
+        EnsurePullScope(scope);
+        var page = await sync.QueryDownloadPageAsync(scope.Target, offset, pageSize, selection, ct);
+        EnsurePullScope(scope);
+        return page;
     }
 
     public async Task<InboxPage> PullPageAsync(OrdinaryReplayScope scope, int offset, int pageSize, CancellationToken ct)

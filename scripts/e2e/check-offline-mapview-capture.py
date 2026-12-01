@@ -10,7 +10,10 @@ import json
 import math
 import re
 import runpy
+import shlex
+import sqlite3
 import subprocess
+import time
 import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -203,15 +206,85 @@ def performance(device, directory, vertex, density, pan):
             "webViewProcesses": webview_processes(device, directory)}
 
 
+def observe_pixels(image, rect, markers):
+    canvas_image = image.convert("RGB").crop(rect)
+    colors = dict((color, count) for count, color in canvas_image.getcolors(canvas_image.width * canvas_image.height))
+    return {"canvas": rect, "seededPixels": colors.get(basemap["LEGACY_COLOR"], 0),
+            "renderedTilePixels": {key: colors[rgb] for key, rgb in markers.items() if colors.get(rgb, 0) >= 8},
+            "dominantCanvasColors": [{"rgb": rgb, "pixels": count}
+                                     for rgb, count in sorted(colors.items(), key=lambda pair: -pair[1])[:5]]}
+
+
+def capture_tiles(device, directory, stage, result):
+    from PIL import Image
+
+    rect = canvas(device)
+    markers = basemap["fixture_markers"]()
+    path = directory / f"{stage}.png"
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        path.write_bytes(device.adb("exec-out", "screencap", "-p"))
+        with Image.open(path) as screenshot:
+            observation = result[stage] = observe_pixels(screenshot, rect, markers)
+        (directory / f"{stage}-pixels.json").write_text(json.dumps(observation, indent=2) + "\n")
+        if observation["seededPixels"] > 10_000 and observation["renderedTilePixels"]:
+            return
+        time.sleep(1)
+    raise RuntimeError(f"Seeded tile colors missing from {stage}: {observation}")
+
+
+def watch_tile_reads(device):
+    # Watch only the seeded directories. Inotify records legacy PNG reads during
+    # migration. Requests served from SQLite after migration do not open these files.
+    directories = sorted({str(Path(key).parent) for key in basemap["fixture_markers"]()})
+    watched = " ".join(f"files/tiles/{path}" for path in directories)
+    command = f"toybox inotifyd - {watched} > files/png-events.log 2>&1 </dev/null & echo $!"
+    device.shell(f"run-as {PACKAGE} sh -c {shlex.quote(command)}")
+
+
+def tile_evidence(device, directory, result):
+    device.shell("am", "force-stop", PACKAGE)
+    files = device.shell("run-as", PACKAGE, "ls", "files").splitlines()
+    if "png-events.log" in files:
+        events = device.shell("run-as", PACKAGE, "cat", "files/png-events.log")
+        (directory / "png-events.txt").write_text(events + "\n")
+        result["openedLegacyPngs"] = sorted({f"{parent}/{name}" for parent, name in re.findall(
+            r"(?m)^r\s+files/tiles/(\d+/\d+)\s+(\d+\.png)$", events)})
+    rows = result["sqliteRows"] = []
+    if "tiles" not in files:
+        return
+    listing = device.shell("run-as", PACKAGE, "ls", "files/tiles").splitlines()
+    if "basemap.sqlite" not in listing:
+        return
+    db = directory / "basemap.sqlite"
+    for file in ("basemap.sqlite", "basemap.sqlite-wal"):
+        if file in listing:
+            (directory / file).write_bytes(device.adb("exec-out", "run-as", PACKAGE, "cat", "files/tiles/" + file))
+    with sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True) as connection:
+        for source, z, x, y, data in connection.execute("SELECT source_id, zoom, x, y, data FROM xyz_tiles ORDER BY 1,2,3,4"):
+            rows.append({"source": source, "tile": f"{z}/{x}/{y}.png", "sha256": hashlib.sha256(data).hexdigest()})
+
+
 def exercise(device, apk, directory, candidate, result):
     directory.mkdir()
-    tile = basemap["solid_png"](basemap["LEGACY_COLOR"])
     result["apkSha256"] = hashlib.sha256(apk.read_bytes()).hexdigest()
-    device.install(apk)
     try:
-        basemap["seed_legacy"](device, tile)
+        device.install(apk)
+        path = device.shell("pm", "path", PACKAGE)
+        check(path.startswith("package:/") and "\n" not in path, f"Expected one installed base APK: {path!r}")
+        digest = device.shell("sha256sum", path.removeprefix("package:")).partition(" ")[0]
+        result["installedApkSha256"] = digest
+        check(digest == result["apkSha256"], "Installed APK digest differs from the supplied APK")
+        fixture = result["fixture"] = {"runAs": device.shell("run-as", PACKAGE, "id"),
+                                       "privateRoot": device.shell("run-as", PACKAGE, "pwd"),
+                                       "androidUser": device.shell("am", "get-current-user")}
+        try:
+            basemap["seed_legacy"](device, evidence=fixture)
+        finally:
+            (directory / "fixture.json").write_text(json.dumps(fixture, indent=2) + "\n")
+        watch_tile_reads(device)
         start(device, candidate)
-        basemap["capture_color"](device, directory / "offline-start.png", basemap["LEGACY_COLOR"])
+        capture_tiles(device, directory, "offline-start", result)
         picker = device.screen(lambda root: bounds(root, "GeometryType", "Point"), "geometry type picker")
         device.shell("input", "tap", *map(str, fraction(picker, 0.5, 0.5)))
         device.tap("Polygon")
@@ -235,12 +308,16 @@ def exercise(device, apk, directory, candidate, result):
         # The old vertex must be hit at its panned position after restart.
         pan = b[0]-a[0], b[1]-a[1]
         result["editedAfterRestart"] = move(device, edited, density, pan)
-        basemap["capture_color"](device, directory / "offline-reopened.png", basemap["LEGACY_COLOR"])
+        capture_tiles(device, directory, "offline-reopened", result)
         result["performance"] = performance(device, directory, result["editedAfterRestart"]["coordinates"][0][0],
                                             density, pan)
         result["offlineAtEnd"] = geometry["wait_offline"](device)
-        device.shell("am", "force-stop", PACKAGE)
-        result["sqliteTiles"] = basemap["source_tiles"](device, directory, basemap["LEGACY_TEMPLATE"], tile)
+        tile_evidence(device, directory, result)
+        source = hashlib.sha256(basemap["LEGACY_TEMPLATE"].encode()).hexdigest().upper()
+        rows = result["sqliteRows"]
+        check(rows and all(row["source"] == source and fixture["onDeviceSha256ByTile"].get(row["tile"]) == row["sha256"]
+                           for row in rows), "SQLite tile source, coordinates or bytes differ from the verified fixture")
+        result["sqliteTiles"] = len(rows)
     except Exception as error:
         result["error"] = str(error)
         observations = result["failureObservationsUtc"] = {}
@@ -259,9 +336,30 @@ def exercise(device, apk, directory, candidate, result):
             (directory / "failure.xml").write_bytes(hierarchy)
         except (OSError, RuntimeError, subprocess.SubprocessError, ET.ParseError) as diagnostic_error:
             result["diagnosticError"] = str(diagnostic_error)
+        if "sqliteRows" not in result:
+            try:
+                tile_evidence(device, directory, result)
+            except (OSError, RuntimeError, subprocess.SubprocessError, sqlite3.Error) as diagnostic_error:
+                result["tileDiagnosticError"] = str(diagnostic_error)
         raise
     finally:
-        device.adb("uninstall", PACKAGE)
+        if device.shell("pm", "list", "packages", PACKAGE):
+            device.adb("uninstall", PACKAGE)
+
+
+def compare_variants(device, variants, directory, report):
+    failures = []
+    for name, apk in variants:
+        result = report[name] = {"passed": False}
+        try:
+            check(not device.shell("pm", "list", "packages", PACKAGE), "Device still has Field installed")
+            exercise(device, apk, directory / name, name == "mapview", result)
+            result["passed"] = True
+        except Exception as error:
+            result["error"] = str(error)
+            failures.append(f"{name}: {error}")
+        (directory / "results.json").write_text(json.dumps(report, indent=2) + "\n")
+    check(not failures, " | ".join(failures))
 
 
 def main():
@@ -287,9 +385,7 @@ def main():
         device.shell("wm", "dismiss-keyguard")
         basemap["set_network"](device, False)
         report["offlineAtStart"] = geometry["wait_offline"](device)
-        for name, apk in [("legacy", args.legacy_apk), ("mapview", args.mapview_apk)]:
-            report[name] = {}
-            exercise(device, apk, args.report / name, name == "mapview", report[name])
+        compare_variants(device, [("legacy", args.legacy_apk), ("mapview", args.mapview_apk)], args.report.resolve(), report)
         report["passed"] = True
     finally:
         (args.report / "results.json").write_text(json.dumps(report, indent=2) + "\n")

@@ -2,11 +2,15 @@
 # Copyright (c) Honua Geo Inc.
 # SPDX-License-Identifier: Apache-2.0
 """Check Android timing and process attribution against stable dumpsys examples."""
+import io
 from pathlib import Path
 import re
 import runpy
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
+
+from PIL import Image
 
 capture = runpy.run_path(str(Path(__file__).with_name("check-offline-mapview-capture.py")))
 PACKAGE = capture["PACKAGE"]
@@ -54,6 +58,84 @@ class Device:
 
 
 class DeviceMetricsTests(unittest.TestCase):
+    def test_malformed_device_digest_keeps_raw_evidence(self):
+        class MalformedOutput:
+            def shell(self, *args):
+                return "sha256sum: inaccessible file"
+
+        seed = capture["basemap"]["seed_legacy"]
+        evidence = {}
+        with patch.dict(seed.__globals__, {"write_private": lambda *args: None}):
+            with self.assertRaisesRegex(RuntimeError, "Malformed sha256sum"):
+                seed(MalformedOutput(), b"fixture", evidence=evidence)
+        self.assertEqual("sha256sum: inaccessible file", evidence["invalidSha256Output"])
+        self.assertEqual(121, len(evidence["expectedSha256ByTile"]))
+
+    def test_visible_fixture_identity_excludes_pixels_outside_map(self):
+        basemap = capture["basemap"]
+        markers = basemap["fixture_markers"]()
+        first, second = list(markers)[:2]
+        canvas = Image.new("RGB", (512, 256))
+        for i, key in enumerate([first, second]):
+            data = basemap["solid_png"](basemap["LEGACY_COLOR"], markers[key])
+            with Image.open(io.BytesIO(data)) as tile:
+                canvas.paste(tile, (i * 256, 0))
+        observed = capture["observe_pixels"](canvas, (256, 0, 512, 256), markers)
+        self.assertEqual(61440, observed["seededPixels"])
+        self.assertEqual({second: 4096}, observed["renderedTilePixels"])
+
+    def test_failed_postinstall_probe_removes_installed_app(self):
+        class PostinstallFailure:
+            def __init__(self):
+                self.installed = False
+                self.uninstalled = False
+
+            def install(self, apk):
+                self.installed = True
+                raise RuntimeError("run-as denied")
+
+            def shell(self, *args):
+                if args[:3] == ("pm", "list", "packages") and self.installed:
+                    return "package:io.honua.collect"
+                return ""
+
+            def adb(self, *args):
+                self.uninstalled = args == ("uninstall", "io.honua.collect")
+
+        exercise = capture["exercise"]
+        device = PostinstallFailure()
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            apk = directory / "field.apk"
+            apk.write_bytes(b"test")
+            with patch.dict(exercise.__globals__["geometry"], {"snapshot": Mock(side_effect=RuntimeError("no screenshot"))}):
+                with self.assertRaisesRegex(RuntimeError, "run-as denied"):
+                    exercise(device, apk, directory / "report", False, {})
+        self.assertTrue(device.uninstalled)
+
+    def test_baseline_failure_still_exercises_clean_candidate(self):
+        class CleanDevice:
+            def shell(self, *args):
+                return ""
+
+        attempted = []
+
+        def exercise(device, apk, directory, candidate, result):
+            attempted.append(apk)
+            if not candidate:
+                raise ValueError("baseline failed")
+            result["performance"] = {"frames": 3}
+
+        compare = capture["compare_variants"]
+        report = {}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(compare.__globals__, {"exercise": exercise}):
+            with self.assertRaisesRegex(RuntimeError, "baseline failed"):
+                compare(CleanDevice(), [("legacy", "legacy.apk"), ("mapview", "mapview.apk")], Path(tmp), report)
+        self.assertEqual(["legacy.apk", "mapview.apk"], attempted)
+        self.assertFalse(report["legacy"]["passed"])
+        self.assertTrue(report["mapview"]["passed"])
+        self.assertEqual({"frames": 3}, report["mapview"]["performance"])
+
     def test_counts_distinct_frames_over_full_swipes_including_leading_and_trailing_stalls(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = capture["sample_gestures"](Device(), Path(tmp), "pan", (10, 20), (60, 50))

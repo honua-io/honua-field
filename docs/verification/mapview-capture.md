@@ -56,8 +56,21 @@ Both signed Debug APKs displayed the cached raster, saved the edited polygon aft
 | Field process PSS (KiB) | 396,277 | 440,596 |
 | Separately observed Field-bound WebView sandbox PSS (KiB) | No process observed | 50,967 |
 
-Android did not expose a separately attributable GPU process. The local Maps package contained neutral and Android assemblies and had SHA-256 `3d1b0dd261f7494da7eb3b8b54e55b82e475fc87d2a449efeacf628ec7ffe557`. The initial hosted CI comparison used the five-target Maps package from the pinned upstream run. In an earlier local comparison the default and opt-in paths reached 5.21 and 9.47 vertex-drag fps respectively. Both comparisons missed the 60 fps target. The default stays on alpha.2 pending measurements on a target handset.
+Android did not expose a separately attributable GPU process. The local Maps package contained neutral and Android assemblies and had SHA-256 `3d1b0dd261f7494da7eb3b8b54e55b82e475fc87d2a449efeacf628ec7ffe557`. The initial hosted CI comparison used the five-target Maps package from the pinned upstream run. In an earlier local comparison the default and opt-in paths reached 5.21 and 9.47 vertex-drag fps respectively. Both comparisons missed the 60 fps target. The subsequent handset measurements appear below.
 
 ## Pixel 8 device run, December 1, 2026
 
 The first run on Android 15 stopped during the default alpha.2 test. Its 1080 × 2400 screenshot showed the compatibility renderer’s gray placeholder across 1,288,613 of the 1,307,778 map-canvas pixels and zero seeded blue pixels. This run ended before alpha.3 launched or either renderer produced performance measurements. Its artifacts did not establish whether the fixture had reached the app’s cache. The updated harness verifies the fixture on the device before launch and captures evidence for each APK independently. [Device Farm run](https://us-west-2.console.aws.amazon.com/devicefarm/home?region=us-west-2#/mobile/projects/afe2be56-2a71-433e-8d74-1b0354523ff2/runs/925684ee-c45a-4582-8d24-250e0f9e7b44)
+
+The repeat ran both signed APKs on the same physical Pixel 8 (Android 15, arm64). The candidate used the five-target Maps package from upstream Mobile CI. Each APK verified all 121 fixture tiles on the device, migrated nine into SQLite, and reopened the saved polygon with the legacy PNG directory removed, airplane mode on, Wi-Fi off and no default network. Each APK also accepted a second vertex edit after restart. The run consumed 5.2 metered device-minutes. [Physical comparison and artifacts](https://github.com/honua-io/honua-field/pull/253#issuecomment-7323617532)
+
+| Measurement | Default alpha.2 | HonuaMapView alpha.3 |
+| --- | ---: | ---: |
+| Pan throughput over the full gesture (app-window fps) | 55.39 | 55.84 |
+| Vertex drag throughput over the full gesture (app-window fps) | 36.49 | 36.04 |
+| 95th-percentile window frame during pan (ms) | 21.21 | 12.53 |
+| 95th-percentile window frame during vertex drag (ms) | 16.86 | 18.92 |
+| Field process PSS (KiB) | 513,037 | 636,054 |
+| Separately observed Field-bound WebView sandbox PSS (KiB) | No process observed | 106,299 |
+
+All twelve vertex drags had a 216–233 ms gap between the first two app-window frames. The scripted swipe takes about 220 ms to cross the editor's shared 12 DIP movement threshold. After that initial gap the window frames arrived at 60.09 Hz for alpha.2 and 60.10 Hz for alpha.3. The frame timestamps measure app-window activity. They do not establish when the display presented the vertex. Whole-gesture throughput remains below the 60 fps target on this handset, and the candidate used more memory. Field keeps HonuaMapView opt-in. [Physical comparison and artifacts](https://github.com/honua-io/honua-field/pull/253#issuecomment-7323617532)

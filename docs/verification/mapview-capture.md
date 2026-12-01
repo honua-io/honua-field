@@ -51,7 +51,7 @@ Each renderer gets the same six pan gestures and six vertex drags. `device/resul
 
 ## Android emulator results, December 1, 2026
 
-Both signed Debug APKs displayed the cached raster, saved the edited polygon after panning, and reopened the identical closed ring after a force-stop with Wi-Fi off and no default network. A second vertex drag reached its independently projected position after restart. Each build retained six source-specific tiles. The comparison used the same Field app sources, with the compatibility painter excluded from the opt-in APK, on Android 13 x86_64 with software graphics, a 1440 × 3040 display, 640 dpi and WebView 109.0.5414.123.
+Both signed Debug APKs displayed the cached raster, saved the edited polygon after panning, and reopened the identical closed ring after a force-stop with Wi-Fi off and no default network. A second vertex drag reached its independently projected position after restart. Each build retained six source-specific tiles. The comparison used the same Field app sources, with the compatibility painter excluded from the opt-in APK, on Android 13 x86_64 with a 1440 × 3040 display, 640 dpi and WebView 109.0.5414.123. On that emulator, `adb shell dumpsys SurfaceFlinger` reported ANGLE with the Vulkan SwiftShader Device (Subzero) backend.
 
 | Measurement | Default alpha.2 | HonuaMapView alpha.3 |
 | --- | ---: | ---: |
@@ -62,4 +62,4 @@ Both signed Debug APKs displayed the cached raster, saved the edited polygon aft
 | Field process PSS (KiB) | 396,277 | 440,596 |
 | Separately observed Field-bound WebView sandbox PSS (KiB) | No process observed | 50,967 |
 
-Android did not expose a separately attributable GPU process. The local Maps package contained neutral and Android assemblies and had SHA-256 `3d1b0dd261f7494da7eb3b8b54e55b82e475fc87d2a449efeacf628ec7ffe557`. The CI comparison uses the five-platform Maps package from the pinned upstream run. In an earlier local comparison the default and opt-in paths reached 5.21 and 9.47 vertex-drag fps respectively. Both comparisons missed the 60 fps target. The default stays on alpha.2 pending measurements on a target handset.
+Android did not expose a separately attributable GPU process. The local Maps package contained neutral and Android assemblies and had SHA-256 `3d1b0dd261f7494da7eb3b8b54e55b82e475fc87d2a449efeacf628ec7ffe557`. The CI comparison uses the five-target Maps package from the pinned upstream run. In an earlier local comparison the default and opt-in paths reached 5.21 and 9.47 vertex-drag fps respectively. Both comparisons missed the 60 fps target. The default stays on alpha.2 pending measurements on a target handset.

@@ -47,10 +47,20 @@ jobs:
     steps:
       - name: Prepare candidate and evidence directories
         run: mkdir -p "$RUNNER_TEMP/mapview-evidence" "$RUNNER_TEMP/mobile-candidate"
+      - name: Create read-only token for Mobile build artifacts
+        if: env.PACKAGE_SOURCE == 'artifact'
+        id: mobile-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: honua-mobile
+          permission-actions: read
       - name: Download the exact Mobile CI artifact before checking out Field
         if: env.PACKAGE_SOURCE == 'artifact'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.mobile-token.outputs.token }}
           INPUT_SHA: ${{ inputs.mobile_sha }}
           INPUT_RUN: ${{ inputs.mobile_run_id }}
           CONFIGURED_SHA: ${{ vars.FIELD_MAPVIEW_MOBILE_SHA }}

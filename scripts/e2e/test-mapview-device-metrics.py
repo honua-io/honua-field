@@ -61,6 +61,25 @@ class Device:
 
 
 class DeviceMetricsTests(unittest.TestCase):
+    def test_staging_reports_original_timeout_and_remote_cleanup_failure(self):
+        device = Mock()
+        stalled = subprocess.TimeoutExpired(["adb", "push"], 120, output=b"copying", stderr=b"device offline")
+        device.adb.side_effect = stalled
+        for cleanup_error in (None, subprocess.CalledProcessError(1, ["rm"], stderr=b"read-only")):
+            with self.subTest(cleanup_error=cleanup_error):
+                device.shell.side_effect = cleanup_error
+                with self.assertRaises((subprocess.TimeoutExpired, RuntimeError)) as failure:
+                    capture["basemap"]["write_private"](device, "cat > fixture", b"fixture")
+                detail = capture["error_detail"](failure.exception)
+                self.assertIn("timed out after 120", detail)
+                self.assertIn("stdout='copying'", detail)
+                self.assertIn("stderr='device offline'", detail)
+                if cleanup_error:
+                    self.assertIn("remote cleanup failed", detail)
+                    self.assertIn("stderr='read-only'", detail)
+                else:
+                    self.assertIs(failure.exception, stalled)
+
     def test_malformed_device_digest_keeps_raw_evidence(self):
         class MalformedOutput:
             def shell(self, *args):

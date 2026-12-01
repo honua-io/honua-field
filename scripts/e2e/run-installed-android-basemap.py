@@ -48,6 +48,19 @@ def solid_png(color, marker=None):
             + chunk(b"IEND", b""))
 
 
+def error_detail(error):
+    detail = str(error)
+    if isinstance(error, (subprocess.CalledProcessError, subprocess.TimeoutExpired)):
+        for label, stream in (("stdout", error.stdout), ("stderr", error.stderr)):
+            if stream:
+                try:
+                    excerpt = stream[:4096].decode() if isinstance(stream, bytes) else stream[:4096]
+                except UnicodeDecodeError:
+                    excerpt = f"<binary data, {len(stream)} bytes>"
+                detail += f" {label}={excerpt!r}"
+    return detail
+
+
 def write_private(device, command, data):
     # Device Farm can proxy adb. Stage the binary with the sync protocol and
     # stream it through a pipe from the shell user to the app identity.
@@ -57,11 +70,15 @@ def write_private(device, command, data):
             source.write(data)
             source.flush()
             device.adb("push", source.name, remote)
-        device.shell(f"set -o pipefail; cat {remote} | run-as {PACKAGE} sh -c {shlex.quote(command)} 2>&1")
-    except subprocess.CalledProcessError as error:
-        detail = (error.output or b"") + (error.stderr or b"")
-        raise RuntimeError(f"App-private write failed: {detail.decode(errors='replace')}") from error
-    finally:
+        device.shell(f"set -o pipefail; cat {remote} | run-as {PACKAGE} sh -c {shlex.quote(command)}")
+    except BaseException as staging_error:
+        try:
+            device.shell("rm", "-f", remote)
+        except Exception as cleanup_error:
+            raise RuntimeError(f"App-private staging failed: {error_detail(staging_error)}; "
+                               f"remote cleanup failed: {error_detail(cleanup_error)}") from staging_error
+        raise
+    else:
         device.shell("rm", "-f", remote)
 
 

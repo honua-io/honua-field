@@ -23,6 +23,7 @@ here = Path(__file__).parent
 basemap = runpy.run_path(str(here / "run-installed-android-basemap.py"))
 geometry = runpy.run_path(str(here / "check-adaptive-geometry.py"))
 Android, PACKAGE = basemap["Android"], basemap["PACKAGE"]
+error_detail = basemap["error_detail"]
 check, bounds = geometry["check"], geometry["node_bounds"]
 
 
@@ -289,19 +290,6 @@ def verified_sqlite_tiles(rows, fixture, visible):
                        for row in rows), "SQLite tile source, coordinates or bytes differ from the verified fixture")
     missing = set(visible) - {row["tile"] for row in rows}
     check(not missing, f"Visible fixture tiles absent from SQLite: {sorted(missing)}")
-
-
-def error_detail(error):
-    detail = str(error)
-    if isinstance(error, subprocess.CalledProcessError):
-        for label, stream in (("stdout", error.stdout), ("stderr", error.stderr)):
-            if stream:
-                try:
-                    excerpt = stream[:4096].decode() if isinstance(stream, bytes) else stream[:4096]
-                except UnicodeDecodeError:
-                    excerpt = f"<binary data, {len(stream)} bytes>"
-                detail += f" {label}={excerpt!r}"
-    return detail
 
 
 def exercise(device, apk, directory, candidate, result):

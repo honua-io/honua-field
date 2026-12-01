@@ -11,6 +11,7 @@ import math
 import re
 import runpy
 import subprocess
+import uuid
 from pathlib import Path
 
 here = Path(__file__).parent
@@ -84,22 +85,39 @@ def frame_timings(timing):
     return frames
 
 
+def timed_swipe(device, start, end):
+    # Place markers around the input command on the device. Logcat's monotonic
+    # output uses the same clock as gfxinfo, including on a handset after sleep.
+    token = uuid.uuid4().hex
+    coordinates = " ".join(str(int(value)) for value in (*start, *end))
+    device.shell(f"log -t FieldGesture {token}-start && input swipe {coordinates} 550 && log -t FieldGesture {token}-end")
+    log = device.shell("logcat", "-d", "-b", "main", "-v", "threadtime", "-v", "monotonic", "-v", "usec",
+                       "-s", "FieldGesture:I")
+    stamps = {}
+    for seconds, micros, phase in re.findall(r"(?m)^\s*(\d+)\.(\d{6})[^\n]* " + token + r"-(start|end)$", log):
+        stamps[phase] = int(seconds) * 1_000_000_000 + int(micros) * 1000
+    check(stamps.get("end", 0) > stamps.get("start", 0) > 0, "Missing Android monotonic swipe markers")
+    return stamps["start"], stamps["end"]
+
+
 def sample_gestures(device, directory, name, a, b):
-    latencies, counts, elapsed_ns = [], [], 0
+    latencies, counts, windows = [], [], []
     for index, (start, end) in enumerate([(a, b), (b, a)] * 3, 1):
         device.shell("dumpsys", "gfxinfo", PACKAGE, "reset")
-        swipe(device, start, end)
+        begin_ns, end_ns = timed_swipe(device, start, end)
         timing = device.shell("dumpsys", "gfxinfo", PACKAGE, "framestats")
         (directory / f"{name}-{index}-framestats.txt").write_text(timing)
         frames = frame_timings(timing)
-        check(len(frames) > 1, f"Android did not report window frames for {name} gesture {index}")
-        counts.append(len(frames))
-        elapsed_ns += max(frames) - min(frames)
-        latencies.extend((end - start) / 1e6 for start, end in frames.items())
+        check(bool(frames), f"Android did not report gfxinfo frame timestamps for {name} gesture {index}")
+        active = [(start, end) for start, end in frames.items() if begin_ns <= start < end_ns]
+        counts.append(len(active))
+        windows.append([begin_ns, end_ns])
+        latencies.extend((end - start) / 1e6 for start, end in active)
     latencies.sort()
-    return {"framesPerGesture": counts, "sampledWindowFrames": sum(counts),
-            "windowFramesPerSecond": (sum(counts) - len(counts)) * 1e9 / elapsed_ns,
-            "p95WindowFrameMs": latencies[math.ceil(len(latencies) * 0.95) - 1]}
+    elapsed_ns = sum(end - start for start, end in windows)
+    return {"gestureMonotonicNs": windows, "framesPerGesture": counts, "sampledWindowFrames": sum(counts),
+            "windowFramesPerSecond": sum(counts) * 1e9 / elapsed_ns,
+            "p95WindowFrameMs": latencies[math.ceil(len(latencies) * 0.95) - 1] if latencies else None}
 
 
 def total_pss(memory):

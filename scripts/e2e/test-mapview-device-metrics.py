@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check Android timing and process attribution against stable dumpsys examples."""
 from pathlib import Path
+import re
 import runpy
 import tempfile
 import unittest
@@ -16,13 +17,19 @@ class Device:
         self.frame = 0
 
     def shell(self, *args):
-        if args == ("dumpsys", "gfxinfo", PACKAGE, "reset") or args[:2] == ("input", "swipe"):
+        if args == ("dumpsys", "gfxinfo", PACKAGE, "reset"):
             return ""
-        if args == ("dumpsys", "gfxinfo", PACKAGE, "framestats"):
+        if args[0].startswith("log -t FieldGesture "):
             self.frame += 1
+            self.token = re.search(r"FieldGesture (\w+)-start", args[0])[1]
+            return ""
+        if args[0] == "logcat":
+            return (f"{self.frame}.100000 12 12 I FieldGesture: {self.token}-start\n"
+                    f"{self.frame}.650000 12 12 I FieldGesture: {self.token}-end")
+        if args == ("dumpsys", "gfxinfo", PACKAGE, "framestats"):
             base = self.frame * 1_000_000_000
             block = "Flags,IntendedVsync,FrameCompleted\n" + "\n".join(
-                f"0,{base + i * 10_000_000},{base + i * 10_000_000 + 5_000_000}" for i in range(4)
+                f"0,{base + i * 10_000_000},{base + i * 10_000_000 + 5_000_000}" for i in [0, 20, 21, 22, 23, 80]
             )
             return f"---PROFILEDATA---\n{block}\n---PROFILEDATA---\n" * 2
         if args[0] == "ps":
@@ -45,13 +52,14 @@ class Device:
 
 
 class DeviceMetricsTests(unittest.TestCase):
-    def test_samples_each_swipe_and_excludes_inter_gesture_delay(self):
+    def test_counts_distinct_frames_over_full_swipes_including_leading_and_trailing_stalls(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = capture["sample_gestures"](Device(), Path(tmp), "pan", (10, 20), (60, 50))
             self.assertEqual(6, len(list(Path(tmp).glob("pan-*-framestats.txt"))))
         self.assertEqual([4] * 6, result["framesPerGesture"])
         self.assertEqual(24, result["sampledWindowFrames"])
-        self.assertEqual(100.0, result["windowFramesPerSecond"])
+        self.assertAlmostEqual(4 / 0.55, result["windowFramesPerSecond"])
+        self.assertEqual([1_100_000_000, 1_650_000_000], result["gestureMonotonicNs"][0])
         self.assertEqual(5.0, result["p95WindowFrameMs"])
 
     def test_only_counts_process_memory_with_evidence_of_field_ownership(self):

@@ -50,7 +50,7 @@ jobs:
       - name: Download the exact Mobile CI artifact before checking out Field
         if: env.PACKAGE_SOURCE == 'artifact'
         env:
-          GH_TOKEN: ${{ secrets.MOBILE_CANDIDATE_READ_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.token }}
           INPUT_SHA: ${{ inputs.mobile_sha }}
           INPUT_RUN: ${{ inputs.mobile_run_id }}
           CONFIGURED_SHA: ${{ vars.FIELD_MAPVIEW_MOBILE_SHA }}

@@ -40,6 +40,7 @@ public class AuthSessionSerializerTests
         {
             VerifiedAccountId = "pilot-actor",
             AssignedWorkActorId = "assigned-worker",
+            AssignedWorkOwnerId = "personal-owner",
             AssignedWorkServer = "https://field.example",
         };
 
@@ -52,6 +53,7 @@ public class AuthSessionSerializerTests
         Assert.NotNull(restored);
         Assert.Null(restored.VerifiedAccountId);
         Assert.Equal(original.AssignedWorkActorId, restored.AssignedWorkActorId);
+        Assert.Equal(original.AssignedWorkOwnerId, restored.AssignedWorkOwnerId);
         Assert.Equal(original.AssignedWorkServer, restored.AssignedWorkServer);
         Assert.Equal(original.UserId, restored.UserId);
     }

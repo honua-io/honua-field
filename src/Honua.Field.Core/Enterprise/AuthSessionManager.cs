@@ -132,7 +132,7 @@ public sealed class AuthSessionManager
     public async Task SignInAsync(AuthSession session, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(session);
-        await WriteSessionAsync(session, cancellationToken).ConfigureAwait(false);
+        await WriteSessionAsync(WithoutAssignedWorkBinding(session), cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Signed in user {UserId}.", session.UserId);
     }
 
@@ -146,12 +146,13 @@ public sealed class AuthSessionManager
     }
 
     internal async Task<AuthSession?> BindAssignedWorkAsync(
-        AuthSession expected, string server, string? actorId, CancellationToken cancellationToken)
+        AuthSession expected, string server, string actorId, string ownerId, CancellationToken cancellationToken)
     {
         var next = expected with
         {
             AssignedWorkActorId = actorId,
-            AssignedWorkServer = actorId is null ? null : server,
+            AssignedWorkOwnerId = ownerId,
+            AssignedWorkServer = server,
         };
         if (next == expected)
         {
@@ -159,6 +160,12 @@ public sealed class AuthSessionManager
         }
         return await WriteSessionAsync(next, cancellationToken, expected).ConfigureAwait(false) ? next : null;
     }
+
+    // A credential returned by sign-in or refresh can have the same subject under a different issuer.
+    private static AuthSession WithoutAssignedWorkBinding(AuthSession session) =>
+        session.AssignedWorkActorId is null && session.AssignedWorkOwnerId is null && session.AssignedWorkServer is null
+            ? session
+            : session with { AssignedWorkActorId = null, AssignedWorkOwnerId = null, AssignedWorkServer = null };
 
     private async Task<bool> WriteSessionAsync(
         AuthSession? next, CancellationToken cancellationToken, AuthSession? expected = null)
@@ -283,6 +290,10 @@ public sealed class AuthSessionManager
             try
             {
                 refreshed = await _refresher(current, cancellationToken).ConfigureAwait(false);
+                if (refreshed is not null)
+                {
+                    refreshed = WithoutAssignedWorkBinding(refreshed);
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

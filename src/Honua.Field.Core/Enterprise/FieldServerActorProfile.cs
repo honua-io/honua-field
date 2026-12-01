@@ -9,7 +9,7 @@ namespace Honua.Field.Core.Enterprise;
 
 /// <summary>Resolves the durable actor for a Field bearer session on the configured deployment.</summary>
 /// <param name="ActorId">Canonical actor ID.</param>
-/// <param name="PersonalActorId">The server-verified individual account for push, when available.</param>
+/// <param name="PersonalActorId">The server-verified individual account for personal storage and push, when available.</param>
 public sealed record FieldServerActorProfile(string ActorId, string? PersonalActorId)
 {
     /// <summary>Returns the canonical actor ID when the deployment can verify the bearer.</summary>

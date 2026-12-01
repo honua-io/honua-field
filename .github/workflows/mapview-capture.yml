@@ -22,8 +22,8 @@ on:
       package_source:
         description: Exact Mobile alpha source
         type: choice
-        options: [artifact, nuget.org]
-        default: artifact
+        options: [nuget.org, artifact]
+        default: nuget.org
         required: true
       mobile_run_id:
         description: Successful honua-mobile CI run ID containing mobile-mapview-candidate
@@ -43,7 +43,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      PACKAGE_SOURCE: ${{ inputs.package_source || vars.FIELD_MAPVIEW_PACKAGE_SOURCE || 'artifact' }}
+      PACKAGE_SOURCE: ${{ inputs.package_source || vars.FIELD_MAPVIEW_PACKAGE_SOURCE || 'nuget.org' }}
     steps:
       - name: Prepare candidate and evidence directories
         run: mkdir -p "$RUNNER_TEMP/mapview-evidence" "$RUNNER_TEMP/mobile-candidate"

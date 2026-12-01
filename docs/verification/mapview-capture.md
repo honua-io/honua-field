@@ -4,22 +4,16 @@ Field uses the existing raster renderer by default. Build with `-p:FieldMapViewC
 
 ## Reproduce the installed comparison
 
-The **Offline polygon capture with HonuaMapView** workflow builds the two Debug APKs from the same Field commit and runs both on one dedicated Android emulator. For artifact builds a manual run accepts the successful Mobile CI run ID and its full commit SHA. PR runs accept repository variables `FIELD_MAPVIEW_MOBILE_RUN_ID` and `FIELD_MAPVIEW_MOBILE_SHA`. The default pair pins Mobile CI run `46718455441` at commit `a72982183073b8bd14e8ddc8e90e1868322a6027`. Override the run and SHA together. The coordinated Mobile repository is public. The workflow mints a short-lived GitHub App token scoped to reading Actions artifacts from `honua-mobile`. The artifact records the commit actually checked out by Mobile CI. If CI built a synthetic PR merge, the workflow verifies that its Git source tree matches the pinned commit. The workflow downloads the five `0.1.0-alpha.3` packages from `mobile-mapview-candidate`, records their hashes and restores from isolated package caches.
+The **Offline polygon capture with HonuaMapView** workflow builds the two Debug APKs from the same Field commit and runs both on one dedicated Android emulator. By default the workflow downloads all five Mobile `0.1.0-alpha.3` packages from NuGet.org, checks their IDs and versions, verifies that the Maps package contains all five target assemblies, and records the SHA-256 of each package. Each build restores into its own package cache.
 
-Once the exact train has been published, choose `nuget.org` as the manual package source or set the repository variable `FIELD_MAPVIEW_PACKAGE_SOURCE=nuget.org`. This downloads the five exact packages from the NuGet gallery, verifies their IDs, versions and the five Maps target assemblies, and records their hashes. For a local run from that source, replace the Mobile artifact retrieval and verification commands below with `python3 scripts/e2e/mapview-candidate-feed.py --published "$scratch/feed" "$scratch/mapview.config" > "$scratch/package-sha256.txt"`.
+To compare an upstream CI build, choose `artifact` on a manual run and supply the successful Mobile CI run ID and its full commit SHA together. For PR builds, set `FIELD_MAPVIEW_PACKAGE_SOURCE=artifact` and optionally set `FIELD_MAPVIEW_MOBILE_RUN_ID` and `FIELD_MAPVIEW_MOBILE_SHA` together. The fallback pair points to Mobile run `46718455441` at `a72982183073b8bd14e8ddc8e90e1868322a6027`. Artifact mode uses a short-lived GitHub App token and verifies the build's source tree against the selected commit.
 
-For a dedicated Android handset, install the Android MAUI workload for the SDK in `global.json`, Android SDK tools, ADB, Python 3 and Pillow. Start with Field absent from the handset. The harness switches radios off, seeds the app's private cache using Android's debug-only `run-as`, uninstalls each test APK and restores the original radio settings. Keep the USB connection and screen unlocked. From the Field repository, use the same verified artifact as the workflow and a new directory for the run.
+For a dedicated Android handset, install the Android MAUI workload for the SDK in `global.json`, Android SDK tools, ADB, Python 3 and Pillow. Start with Field absent from the handset. The harness switches radios off, seeds the app's private cache using Android's debug-only `run-as`, uninstalls each test APK and restores the original radio settings. Keep the USB connection and screen unlocked. From the Field repository, use a fresh directory for the gallery packages, APKs and results.
 
 ```bash
 set -euo pipefail
 scratch=$(mktemp -d)
-repo=honua-io/honua-mobile
-gh api "repos/$repo/actions/runs/$MOBILE_RUN_ID" > "$scratch/mobile-run.json"
-jq -e --arg sha "$MOBILE_SHA" --arg repo "$repo" \
-  '.head_sha == $sha and .head_repository.full_name == $repo and .path == ".github/workflows/ci.yml" and .conclusion == "success"' \
-  "$scratch/mobile-run.json"
-gh run download "$MOBILE_RUN_ID" --repo "$repo" --name mobile-mapview-candidate --dir "$scratch/feed"
-python3 scripts/e2e/mapview-candidate-feed.py --mobile-head-sha "$MOBILE_SHA" "$scratch/feed" "$scratch/mapview.config" > "$scratch/package-sha256.txt"
+python3 scripts/e2e/mapview-candidate-feed.py --published "$scratch/feed" "$scratch/mapview.config" > "$scratch/package-sha256.txt"
 git worktree add --detach "$scratch/legacy" HEAD
 git worktree add --detach "$scratch/mapview" HEAD
 git rev-parse HEAD > "$scratch/field-sha.txt"
@@ -62,7 +56,7 @@ Both signed Debug APKs displayed the cached raster, saved the edited polygon aft
 | Field process PSS (KiB) | 396,277 | 440,596 |
 | Separately observed Field-bound WebView sandbox PSS (KiB) | No process observed | 50,967 |
 
-Android did not expose a separately attributable GPU process. The local Maps package contained neutral and Android assemblies and had SHA-256 `3d1b0dd261f7494da7eb3b8b54e55b82e475fc87d2a449efeacf628ec7ffe557`. The CI comparison uses the five-target Maps package from the pinned upstream run. In an earlier local comparison the default and opt-in paths reached 5.21 and 9.47 vertex-drag fps respectively. Both comparisons missed the 60 fps target. The default stays on alpha.2 pending measurements on a target handset.
+Android did not expose a separately attributable GPU process. The local Maps package contained neutral and Android assemblies and had SHA-256 `3d1b0dd261f7494da7eb3b8b54e55b82e475fc87d2a449efeacf628ec7ffe557`. The initial hosted CI comparison used the five-target Maps package from the pinned upstream run. In an earlier local comparison the default and opt-in paths reached 5.21 and 9.47 vertex-drag fps respectively. Both comparisons missed the 60 fps target. The default stays on alpha.2 pending measurements on a target handset.
 
 ## Pixel 8 device run, December 1, 2026
 

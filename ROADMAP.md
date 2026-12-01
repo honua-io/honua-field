@@ -15,6 +15,8 @@ collection product across `honua-mobile` and `honua-field`.
   `Honua.Mobile.FieldCollection`) — **consolidated into this repo (Apache-2.0)**. Third-
   party Apache portions retain their notices.
 
+The [Field Core disposition](docs/field-core-disposition.md) records ownership, migration dependencies and consumer compatibility for 69 existing files.
+
 ## Migration plan: port the field layer into Field
 
 1. **Scaffold** — repo foundation, `Honua.Field.Core`, tests, MAUI app shell.

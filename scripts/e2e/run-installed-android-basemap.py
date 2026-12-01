@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import math
+import re
 import runpy
 import sqlite3
 import struct
@@ -70,7 +71,8 @@ def set_network(device, enabled):
         while time.monotonic() < deadline:
             if (device.shell("settings", "get", "global", "airplane_mode_on") == "1"
                     and device.shell("settings", "get", "global", "wifi_on") == "0"
-                    and device.shell("settings", "get", "global", "mobile_data") in {"0", "null"}):
+                    and re.search(r"^\s*Active default network:\s*none\s*$",
+                                  device.shell("dumpsys", "connectivity"), re.I | re.M)):
                 return
             time.sleep(1)
         raise RuntimeError("Android did not switch to offline mode")

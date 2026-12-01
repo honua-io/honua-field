@@ -229,6 +229,15 @@ def exercise(device, apk, directory, candidate, result):
         result["offlineAtEnd"] = geometry["wait_offline"](device)
         device.shell("am", "force-stop", PACKAGE)
         result["sqliteTiles"] = basemap["source_tiles"](device, directory, basemap["LEGACY_TEMPLATE"], tile)
+    except Exception as error:
+        result["error"] = str(error)
+        try:
+            geometry["snapshot"](device, directory, "failure")
+            device.shell("uiautomator", "dump", device.xml_path)
+            (directory / "failure.xml").write_bytes(device.adb("exec-out", "cat", device.xml_path))
+        except (OSError, RuntimeError, subprocess.SubprocessError) as diagnostic_error:
+            result["diagnosticError"] = str(diagnostic_error)
+        raise
     finally:
         device.adb("uninstall", PACKAGE)
 

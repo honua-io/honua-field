@@ -164,7 +164,16 @@ public partial class GeometryCapturePage : ContentPage
             return;
         }
 
-        // Pan: shift the centre opposite the drag so the map follows the finger.
+        PanBy(dx, dy);
+    }
+
+    private void PanBy(float dx, float dy)
+    {
+        if (dx == 0 && dy == 0)
+        {
+            return;
+        }
+
 #if HONUA_FIELD_MAPVIEW
         PanMapView(dx, dy);
 #else
@@ -185,6 +194,12 @@ public partial class GeometryCapturePage : ContentPage
         var point = e.Touches.Length == 1 ? e.Touches[0] : _lastDrag;
         var dragged = _moved > TapThreshold ||
             Math.Abs(point.X - _gestureStart.X) + Math.Abs(point.Y - _gestureStart.Y) > TapThreshold;
+        if (dragged && _dragVertex is null)
+        {
+            // Android can coalesce move events; the release point carries the rest of the pan.
+            PanBy(point.X - _lastDrag.X, point.Y - _lastDrag.Y);
+        }
+
         if (_gpsCapture is null)
         {
             if (_vm.SnapEnabled && (_snapPrincipal != ActiveSnapPrincipal() || _snapDeployment != _settings.BaseUri

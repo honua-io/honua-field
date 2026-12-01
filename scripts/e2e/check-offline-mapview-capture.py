@@ -72,7 +72,10 @@ def move(device, before, density, pan=(0, 0)):
     actual = moved["coordinates"][0]
     check(actual[1:3] == orig[1:3] and actual[0] != orig[0], "Drag did not move just the selected vertex")
     x, y = screen_point(rect, actual[0], density)
-    check(math.dist((x + pan[0], y + pan[1]), end) <= 12*density, "Exported vertex drifted from touch position")
+    projected = x + pan[0], y + pan[1]
+    check(math.dist(projected, end) <= 12*density,
+          f"Exported vertex {actual[0]} projects to {projected}, expected release {end} after pan {pan}. "
+          f"Canvas {rect}, density {density}")
     return moved
 
 

@@ -2,5 +2,6 @@
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33"/>
   <application android:debuggable="true" android:label="Disposable Fixture Input"/>
   <instrumentation android:name=".FixtureInput" android:targetPackage="io.honua.fixtureinput"/>
+  <instrumentation android:name=".CaptureInput" android:targetPackage="io.honua.fixtureinput"/>
   <instrumentation android:name=".StartupProbe" android:targetPackage="io.honua.fixtureinput"/>
 </manifest>

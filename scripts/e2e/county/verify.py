@@ -33,6 +33,12 @@ def geometry_matches(expected, geometry):
     return [ring_key(r) for r in geometry["rings"]] == [ring_key(r) for r in coords]
 
 
+def check_spatial_reference(source, document):
+    reference = document.get("spatialReference")
+    if not isinstance(reference, dict) or reference.get("wkid") != 4326 or reference.get("latestWkid", 4326) != 4326:
+        raise ValueError(f"{source}: expected EPSG:4326, received {reference!r}")
+
+
 def check_features(layer, rows):
     expected = {asset["objectid"]: asset for asset in layer["assets"]}
     ids = [row["attributes"]["objectid"] for row in rows]
@@ -57,9 +63,11 @@ def verify(base_url):
     for layer in layers:
         url = f"{service}/{layer['id']}"
         metadata = request(url)
+        check_spatial_reference(url, metadata)
         if metadata["geometryType"] != TYPES[layer["type"]]:
             raise ValueError(f"{layer['name']}: unexpected geometry type {metadata['geometryType']}")
         result = request(f"{url}/query", where="1=1", outFields="*", returnGeometry="true", outSR=4326)
+        check_spatial_reference(f"{url}/query", result)
         check_features(layer, result["features"])
     print(f"Verified {sum(len(layer['assets']) for layer in layers)} county assets in {len(layers)} layers at {service}")
 

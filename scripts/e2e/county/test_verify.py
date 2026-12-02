@@ -1,7 +1,7 @@
 import unittest
 from copy import deepcopy
 
-from verify import check_features, ring_key
+from verify import check_features, check_spatial_reference, ring_key
 
 
 class ReadbackTests(unittest.TestCase):
@@ -21,6 +21,16 @@ class ReadbackTests(unittest.TestCase):
         self.row["geometry"]["x"] = 3
         with self.assertRaisesRegex(ValueError, "geometry"):
             check_features(self.layer, [self.row])
+
+    def test_metadata_and_query_require_wgs84(self):
+        for source in ("layer", "query"):
+            check_spatial_reference(source, {"spatialReference": {"wkid": 4326}})
+            check_spatial_reference(source, {"spatialReference": {"wkid": 4326, "latestWkid": 4326}})
+            for invalid in ({}, {"wkid": 3857}, {"wkid": 4326, "latestWkid": 3857}):
+                with self.subTest(source=source, reference=invalid), self.assertRaisesRegex(ValueError, "EPSG:4326"):
+                    check_spatial_reference(source, {"spatialReference": invalid})
+            with self.assertRaisesRegex(ValueError, "EPSG:4326"):
+                check_spatial_reference(source, {})
 
     def test_closed_ring_can_rotate_or_reverse(self):
         a, b, c = [1, 1], [3, 1], [1, 3]

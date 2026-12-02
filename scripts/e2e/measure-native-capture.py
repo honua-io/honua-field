@@ -131,11 +131,16 @@ def record_footer(device, directory, name, *, enabled):
         summaries = [n for n in nodes if n.get("text", "").endswith("field(s) need attention.")]
         if bool(summaries) == enabled:
             return None
-        # Shell's horizontal pager contains the whole page, including its fixed footer.
-        vertical_scrolls = [node for node in nodes if node.get("class", "").endswith("ScrollView")
-                            and not node.get("class", "").endswith("HorizontalScrollView")]
-        if any(submit in area.iter("node") for area in vertical_scrolls):
+        form = next((node for node in nodes
+                     if node.get("resource-id", "").rsplit("/", 1)[-1] == "field_form_fields"
+                     or node.get("content-desc") == "field_form_fields"), None)
+        if form is None:
+            return None
+        if submit in form.iter("node"):
             raise RuntimeError("Submit is inside the scrolling form")
+        field_left, field_top, field_right, field_bottom = device.bounds(form)
+        if field_right <= field_left or field_bottom <= field_top or top < field_bottom:
+            return None
         return True
 
     device.screen(footer_matches, f"visible {name} footer")

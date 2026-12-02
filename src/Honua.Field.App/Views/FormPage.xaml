@@ -161,7 +161,7 @@
     </ContentPage.Resources>
 
     <Grid Style="{StaticResource FieldFormColumn}" RowDefinitions="*,Auto" SafeAreaEdges="All">
-        <ScrollView>
+        <ScrollView AutomationId="field_form_fields">
             <VerticalStackLayout Padding="16" Spacing="14">
 
                 <!-- Scalar fields -->

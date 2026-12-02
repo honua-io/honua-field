@@ -119,6 +119,8 @@ class Observer:
     def __init__(self, args):
         self.lock = threading.Lock()
         self.credential_requests = 0
+        self.expected_sign_in = None
+        self.signed_out_request_count = None
         self.exchange_count = 0
         self.exchange_denied = False
         self.phase = 0
@@ -134,6 +136,22 @@ class Observer:
             def log_message(self, *_):
                 pass
 
+            def parse_request(self):
+                if not super().parse_request():
+                    return False
+                path = urlsplit(self.path).path
+                with observer.lock:
+                    if carries_credentials(path, self.headers):
+                        observer.credential_requests += 1
+                    # Capture eligibility when the headers arrive, including for requests
+                    # whose bodies are still in flight when the second worker taps Sign in.
+                    self.expected_sign_in = None
+                    if (self.command == "POST" and path == DEPLOYMENT_PREFIX + TOKEN_ROUTE
+                            and self.headers.get_content_type() == "application/x-www-form-urlencoded"
+                            and "Authorization" not in self.headers and "X-API-Key" not in self.headers):
+                        self.expected_sign_in = observer.expected_sign_in
+                return True
+
             def do_POST(self):
                 self.forward()
 
@@ -144,8 +162,6 @@ class Observer:
                 path = urlsplit(self.path)
                 with observer.lock:
                     phase = observer.phase
-                    if carries_credentials(path.path, self.headers):
-                        observer.credential_requests += 1
                 if path.path not in {DEPLOYMENT_PREFIX + route for route in (PROFILE_ROUTE, TASKS_ROUTE, TOKEN_ROUTE)}:
                     self.send_error(404)
                     return
@@ -169,7 +185,11 @@ class Observer:
                     with response:
                         encoded = response.read()
                         if response.status == 200:
-                            observer.observe(path, json.loads(encoded), headers.get("Authorization", ""), args, phase)
+                            body = json.loads(encoded)
+                            observer.observe(path, body, headers.get("Authorization", ""), args, phase)
+                            if self.expected_sign_in and isinstance(body.get("token"), str) and body["token"]:
+                                form = parse_qs(data.decode("utf-8"))
+                                observer.finish_worker_sign_in(self.expected_sign_in, form)
                         self.send_response(response.status)
                         self.send_header("Content-Type", response.headers.get("Content-Type", "application/json"))
                         self.send_header("Content-Length", str(len(encoded)))
@@ -183,6 +203,26 @@ class Observer:
         front.load_cert_chain(args.tls_cert, args.tls_key)
         self.server.socket = front.wrap_socket(self.server.socket, server_side=True)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def expect_worker_sign_in(self, username, password):
+        with self.lock:
+            self.expected_sign_in = (username, password)
+
+    def finish_worker_sign_in(self, expected, form):
+        with self.lock:
+            if (self.expected_sign_in == expected
+                    and form.get("username") == [expected[0]] and form.get("password") == [expected[1]]):
+                # Only the successful, explicitly requested exchange may carry credentials.
+                self.signed_out_request_count = self.credential_requests - 1
+                self.expected_sign_in = None
+
+    def verify_signed_out_traffic(self):
+        with self.lock:
+            if self.signed_out_request_count is None:
+                raise RuntimeError("The observer did not see the requested second worker sign-in")
+            if self.signed_out_request_count:
+                raise RuntimeError(f"Signed-out app sent {self.signed_out_request_count} credential-bearing requests")
+            return self.signed_out_request_count
 
     def observe(self, path, body, authorization, args, phase):
         with self.lock:

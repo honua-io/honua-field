@@ -68,13 +68,12 @@ def run(args):
         mapped = True
         account(android, "signed-out-relaunch")
         android.screen(signed_out, "empty sign-in fields after cold relaunch")
-        with observer.lock:
-            if observer.credential_requests:
-                raise RuntimeError("The signed-out app sent credentials on cold relaunch")
         pilot["enter"](android, state / "input/input.apk", worker["username"], worker["password"])
+        observer.expect_worker_sign_in(worker["username"], worker["password"])
         android.tap("Sign in", kind="Button")
         second_label = f"Signed in as {worker['username']}. Sync uses your account."
         android.element(second_label)
+        signed_out_requests = observer.verify_signed_out_traffic()
         first = observer.wait(0)
         android.shell("am", "force-stop", PACKAGE)
         with observer.lock:
@@ -85,7 +84,7 @@ def run(args):
         pilot["readback"](fixture, worker["username"], worker["password"])
         args.report.write_text(json.dumps({
             "apkSha256": original["apkSha256"], "distinctPersonalAccounts": True,
-            "emptySignInAfterSignOutAndRestart": True, "signedOutRelaunchCredentialRequests": 0,
+            "emptySignInAfterSignOutAndRestart": True, "signedOutRelaunchCredentialRequests": signed_out_requests,
             "secondWorkerTokenExchanges": observer.exchange_count, "secondWorkerVerifiedProfile": observer.verified_profile,
             "secondWorkerAuthenticatedRefreshes": first, "secondWorkerRelaunchAuthenticatedRefreshes": resumed,
         }, indent=2) + "\n")

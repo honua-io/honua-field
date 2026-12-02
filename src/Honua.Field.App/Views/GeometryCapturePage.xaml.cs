@@ -103,6 +103,7 @@ public partial class GeometryCapturePage : ContentPage
         _locationScopeIsCurrent = scopeIsCurrent;
         Title = "Pick location";
         TypePicker.IsVisible = OfflineAreaButton.IsVisible = GpsButton.IsVisible = SavedGeometryActions.IsVisible = false;
+        ReceiverButton.IsVisible = false;
         CancelLocationButton.IsVisible = true;
         DoneButton.Text = "Apply location";
 
@@ -851,6 +852,7 @@ public partial class GeometryCapturePage : ContentPage
 
         vm.BeginGpsAveraging();
         GpsButton.Text = "Cancel GPS";
+        ReceiverButton.IsEnabled = false;
         ShowGpsProgress(vm);
         try
         {
@@ -928,7 +930,7 @@ public partial class GeometryCapturePage : ContentPage
             vm.CancelGpsAveraging();
             _gpsCapture = null;
             GpsButton.Text = "Add GPS vertex";
-            GpsButton.IsEnabled = true;
+            ReceiverButton.IsEnabled = GpsButton.IsEnabled = true;
         }
     }
 
@@ -940,7 +942,7 @@ public partial class GeometryCapturePage : ContentPage
         }
 
         _gpsCapture.Cancel();
-        GpsButton.IsEnabled = false;
+        ReceiverButton.IsEnabled = GpsButton.IsEnabled = false;
         ShowGpsStatus(null);
     }
 

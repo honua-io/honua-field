@@ -17,10 +17,7 @@ def segment(value):
     return base64.urlsafe_b64encode(value).rstrip(b"=")
 
 
-def main(directory, inspection):
-    base = "https://127.0.0.1:5191"
-    username = "pilot-crew-a"
-    service = "svc-field-inspections-feature"
+def worker_credentials(directory, username):
     now = int(time.time())
     header = segment(b'{"alg":"HS256","typ":"JWT"}')
     claims = segment(json.dumps({
@@ -30,7 +27,15 @@ def main(directory, inspection):
     signature = segment(hmac.digest((directory / "signing").read_bytes().strip(),
                                     header + b"." + claims, hashlib.sha256))
     jwt = b".".join((header, claims, signature)).decode()
-    (directory / "worker.json").write_text(json.dumps({"username": username, "password": jwt}))
+    return {"username": username, "password": jwt}
+
+
+def main(directory, inspection):
+    base = "https://127.0.0.1:5191"
+    service = "svc-field-inspections-feature"
+    credentials = worker_credentials(directory, "pilot-crew-a")
+    username, jwt = credentials["username"], credentials["password"]
+    (directory / "worker.json").write_text(json.dumps(credentials))
     context = ssl.create_default_context(cafile=str(directory / "tls.crt"))
 
     def post(route, data, headers):

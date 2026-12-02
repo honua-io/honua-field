@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Run on a disposable Android CI host with emulator-5554 booted.
+set -euo pipefail
+umask 077
+source scripts/e2e/fixtures/android-oidc-server.sh
+start_server
+db=(docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d honua)
+"${db[@]}" < scripts/e2e/fixtures/field-runtime-inspection.sql >/dev/null
+bash scripts/e2e/seed-feature-sync.sh server-candidate "$container" postgres honua >/dev/null
+kill "$server_pid"
+wait "$server_pid" || true
+server_pid=
+start_server
+
+# Check that two ordinary users can read the same published site before allocating the second device.
+python3 - "$state" <<'PY'
+from pathlib import Path
+import json
+import runpy
+import sys
+
+state = Path(sys.argv[1])
+credentials = runpy.run_path("scripts/e2e/fixtures/seed-assigned-work.py")["worker_credentials"]
+gate = runpy.run_path("scripts/e2e/check-two-client-replicas.py")
+fixture = gate["Fixture"](5191, state / "tls.crt")
+profiles = []
+for user in ("worker-a", "worker-b"):
+    login = credentials(state, user)
+    headers, profile = fixture.sign_in(login)
+    assert gate["read_site"](fixture, headers)
+    (state / (user + ".json")).write_text(json.dumps(login))
+    profiles.append(profile)
+for identity in ("actorId", "personalActorId"):
+    assert profiles[0][identity] != profiles[1][identity]
+PY
+bash scripts/e2e/assigned-work-input/build.sh "$state/input"
+
+"$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name worker-b \
+    --package 'system-images;android-33;google_apis;x86_64' --device pixel_2 <<< no
+"$ANDROID_HOME/emulator/emulator" -avd worker-b -port 5556 -memory 1536 -cores 2 \
+    -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -noaudio \
+    -no-metrics -camera-back none > "$state/worker-b-emulator.log" 2>&1 &
+second=$!
+trap 'kill "$second" 2>/dev/null || true; cleanup' EXIT
+ready=false
+for ((i=0; i<180; i++)); do
+    kill -0 "$second"
+    if [[ $(timeout 6 adb -s emulator-5556 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]]; then
+        ready=true
+        break
+    fi
+    sleep 2
+done
+if [[ $ready != true ]]; then
+    echo "Second Android device failed to boot" >&2
+    exit 1
+fi
+for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
+    adb -s emulator-5556 shell settings put global "$setting" 0
+done
+adb -s emulator-5556 shell input keyevent 82
+for serial in emulator-5554 emulator-5556; do trust_fixture_ca "$serial"; done
+
+receipts="$RUNNER_TEMP/two-client-replica"
+mkdir -p "$receipts"
+jq -n --arg field "$(git rev-parse HEAD)" --arg sdk "$(git -C sdk-candidate rev-parse HEAD)" \
+    --arg server "$(git -C server-candidate rev-parse HEAD)" --arg version "$SDK_CANDIDATE" \
+    '{field:$field,sdk:$sdk,server:$server,sdkVersion:$version}' > "$receipts/provenance.json"
+python3 scripts/e2e/check-two-client-replicas.py "$RUNNER_TEMP/replica.apk" emulator-5554 emulator-5556 \
+    --port 5191 --ca "$state/tls.crt" --input-apk "$state/input/input.apk" \
+    --worker-a-credentials "$state/worker-a.json" --worker-b-credentials "$state/worker-b.json" \
+    --operator-key "$state/admin" --artifacts "$receipts"

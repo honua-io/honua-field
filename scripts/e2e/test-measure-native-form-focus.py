@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import runpy
 import unittest
+from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
 
 driver = runpy.run_path(str(Path(__file__).with_name("measure-native-form-focus.py")))
@@ -17,6 +18,36 @@ def measure(*events):
 
 
 class FocusTests(unittest.TestCase):
+    def test_setup_retries_dropped_shutter_only_on_live_camera_then_returns_to_field(self):
+        camera = "com.android.camera2"
+        device = Mock()
+        device.bounds.side_effect = lambda node: (int(node.get("x")), 0, int(node.get("x")), 10)
+
+        def screen(predicate, description, **options):
+            def observe(package, *buttons):
+                root = ET.Element("hierarchy")
+                for name, enabled, x in buttons:
+                    ET.SubElement(root, "node", {"package": package, "resource-id": f"{package}:id/{name}",
+                                                 "enabled": enabled, "x": str(x)})
+                return predicate(root)
+
+            shutter = ("shutter_button", "true", 10)
+            confirm = ("done_button", "true", 20)
+            self.assertIsNone(observe("another.camera", shutter))
+            self.assertIsNone(observe(camera, ("shutter_button", "false", 2)))
+            self.assertIsNone(observe(camera, shutter))
+            self.assertIsNone(observe(camera, shutter))
+            self.assertIsNone(observe(camera, shutter))
+            self.assertIsNone(observe(camera, shutter, confirm))
+            self.assertIsNone(observe(camera, shutter))
+            self.assertTrue(observe(driver["PACKAGE"], ("site_name", "true", 30)))
+
+        device.screen.side_effect = screen
+        with patch("time.monotonic", side_effect=[10, 11, 14, 15]):
+            driver["capture_setup_photo"](device, camera)
+        self.assertEqual([("input", "tap", x, "5") for x in ("10", "10", "20")],
+                         [call.args for call in device.shell.call_args_list])
+
     def test_second_photo_removal_requires_the_original_marked_photo_and_single_item(self):
         def tree(count, summary, package=driver["PACKAGE"]):
             root = ET.Element("hierarchy")

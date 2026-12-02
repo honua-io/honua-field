@@ -150,6 +150,41 @@ def named(name):
     return lambda row: any(name.casefold() == str(row.get(key, "")).casefold() for key in ("text", "description"))
 
 
+def capture_setup_photo(device, camera):
+    shutter = {name.casefold() for name in capture["SHUTTER"]}
+    confirmation = {"done_button", "btn_done", "review_done", "done", "use photo", "confirm"}
+    attempts = {"shutter": 0, "confirm": 0}
+    next_tap = 0
+
+    def advance(root):
+        nonlocal next_tap
+        nodes = list(root.iter("node"))
+        if attempts["confirm"] and any(node.get("package") == PACKAGE for node in nodes):
+            return True
+        # On Camera2 the shutter can appear before the launch animation accepts input.
+        # Retry only while the same camera still exposes that stage's enabled button.
+        for stage, names in (("confirm", confirmation), ("shutter", shutter)):
+            if stage == "shutter" and attempts["confirm"]:
+                continue
+            for node in nodes:
+                if node.get("package") != camera or node.get("enabled") != "true":
+                    continue
+                labels = (node.get("resource-id", "").rsplit("/", 1)[-1],
+                          node.get("content-desc", ""), node.get("text", ""))
+                if not any(label.casefold() in names for label in labels):
+                    continue
+                now = time.monotonic()
+                if attempts[stage] < 3 and (not attempts[stage] or now >= next_tap):
+                    left, top, right, bottom = device.bounds(node)
+                    device.shell("input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+                    attempts[stage] += 1
+                    next_tap = now + 3
+                return None
+        return None
+
+    device.screen(advance, "the camera review to accept the photo and return to Field", timeout=75)
+
+
 def prepare_two_photos(device, directory):
     for permission in ("CAMERA", "ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"):
         device.shell("pm", "grant", PACKAGE, "android.permission." + permission)
@@ -161,8 +196,7 @@ def prepare_two_photos(device, directory):
     for count in (1, 2):
         tap(device, ["Add photo"], scroll=True)
         tap(device, ["Take photo"])
-        tap(device, ["shutter_button", "photo_capture", "Take photo", "Take picture", "Shutter"], package=camera)
-        tap(device, ["done_button", "btn_done", "review_done", "done", "Use photo", "Confirm"], package=camera)
+        capture_setup_photo(device, camera)
         capture["control"](device, [f"{count} attached"], PACKAGE, scroll=True)
         if count == 1:
             capture["mark_up_warmup_photo"](device)
@@ -321,8 +355,7 @@ def run(device, apk, helper, directory, exercise=None):
         device.install(apk, verify_run_as=False)
         device.install(helper, verify_run_as=False)
         device.launch()
-        tap(device, ["Sample Inspection Demo"], scroll=True)
-        capture["control"](device, ["site_name"], PACKAGE)
+        capture["open_sample_form"](device)
         (directory / "before-talkback.xml").write_bytes(device.adb("exec-out", "cat", device.xml_path))
         if exercise == "photos":
             prepare_two_photos(device, directory)
@@ -364,6 +397,8 @@ def run(device, apk, helper, directory, exercise=None):
                 (directory / "retained-photo.xml").write_bytes(device.adb("exec-out", "cat", device.xml_path))
     except Exception as error:
         report["error"] = str(error)
+        current_xml = device.shell("cat " + shlex.quote(device.xml_path) + " 2>/dev/null || true")
+        (directory / "last-hierarchy.xml").write_text(current_xml)
         raise
     finally:
         try:

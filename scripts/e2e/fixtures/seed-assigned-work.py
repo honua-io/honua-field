@@ -35,12 +35,11 @@ def read_county_signs(layer, features):
             for asset in layer["assets"]}
 
 
-def main(directory, inspection, county_service, county_sign, county_road, county_parcel=False):
+def main(directory, inspection, county_service, county_sign, county_road, county_parcel=False, county_stormwater=False):
     base = "https://127.0.0.1:5191"
     username = "pilot-crew-a"
     service_name = "field_county_inspections" if county_service else "field_inspections"
     service = "svc-field-county-inspections-feature" if county_service else "svc-field-inspections-feature"
-    layer_id = 69107 if county_parcel else 69106 if county_road else 69101 if county_service else 68950
     now = int(time.time())
     header = segment(b'{"alg":"HS256","typ":"JWT"}')
     claims = segment(json.dumps({
@@ -70,7 +69,9 @@ def main(directory, inspection, county_service, county_sign, county_road, county
         fixture = {}
         fields = {"assetId": "objectid"}
         title = "Assigned inspection host fixture"
+        layer_id = 69101 if county_service else 68950
         if county_road:
+            layer_id = 69106
             road = run_path(str(Path(__file__).resolve().parents[1] / "county/road_inspection.py"))
             roads = road["read_roads"](lambda route: post(route, None, {}))
             road["check_seed"](roads)
@@ -80,7 +81,17 @@ def main(directory, inspection, county_service, county_sign, county_road, county
             fields.update(condition="condition", lastInspected="last_inspected")
             fixture = {"fixtureRevision": os.environ["GITHUB_SHA"], "layerId": layer_id,
                        "roadCode": code, "roadsBefore": roads}
+        elif county_stormwater:
+            layer_id = 69105
+            storm = run_path(str(Path(__file__).resolve().parents[1] / "county/stormwater.py"))
+            assets = storm["read_assets"](lambda route: post(route, None, {}))
+            outfall, basin = storm["selected_pair"](assets)
+            asset_id = str(outfall["objectid"])
+            title = "Screen " + outfall["asset_code"]
+            fixture = {"fixtureRevision": os.environ["GITHUB_SHA"], "layerId": layer_id,
+                       "basinLabel": basin["name"], "stormwaterBefore": assets}
         elif county_parcel:
+            layer_id = 69107
             parcel = run_path(str(Path(__file__).resolve().parents[1] / "county/parcel_reinspection.py"))
             parcels = parcel["read_parcels"](lambda route: post(route, None, {}))
             asset_id = parcel["PARCEL_ID"]
@@ -161,10 +172,11 @@ if __name__ == "__main__":
     group.add_argument("--county-sign", action="store_true")
     group.add_argument("--county-road", action="store_true")
     group.add_argument("--county-parcel", action="store_true")
+    group.add_argument("--county-stormwater", action="store_true")
     options = args.parse_args()
     try:
-        county = options.county_sign or options.county_road or options.county_parcel
+        county = options.county_sign or options.county_road or options.county_parcel or options.county_stormwater
         main(options.directory, options.inspection or county, options.county_service or county,
-             options.county_sign, options.county_road, options.county_parcel)
+             options.county_sign, options.county_road, options.county_parcel, options.county_stormwater)
     except (OSError, ValueError, KeyError) as error:
         raise SystemExit(f"Assignment fixture setup failed ({type(error).__name__})") from None

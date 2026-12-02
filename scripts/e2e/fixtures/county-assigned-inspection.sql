@@ -16,7 +16,7 @@ DECLARE
 BEGIN
     IF layer_id = '69106' THEN
         capabilities := capabilities || '["Update"]'::jsonb;
-    ELSIF layer_id NOT IN ('69101','69107') THEN
+    ELSIF layer_id NOT IN ('69101','69105','69107') THEN
         RAISE EXCEPTION 'Unsupported county assignment layer %', layer_id;
     END IF;
     FOR snapshot IN

@@ -84,16 +84,23 @@ sed -n '/^CREATE OR REPLACE FUNCTION honua\.seed_metadata_v2_compat_snapshot()/,
 service=field_inspections
 layer=68950
 scope=()
-if [[ ${COUNTY_SIGN:-false} == true || ${COUNTY_ROAD:-false} == true || ${COUNTY_PARCEL:-false} == true ]]; then
+fixture=--inspection
+workbook=--assigned-work
+if [[ ${COUNTY_SIGN:-false} == true ]]; then fixture=--county-sign; layer=69101; fi
+if [[ ${COUNTY_ROAD:-false} == true ]]; then fixture=--county-road; layer=69106; fi
+if [[ ${COUNTY_PARCEL:-false} == true ]]; then fixture=--county-parcel; layer=69107; fi
+if [[ ${COUNTY_STORMWATER:-false} == true ]]; then
+    fixture=--county-stormwater
+    workbook=--county-stormwater
+    layer=69105
+fi
+if [[ $fixture != --inspection ]]; then
     service=field_county_inspections
-    layer=69101
-    if [[ ${COUNTY_ROAD:-false} == true ]]; then layer=69106; fi
-    if [[ ${COUNTY_PARCEL:-false} == true ]]; then layer=69107; fi
     scope+=(--county-service)
     "${db[@]}" -1 -v "county_assets=$(cat scripts/e2e/county/assets.json)" -f - < scripts/e2e/county/seed.sql >/dev/null
 fi
 "${db[@]}" -1 -f - < scripts/e2e/fixtures/activate-field-runtime-metadata.sql >/dev/null
-if [[ ${COUNTY_SIGN:-false} == true || ${COUNTY_ROAD:-false} == true || ${COUNTY_PARCEL:-false} == true ]]; then
+if [[ $fixture != --inspection ]]; then
     "${db[@]}" -1 -v county_layer="$layer" -f - < scripts/e2e/fixtures/county-assigned-inspection.sql >/dev/null
 fi
 printf "%s\n" restarting-with-seed >> "$RUNNER_TEMP/assigned-work-stage.txt"
@@ -103,7 +110,7 @@ server_pid=
 start_server
 printf "%s\n" importing-assigned-work-form >> "$RUNNER_TEMP/assigned-work-stage.txt"
 printf 'X-API-Key: %s\n' "$(cat "$state/admin")" > "$state/admin-header"
-python3 scripts/e2e/fixtures/write-field-runtime-workbook.py --assigned-work "$state/inspection.xlsx"
+python3 scripts/e2e/fixtures/write-field-runtime-workbook.py "$workbook" "$state/inspection.xlsx"
 api=(curl --fail-with-body --silent --show-error --cacert "$state/tls.crt" -H @"$state/admin-header")
 base=https://127.0.0.1:5191/api/v1/admin/forms
 "${api[@]}" -F "file=@$state/inspection.xlsx" "$base/import?serviceId=$service&layerId=$layer" > "$state/draft.json"
@@ -193,23 +200,19 @@ SQL
         python3 scripts/e2e/county/parcel_reinspection.py "$state/native-report.json" "$state/parcel-records.json"
         extra=$(jq -c '{parcelInspectionRows: .}' "$state/parcel-records.json")
     fi
+    if [[ $fixture == --county-stormwater ]]; then
+        "${db[@]}" -At -v asset_id="$(jq -er .assetId "$task_file")" -v profile_id="$(jq -er .profileId "$task_file")" \
+            -f - < scripts/e2e/county/read-stormwater-inspection.sql > "$state/screening-records.json"
+        python3 scripts/e2e/county/stormwater.py "$state/native-report.json" "$state/screening-records.json"
+        extra=$(jq -c '{screeningRows: .}' "$state/screening-records.json")
+    fi
     jq --arg server "$(git -C server-candidate rev-parse HEAD)" --argjson count "$inspection_count" --argjson extra "$extra" \
        --arg apk "$(jq -er .apkSha256 "$state/report.json")" \
        '. + $extra + {serverRevision: $server, inspectionRows: $count, apkSha256: $apk}' "$state/native-report.json" > "$receipt"
 }
 
-if [[ ${COUNTY_PARCEL:-false} == true ]]; then
-    run_native_inspection camera "$state/camera-task.json" "$RUNNER_TEMP/assigned-work-native-camera-inspection.json" --county-parcel
-    exit 0
-fi
-
-if [[ ${COUNTY_ROAD:-false} == true ]]; then
-    run_native_inspection camera "$state/camera-task.json" "$RUNNER_TEMP/assigned-work-native-camera-inspection.json" --county-road
-    exit 0
-fi
-
-if [[ ${COUNTY_SIGN:-false} == true ]]; then
-    run_native_inspection camera "$state/camera-task.json" "$RUNNER_TEMP/assigned-work-native-camera-inspection.json" --county-sign
+if [[ $fixture != --inspection ]]; then
+    run_native_inspection camera "$state/camera-task.json" "$RUNNER_TEMP/assigned-work-native-camera-inspection.json" "$fixture"
     exit 0
 fi
 

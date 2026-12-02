@@ -47,7 +47,9 @@ def check_features(layer, rows):
     for row in rows:
         fields = row["attributes"]
         asset = expected[fields["objectid"]]
-        for field in ("asset_code", "name", "condition"):
+        for field in ("asset_code", "name", "condition", "catch_basin"):
+            if field not in asset:
+                continue
             if fields.get(field) != asset[field]:
                 raise ValueError(f"{layer['name']}/{fields['objectid']}: unexpected {field}: {fields.get(field)!r}")
         if not geometry_matches(asset["geometry"], row["geometry"]):

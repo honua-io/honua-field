@@ -27,7 +27,8 @@ FROM county_layers CROSS JOIN (VALUES ('objectid','Integer',0), ('asset_code','S
     ('name','String',2), ('condition','String',3), ('shape','Geometry',4)) AS f(name,type,position);
 
 INSERT INTO honua.layer_fields (layer_id, field_name, field_type, field_order, nullable)
-VALUES (69106, 'last_inspected', 'DateTime', 5, false);
+VALUES (69106, 'last_inspected', 'DateTime', 5, false),
+       (69105, 'catch_basin', 'String', 5, false);
 
 INSERT INTO features (layer_id, objectid, geometry, attributes)
 SELECT id, (asset->>'objectid')::bigint, ST_SetSRID(ST_GeomFromGeoJSON(asset->'geometry'),4326),

@@ -129,6 +129,27 @@ def attached_photo_geotag(root):
     return None
 
 
+def attached_photo_without_location(root):
+    labels = [node.get("text", "") for node in root.iter("node") if node.get("package") == PACKAGE]
+    if "1 attached" in labels:
+        for label in labels:
+            details = label.split(" · ")
+            if details[0] == "Photo" and not any(part.startswith("GPS ") for part in details):
+                return label
+    return None
+
+
+def deny_location_once(device):
+    def find_deny(root):
+        return next((node for node in root.iter("node")
+                     if node.get("package") in {"com.android.permissioncontroller", "com.google.android.permissioncontroller"}
+                     and node.get("resource-id", "").endswith(":id/permission_deny_button")), None)
+
+    deny = device.screen(find_deny, "Android location permission denial")
+    left, top, right, bottom = device.bounds(deny)
+    device.shell("input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+
+
 def record_footer(device, directory, name, *, enabled):
     def footer_matches(root):
         nodes = [node for node in root.iter("node") if node.get("package") == PACKAGE]
@@ -159,7 +180,7 @@ def record_footer(device, directory, name, *, enabled):
     (directory / f"footer-{name}.png").write_bytes(device.adb("exec-out", "screencap", "-p"))
 
 
-def trial(device, directory, index, camera):
+def trial(device, directory, index, camera, *, deny_location=False):
     token = uuid.uuid4().hex
     tap(device, ["Sample Inspection Demo"], scroll=True)
     if index == 1:
@@ -181,7 +202,12 @@ def trial(device, directory, index, camera):
         package=camera, marker=token + "-shutter")
     tap(device, ["done_button", "btn_done", "review_done", "done", "Use photo", "Confirm"],
         package=camera, marker=token + "-confirm")
-    geotag = device.screen(attached_photo_geotag, "one attached photo at the seeded GPS position")
+    if deny_location:
+        deny_location_once(device)
+        device.screen(attached_photo_without_location, "one untagged photo after a single permission denial")
+        geotag = None
+    else:
+        geotag = device.screen(attached_photo_geotag, "one attached photo at the seeded GPS position")
     if index == 1:
         mark_up_warmup_photo(device)
         record_footer(device, directory, "ready", enabled=True)
@@ -239,6 +265,15 @@ def run(device, apk, directory, count):
             persist()
         report["medianMs"] = {key: statistics.median(t["metrics"][key] for t in report["trials"][1:])
                               for key in INTERVALS}
+        persist()
+        # Keep the permission dialog outside the timed samples.
+        for permission in ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"]:
+            name = "android.permission." + permission
+            device.shell("pm", "revoke", PACKAGE, name)
+            device.shell("pm", "clear-permission-flags", PACKAGE, name, "user-set", "user-fixed")
+        device.shell("am", "force-stop", PACKAGE)
+        device.launch()
+        report["singleLocationDenial"] = trial(device, directory, count + 2, camera, deny_location=True)
         persist()
     except Exception as error:
         report["error"] = str(error)

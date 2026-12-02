@@ -743,7 +743,7 @@ public partial class FormPage : ContentPage
         {
             return await Geolocation.Default.GetLastKnownLocationAsync();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not PermissionException)
         {
             System.Diagnostics.Debug.WriteLine($"Cached location unavailable: {ex.GetType().Name}");
             return null;

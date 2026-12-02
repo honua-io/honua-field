@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: honua-io/honua-sdk-dotnet
-          ref: 7301b45dd3dbaedd60003280c738e23ced3d5feb
+          ref: 77b503b26b5af7313063cc2709b65f1fcc062f37
           path: sdk-candidate
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

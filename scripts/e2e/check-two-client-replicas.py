@@ -51,7 +51,12 @@ def read_site(fixture, headers):
 
 
 def value(device, control, expected=None):
+    last = {}
+
     def read(root):
+        status = gate["visible_node"](root, "ReplicaStatus")
+        if status is not None:
+            last["status"] = status.get("text", "")
         node = gate["visible_node"](root, control)
         if node is None:
             return None
@@ -61,7 +66,10 @@ def value(device, control, expected=None):
             text = text[len(label) + 1:].strip()
         actual = text or label
         return actual if actual and (expected is None or actual == expected) else None
-    return device.screen(read, f"{control} {expected or ''}".strip())
+    try:
+        return device.screen(read, f"{control} {expected or ''}".strip())
+    except RuntimeError as error:
+        raise RuntimeError(f"{error} Last replica status: {last.get('status', 'unavailable')}") from error
 
 
 def enter(device, control, text):

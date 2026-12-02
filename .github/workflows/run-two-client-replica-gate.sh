@@ -13,7 +13,7 @@ server_pid=
 start_server
 
 # Check that two ordinary users can read the same published site before allocating the second device.
-python3 - "$state" <<'PY'
+PYTHONPATH=scripts/e2e python3 - "$state" <<'PY'
 from pathlib import Path
 import json
 import runpy

@@ -67,14 +67,18 @@ def main(directory, inspection, worker_b):
             raise ValueError("Could not create inspection asset")
         asset_id = str(asset["objectId"])
         admin["Content-Type"] = "application/json"
-        profile = post("/api/v1/assets/profiles", json.dumps({
-            "commandId": str(uuid4()), "serviceId": service, "layerId": 68950,
-            "name": "Assigned work host fixture", "fields": {"assetId": "objectid"},
-            "conditionLabels": ["Excellent", "Good", "Fair", "Poor", "Failed"],
-            "inspectionFormId": "field_runtime_inspection", "serviceFormId": "field_runtime_inspection",
-            "state": "active",
-        }).encode(), admin)["profile"]
-        profile_id = profile["profileId"]
+        native_task = directory / "native-task.json"
+        if native_task.exists() and native_task.stat().st_size:
+            profile_id = json.loads(native_task.read_text())["profileId"]
+        else:
+            profile = post("/api/v1/assets/profiles", json.dumps({
+                "commandId": str(uuid4()), "serviceId": service, "layerId": 68950,
+                "name": "Assigned work host fixture", "fields": {"assetId": "objectid"},
+                "conditionLabels": ["Excellent", "Good", "Fair", "Poor", "Failed"],
+                "inspectionFormId": "field_runtime_inspection", "serviceFormId": "field_runtime_inspection",
+                "state": "active",
+            }).encode(), admin)["profile"]
+            profile_id = profile["profileId"]
         task = post("/api/v1/tasks", json.dumps({
             "commandId": str(uuid4()), "taskId": task_id, "type": "inspection", "serviceId": service,
             "profileId": profile_id, "assetId": asset_id, "assignee": actor,

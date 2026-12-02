@@ -10,6 +10,9 @@ on:
       - 'scripts/e2e/run-assigned-work-android.py'
       - 'scripts/e2e/run-shared-device-android.py'
       - 'scripts/e2e/test-run-shared-device-android.py'
+      - 'scripts/e2e/check-assigned-inspection.py'
+      - 'scripts/e2e/test-check-assigned-inspection.py'
+      - '.github/workflows/build-assigned-pilot-packages.sh'
       - 'scripts/e2e/assigned-work-input/**'
       - 'scripts/e2e/fixtures/**'
       - 'Directory.*'
@@ -32,8 +35,9 @@ jobs:
           persist-credentials: false
       - name: Check the optional installed smoke harness
         run: |
-          python3 -m py_compile scripts/e2e/{run-assigned-work-android,run-shared-device-android}.py
+          python3 -m py_compile scripts/e2e/{run-assigned-work-android,run-shared-device-android,check-assigned-inspection}.py
           python3 scripts/e2e/test-run-shared-device-android.py
+          python3 scripts/e2e/test-check-assigned-inspection.py
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
@@ -51,12 +55,29 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: honua-io/honua-sdk-dotnet
+          ref: 5f2dfcfb3219691d0ee707e1dfafce913f9ba508
+          path: assigned-candidates/sdk
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: honua-io/honua-mobile
+          ref: 1dc1c46dbe7b9a79dcb773ea625917fc6ee96152
+          path: assigned-candidates/mobile
+          persist-credentials: false
+      - name: Pack the pinned assignment-photo dependencies
+        env:
+          MSBuildEnableWorkloadResolver: 'false'
+        run: bash .github/workflows/build-assigned-pilot-packages.sh
       - name: Build installable Android pilot
         run: |
           set -euo pipefail
           project="src/Honua.Field.App/Honua.Field.App.csproj"
+          candidate=(-p:FieldAssignedSdkVersion=6.3.0-preview.669.2 -p:FieldAssignedMobileVersion=0.1.0-alpha.3.490.2 -p:RestoreConfigFile="$RUNNER_TEMP/assigned-pilot.config")
           dotnet workload install maui-android
-          dotnet build "$project" -f net11.0-android \
+          dotnet build "$project" "${candidate[@]}" -f net11.0-android \
             -t:InstallAndroidDependencies -p:AcceptAndroidSDKLicenses=True
           # Embed the isolated HTTPS fixture in this optional APK only.
           settings="src/Honua.Field.App/Resources/Raw/appsettings.json"
@@ -67,7 +88,7 @@ jobs:
             | .serviceId = "svc-field-inspections-feature"
             | .layerId = 68950
             | .formId = "field_runtime_inspection")' "$original" > "$settings"
-          dotnet build "$project" -f net11.0-android \
+          dotnet build "$project" "${candidate[@]}" -f net11.0-android \
             -c Release -t:SignAndroidPackage -p:AndroidPackageFormats=apk -p:AndroidKeyStore=false
           mapfile -d '' apks < <(find src/Honua.Field.App/bin/Release/net11.0-android -type f -name '*-Signed.apk' -print0)
           test "${#apks[@]}" -eq 1
@@ -84,7 +105,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: honua-io/honua-server
-          ref: 9def7b9ba2d9c271b059a36dc7d53000c45c7630
+          ref: 8bad62012dba399573fa1e29954033744f57c494
           path: server-candidate
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -117,14 +138,16 @@ jobs:
           profile: pixel_2
           disable-animations: true
           disable-spellchecker: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics -camera-back none
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics -camera-back emulated -camera-front none
           script: bash .github/workflows/run-assigned-work-android-gate.sh
       - name: Upload installed assignment diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: honua-field-assigned-work-diagnostics
-          path: ${{ runner.temp }}/assigned-work-stage.txt
+          path: |
+            ${{ runner.temp }}/assigned-work-stage.txt
+            ${{ runner.temp }}/assigned-inspection-screen.*
           if-no-files-found: ignore
       - name: Upload authenticated assignment readback
         if: ${{ !cancelled() }}
@@ -132,6 +155,15 @@ jobs:
         with:
           name: honua-field-assigned-work-readback
           path: ${{ runner.temp }}/assigned-work-readback.json
+          if-no-files-found: warn
+      - name: Upload installed inspection and photo readback
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: honua-field-assigned-work-native-inspection
+          path: |
+            ${{ runner.temp }}/assigned-work-native-inspection.json
+            ${{ runner.temp }}/assigned-work-native-camera-inspection.json
           if-no-files-found: warn
       - name: Upload host inspection and asset request receipts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

@@ -231,12 +231,20 @@ public sealed partial class GeoServicesFeatureSync
                 LayerId = target.LayerId,
                 Where = string.IsNullOrWhiteSpace(where) ? "1=1" : where,
                 SpatialFilter = filter,
+#if HONUA_FIELD_ASSIGNED_PHOTO
+                OutputCrs = new Native.SpatialReference { Wkid = 4326 },
+                Fields = ["*"],
+                IncludeGeometry = true,
+                Offset = offset,
+                Limit = pageSize,
+#else
                 OutSr = new Native.SpatialReference { Wkid = 4326 },
                 OutFields = ["*"],
                 ReturnGeometry = true,
                 // The server orders paged reads by this layer's declared object ID.
                 ResultOffset = offset,
                 ResultRecordCount = pageSize,
+#endif
             }, cancellationToken).ConfigureAwait(false);
 
             var records = new List<PulledRecord>(response.Features.Count);

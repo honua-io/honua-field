@@ -37,13 +37,21 @@ public partial class InboxPage : ContentPage
         IHttpClientFactory httpClientFactory,
         IRelatedRecordStore relatedStore,
         AppSettings settings,
-        IAuthSessionStore sessions)
+        IAuthSessionStore sessions
+#if HONUA_FIELD_ASSIGNED_PHOTO
+        , Core.Storage.AssignedWorkPilot? pilot = null, PublishedInspectionPages? inspections = null
+#endif
+        )
     {
         _book = book ?? throw new ArgumentNullException(nameof(book));
         _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
         _relatedStore = relatedStore ?? throw new ArgumentNullException(nameof(relatedStore));
         _settings = settings;
         _sessions = sessions;
+#if HONUA_FIELD_ASSIGNED_PHOTO
+        _pilot = pilot;
+        _inspections = inspections;
+#endif
         InitializeComponent();
     }
 
@@ -60,6 +68,10 @@ public partial class InboxPage : ContentPage
         _viewModel = InboxViewModel.CreateDemo(DemoUserId, SampleForms.FieldSite().FormId);
         _viewModel.OpenRequested += OnOpenRequested;
         BindingContext = _viewModel;
+#if HONUA_FIELD_ASSIGNED_PHOTO
+        _sessions.Changed += OnAssignedSessionChanged;
+        ReloadAssigned();
+#endif
     }
 
     private void OnAssignmentSelected(object? sender, SelectionChangedEventArgs e)

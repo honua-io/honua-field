@@ -95,7 +95,13 @@ base=https://127.0.0.1:5191/api/v1/admin/forms
 "${api[@]}" -F "file=@$state/inspection.xlsx" "$base/import?serviceId=field_inspections&layerId=68950" > "$state/draft.json"
 version=$(jq -er '.version | select(type == "number" and . > 0)' "$state/draft.json")
 printf "%s\n" publishing-assigned-work-form >> "$RUNNER_TEMP/assigned-work-stage.txt"
-"${api[@]}" -X POST "$base/field_runtime_inspection/versions/$version/publish" > /dev/null
+draft_url="$base/field_runtime_inspection/versions/$version"
+printf 'If-Match: %s\n' "$(jq -er '.etag' "$state/draft.json")" > "$state/etag-header"
+# This inspection uses the assigned asset's location.
+jq -e '.package | .offlinePolicy.enabled = true | .submitPolicy.requiresGeometry = false' "$state/draft.json" > "$state/package.json"
+"${api[@]}" -H @"$state/etag-header" -H 'Content-Type: application/json' -X PUT \
+    --data-binary @"$state/package.json" "$draft_url" > /dev/null
+"${api[@]}" -X POST "$draft_url/publish" | jq -e '.package | .offlinePolicy.enabled == true and .submitPolicy.requiresGeometry == false' >/dev/null
 printf "%s\n" seeding-assigned-work-task >> "$RUNNER_TEMP/assigned-work-stage.txt"
 python3 scripts/e2e/fixtures/seed-assigned-work.py "$state" > "$state/task.json"
 
@@ -134,17 +140,38 @@ jq --arg server "$(git -C server-candidate rev-parse HEAD)" \
    '. + {serverRevision: $server, apkArtifactArchiveSha256: $archive, apkArtifactId: $artifact}' "$state/report.json" \
    > "$RUNNER_TEMP/assigned-work-readback.json"
 
+verify_inspection() {
+    local expected_condition=$2
+    [[ $expected_condition =~ ^[1-5]$ ]]
+    task_id=$(jq -er '.taskId' "$1")
+    inspection_id=$(jq -er '.inspectionId' "$1")
+    [[ $task_id =~ ^[0-9a-f-]{36}$ && $inspection_id =~ ^[0-9a-f-]{36}$ ]]
+    inspection_count=$("${db[@]}" -At -c \
+        "SELECT count(*) FROM honua.asset_inspections WHERE task_id = '$task_id' HAVING bool_and(inspection_id = '$inspection_id' AND condition IS NOT DISTINCT FROM $expected_condition)")
+    [[ $inspection_count == 1 ]]
+}
+
+run_native_inspection() {
+    local source=$1 task_file=$2 receipt=$3
+    printf '%s\n' "installed-$source-inspection-and-photo" >> "$RUNNER_TEMP/assigned-work-stage.txt"
+    python3 scripts/e2e/fixtures/seed-assigned-work.py "$state" --inspection > "$task_file"
+    python3 scripts/e2e/check-assigned-inspection.py --state "$state" --serial "$serial" \
+        --task "$task_file" --photo-source "$source" --report "$state/native-report.json" --diagnostics-dir "$RUNNER_TEMP"
+    verify_inspection "$state/native-report.json" 4
+    jq --arg server "$(git -C server-candidate rev-parse HEAD)" --argjson count "$inspection_count" \
+       --arg apk "$(jq -er .apkSha256 "$state/report.json")" \
+       '. + {serverRevision: $server, inspectionRows: $count, apkSha256: $apk}' "$state/native-report.json" > "$receipt"
+}
+
+run_native_inspection gallery "$state/native-task.json" "$RUNNER_TEMP/assigned-work-native-inspection.json"
+run_native_inspection camera "$state/camera-task.json" "$RUNNER_TEMP/assigned-work-native-camera-inspection.json"
+
 printf "%s\n" host-inspection-and-asset-request >> "$RUNNER_TEMP/assigned-work-stage.txt"
 python3 scripts/e2e/fixtures/seed-assigned-work.py "$state" --inspection > "$state/host-task.json"
 HONUA_ASSIGNED_WORK_FIXTURE="$state" MSBuildEnableWorkloadResolver=false \
-    dotnet test tests/Honua.Field.Core.Tests/Honua.Field.Core.Tests.csproj --no-restore \
+    dotnet test tests/Honua.Field.Core.Tests/Honua.Field.Core.Tests.csproj -p:RestoreLockedMode=true \
     --filter FullyQualifiedName~AssignedWorkServerTests
-task_id=$(jq -er '.taskId' "$state/host-report.json")
-inspection_id=$(jq -er '.inspectionId' "$state/host-report.json")
-[[ $task_id =~ ^[0-9a-f-]{36}$ && $inspection_id =~ ^[0-9a-f-]{36}$ ]]
-inspection_count=$("${db[@]}" -At -c \
-    "SELECT count(*) FROM honua.asset_inspections WHERE task_id = '$task_id' HAVING bool_and(inspection_id = '$inspection_id')")
-[[ $inspection_count == 1 ]]
+verify_inspection "$state/host-report.json" 3
 jq --arg server "$(git -C server-candidate rev-parse HEAD)" --argjson count "$inspection_count" \
    '. + {serverRevision: $server, inspectionRows: $count}' "$state/host-report.json" \
    > "$RUNNER_TEMP/assigned-work-host-receipts.json"

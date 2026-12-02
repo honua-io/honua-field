@@ -6,6 +6,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Web;
+using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Sync;
 using Honua.Sdk.Offline.Abstractions;
 using Xunit;
@@ -20,8 +21,7 @@ public sealed class SdkReplicaSiteTransportTests
     public async Task Downloads_only_requested_site_and_returns_held_receipt(long returnedId, bool matches)
     {
         var connection = new WorkerHandler(returnedId);
-        HttpClient OpenHttp() => new(connection, disposeHandler: false) { BaseAddress = new Uri("https://field.example/") };
-        var transport = new SdkReplicaSiteTransport(OpenHttp, new("https://field.example", "water", 9));
+        var transport = CreateTransport(connection);
         if (!matches)
         {
             await Assert.ThrowsAsync<ReplicaSyncException>(() => transport.DownloadSiteAsync(41, null, default));
@@ -37,15 +37,22 @@ public sealed class SdkReplicaSiteTransportTests
         Assert.Equal(new ReplicaSiteSnapshot("r1", 12, "Pump rebuilt", "FID"), refreshed);
         Assert.Equal(new[] { "6", "9" }, connection.RequestedGenerations);
         var upload = edit with { Generation = refreshed.Generation, State = ReplicaSiteState.Uploading, UploadId = "durable-upload", SiteName = "Pump" };
-        Assert.Equal("held-receipt", await transport.UploadSiteAsync(upload, default));
+        DateTimeOffset? checkpoint = null;
+        var receipt = await transport.UploadSiteAsync(upload, (date, _) =>
+        {
+            Assert.Equal(0, connection.Uploads);
+            checkpoint = date;
+            return Task.CompletedTask;
+        }, default);
+        Assert.Equal(connection.ServerDate, checkpoint);
+        Assert.Equal("held-receipt", receipt);
     }
 
     [Fact]
     public async Task A_deleted_site_checkpoints_then_downloads_a_recreated_row_from_the_same_replica()
     {
         var connection = new WorkerHandler(41, deleteSite: true);
-        HttpClient OpenHttp() => new(connection, disposeHandler: false) { BaseAddress = new Uri("https://field.example/") };
-        var transport = new SdkReplicaSiteTransport(OpenHttp, new("https://field.example", "water", 9));
+        var transport = CreateTransport(connection);
         var edit = new ReplicaSiteEdit(41, "r1", 9, ReplicaSiteState.Downloading, "Pump", ObjectIdField: "FID");
         Assert.Equal(new ReplicaSiteSnapshot("r1", 12, null, "FID"), await transport.DownloadSiteAsync(41, edit, default));
         var removed = edit with { SiteName = null, Generation = 12 };
@@ -62,8 +69,7 @@ public sealed class SdkReplicaSiteTransportTests
     {
         var response = $$$"""{"serverGen":12,"edits":[{"id":9,"deleteIds":[41],"addFeatures":[{{{feature}}}]}]}""";
         var connection = new WorkerHandler(41, downloadResponse: response);
-        HttpClient OpenHttp() => new(connection, disposeHandler: false) { BaseAddress = new Uri("https://field.example/") };
-        var transport = new SdkReplicaSiteTransport(OpenHttp, new("https://field.example", "water", 9));
+        var transport = CreateTransport(connection);
         var applied = new ReplicaSiteEdit(41, "r1", 9, ReplicaSiteState.Applied, "Original", ObjectIdField: "FID");
         if (complete)
             Assert.Equal(new ReplicaSiteSnapshot("r1", 12, "Replacement", "FID"), await transport.DownloadSiteAsync(41, applied, default));
@@ -75,10 +81,9 @@ public sealed class SdkReplicaSiteTransportTests
     public async Task A_stale_queued_generation_prevents_upload_before_any_edit_is_posted()
     {
         var connection = new WorkerHandler(41);
-        HttpClient OpenHttp() => new(connection, disposeHandler: false) { BaseAddress = new Uri("https://field.example/") };
-        var transport = new SdkReplicaSiteTransport(OpenHttp, new("https://field.example", "water", 9));
+        var transport = CreateTransport(connection);
         var stale = new ReplicaSiteEdit(41, "r1", 5, ReplicaSiteState.Uploading, "Frozen", "durable-upload", ObjectIdField: "FID");
-        await Assert.ThrowsAsync<ReplicaSiteBaselineChangedException>(() => transport.UploadSiteAsync(stale, default));
+        await Assert.ThrowsAsync<ReplicaSiteBaselineChangedException>(() => transport.UploadSiteAsync(stale, (_, _) => throw new InvalidOperationException("Unexpected dispatch."), default));
         Assert.Equal(0, connection.Uploads);
     }
 
@@ -88,8 +93,7 @@ public sealed class SdkReplicaSiteTransportTests
     public async Task Refuses_non_advancing_or_regressing_replica_windows(long generation, bool incomplete)
     {
         var connection = new WorkerHandler(41, generation, incomplete);
-        HttpClient OpenHttp() => new(connection, disposeHandler: false) { BaseAddress = new Uri("https://field.example/") };
-        var transport = new SdkReplicaSiteTransport(OpenHttp, new("https://field.example", "water", 9));
+        var transport = CreateTransport(connection);
         var edit = new ReplicaSiteEdit(41, "r1", 6, ReplicaSiteState.Downloading, "Pump", ObjectIdField: "FID");
         await Assert.ThrowsAsync<InvalidOperationException>(() => transport.DownloadSiteAsync(41, edit, default));
         Assert.Equal(new[] { "6" }, connection.RequestedGenerations);
@@ -99,8 +103,7 @@ public sealed class SdkReplicaSiteTransportTests
     public async Task Releases_registration_when_initial_site_name_is_malformed()
     {
         var connection = new WorkerHandler(41, malformedSiteName: true);
-        HttpClient OpenHttp() => new(connection, disposeHandler: false) { BaseAddress = new Uri("https://field.example/") };
-        var transport = new SdkReplicaSiteTransport(OpenHttp, new("https://field.example", "water", 9));
+        var transport = CreateTransport(connection);
         await Assert.ThrowsAsync<InvalidOperationException>(() => transport.DownloadSiteAsync(41, null, default));
         Assert.True(connection.Unregistered);
     }
@@ -113,19 +116,64 @@ public sealed class SdkReplicaSiteTransportTests
         HttpStatusCode status, int code, bool editable)
     {
         var connection = new WorkerHandler(41, uploadError: (status, code));
-        HttpClient OpenHttp() => new(connection, disposeHandler: false) { BaseAddress = new Uri("https://field.example/") };
-        var transport = new SdkReplicaSiteTransport(OpenHttp, new("https://field.example", "water", 9));
+        var transport = CreateTransport(connection);
         var upload = new ReplicaSiteEdit(41, "r1", 6, ReplicaSiteState.Uploading, "Pump", "durable-upload", ObjectIdField: "FID");
         if (editable)
-            await Assert.ThrowsAsync<ReplicaSiteRejectedException>(() => transport.UploadSiteAsync(upload, default));
+            await Assert.ThrowsAsync<ReplicaSiteRejectedException>(() => transport.UploadSiteAsync(upload, static (_, _) => Task.CompletedTask, default));
         else
-            await Assert.ThrowsAsync<ReplicaSyncException>(() => transport.UploadSiteAsync(upload, default));
+            await Assert.ThrowsAsync<ReplicaSyncException>(() => transport.UploadSiteAsync(upload, static (_, _) => Task.CompletedTask, default));
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 120)]
+    public async Task A_missing_or_cached_deployment_clock_prevents_freezing_and_posting(bool hasDate, int ageSeconds)
+    {
+        var connection = new WorkerHandler(41) { CacheAge = TimeSpan.FromSeconds(ageSeconds) };
+        if (!hasDate)
+            connection.ServerDate = null;
+        var transport = CreateTransport(connection);
+        var edit = new ReplicaSiteEdit(41, "r1", 6, ReplicaSiteState.Saved, "Pump", "durable-upload", ObjectIdField: "FID");
+        var checkpoints = 0;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transport.UploadSiteAsync(edit, (_, _) =>
+        {
+            checkpoints++;
+            return Task.CompletedTask;
+        }, default));
+        Assert.Equal(0, checkpoints);
+        Assert.Equal(0, connection.Uploads);
+    }
+
+    private static SdkReplicaSiteTransport CreateTransport(WorkerHandler connection)
+    {
+        const string origin = "https://field.example/";
+        var sessions = new AuthSessionStore();
+        sessions.Set(new AuthSession
+        {
+            UserId = "worker", AccessToken = "worker-bearer", ExpiresAtUtc = DateTimeOffset.UtcNow.AddHours(1),
+            VerifiedReplicaActorId = "worker-id", VerifiedReplicaDeployment = origin,
+        });
+        var principal = AuthHeaderHandler.CaptureReplicaPrincipal(sessions.Current, origin, DateTimeOffset.UtcNow)!;
+        HttpClient OpenHttp(Func<DateTimeOffset, CancellationToken, Task>? beforePost)
+        {
+            var binding = new OrdinaryReplayRequest(principal, origin, () => true)
+            {
+                RequiresWorkerSession = true, BeforeReplicaUpload = beforePost,
+            };
+            return new HttpClient(binding.Bind(new AuthHeaderHandler(sessions) { InnerHandler = connection }))
+            {
+                BaseAddress = new Uri(origin),
+            };
+        }
+        return new SdkReplicaSiteTransport(OpenHttp, new(origin, "water", 9));
     }
 
     private sealed class WorkerHandler(long returnedId, long firstGeneration = 9, bool firstPageIncomplete = true,
         bool malformedSiteName = false, (HttpStatusCode Status, int Code)? uploadError = null, bool deleteSite = false,
         string? downloadResponse = null) : HttpMessageHandler
     {
+        public DateTimeOffset? ServerDate { get; set; } = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        public TimeSpan? CacheAge { get; init; }
         private long _registeredGeneration = 6;
         public bool Unregistered { get; private set; }
         public int Uploads { get; private set; }
@@ -135,6 +183,8 @@ public sealed class SdkReplicaSiteTransportTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var uri = request.RequestUri!;
+            Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+            Assert.Equal("worker-bearer", request.Headers.Authorization?.Parameter);
             Assert.Equal("field.example", uri.Host);
             Assert.StartsWith("/rest/services/water/FeatureServer/", uri.AbsolutePath);
             var parameters = HttpUtility.ParseQueryString(request.Content is null ? uri.Query : await request.Content.ReadAsStringAsync(ct));
@@ -154,6 +204,8 @@ public sealed class SdkReplicaSiteTransportTests
             else if (uri.AbsolutePath.EndsWith("/replicas/r1", StringComparison.Ordinal))
             {
                 Assert.Equal(HttpMethod.Get, request.Method);
+                Assert.True(request.Headers.CacheControl?.NoCache);
+                Assert.True(request.Headers.CacheControl?.NoStore);
                 json = $$"""{"replicaID":"r1","syncModel":"perReplica","replicaServerGen":{{_registeredGeneration}}}""";
             }
             else if (uri.AbsolutePath.EndsWith("/9", StringComparison.Ordinal))
@@ -190,7 +242,10 @@ public sealed class SdkReplicaSiteTransportTests
                     _registeredGeneration = page.RootElement.GetProperty("serverGen").GetInt64();
                 }
             }
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            response.Headers.Date = ServerDate;
+            response.Headers.Age = CacheAge;
+            return response;
         }
     }
 }

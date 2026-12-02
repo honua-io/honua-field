@@ -13,16 +13,8 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
     private readonly string _encryptionKey = Guid.NewGuid().ToString("N");
     private static readonly OrdinaryReplayScope Worker = new(new("https://first.example", "sites", 3), "operator-a");
     private readonly Transport _server = new();
-    private readonly Clock _clock = new();
-
-    private sealed class Clock : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; } = new(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
-        public override DateTimeOffset GetUtcNow() => Now;
-    }
-
     private ReplicaSiteWorkspace Open(OrdinaryReplayScope? scope = null, Func<bool>? matches = null)
-        => new(_path, _encryptionKey, scope ?? Worker, matches ?? (() => true), _server, _clock);
+        => new(_path, _encryptionKey, scope ?? Worker, matches ?? (() => true), _server);
 
     [Theory]
     [InlineData(false)]
@@ -106,8 +98,8 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         _server.ThrowAfterDispatch = true;
         await Assert.ThrowsAsync<HttpRequestException>(() => Open().UploadAsync(saved));
         var frozen = await Open().OpenSiteAsync(19);
-        Assert.Equal(_clock.Now, frozen.FirstSubmissionUtc);
-        _clock.Now = _clock.Now.AddHours(hours);
+        Assert.Equal(_server.ServerDate, frozen.FirstSubmissionUtc);
+        _server.ServerDate = _server.ServerDate.AddHours(hours);
         _server.ThrowAfterDispatch = false;
         var review = await Open().UploadAsync(frozen);
         Assert.Equal(frozen with { State = ReplicaSiteState.ReceiptExpired }, review);
@@ -128,7 +120,26 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         Assert.Equal(review, await Open().OpenSiteAsync(19));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Open().RefreshSiteAsync(review));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Open().UploadAsync(review));
-        Assert.Single(_server.Uploads);
+        Assert.Empty(_server.Uploads);
+    }
+
+    [Fact]
+    public async Task Failed_metadata_lookup_leaves_an_offline_edit_editable_across_restarts()
+    {
+        var saved = await Open().SaveAsync(await Open().OpenSiteAsync(19), "Offline edit");
+        _server.FailMetadata = true;
+        await Assert.ThrowsAsync<HttpRequestException>(() => Open().UploadAsync(saved));
+        Assert.Equal(saved, await Open().OpenSiteAsync(19));
+        Assert.Empty(_server.Uploads);
+
+        _server.ServerDate = _server.ServerDate.AddDays(2);
+        _server.FailMetadata = false;
+        var revised = await Open().SaveAsync(saved, "Revised edit");
+        var result = await Open().UploadAsync(revised);
+        Assert.Equal(ReplicaSiteState.Applied, result.State);
+        Assert.NotEqual(saved.UploadId, result.UploadId);
+        Assert.Equal(_server.ServerDate, result.FirstSubmissionUtc);
+        Assert.True(result.UsesServerClock);
     }
 
     [Fact]
@@ -144,9 +155,9 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         Assert.Equal(saved.UploadId, pending.UploadId);
         await Assert.ThrowsAsync<InvalidOperationException>(() => Open().SaveAsync(pending, "Other edit"));
         _server.ThrowAfterDispatch = false;
-        _clock.Now = _clock.Now.AddHours(22);
+        _server.ServerDate = _server.ServerDate.AddHours(22);
         await Open().UploadAsync(pending);
-        Assert.Equal(new[] { pending, pending }, _server.Uploads);
+        Assert.Equal(new[] { saved, pending }, _server.Uploads);
     }
 
     [Fact]
@@ -183,7 +194,7 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         Assert.Equal(unconfirmed, await Open().OpenSiteAsync(10));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Open().SaveAsync(unconfirmed, "Replacement"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Open().UploadAsync(unconfirmed));
-        Assert.Equal(new[] { frozen, frozen }, _server.Uploads);
+        Assert.Equal(new[] { saved, frozen }, _server.Uploads);
     }
 
     [Fact]
@@ -228,6 +239,8 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         public string? ConflictId { get; set; }
         public bool ThrowAfterDispatch { get; set; }
         public bool RejectOversize { get; set; }
+        public DateTimeOffset ServerDate { get; set; } = new(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        public bool FailMetadata { get; set; }
         public bool BaselineChanged { get; set; }
         public Func<long, Task>? BeforeDownload { get; set; }
         public async Task<ReplicaSiteSnapshot> DownloadSiteAsync(long objectId, ReplicaSiteEdit? edit, CancellationToken ct)
@@ -239,16 +252,19 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
             Downloaded++;
             return new(edit?.ReplicaId ?? Guid.NewGuid().ToString(), Generation, SiteName, "FID");
         }
-        public Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct)
+        public async Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, Func<DateTimeOffset, CancellationToken, Task> beforePost, CancellationToken ct)
         {
-            Uploads.Add(edit);
+            if (FailMetadata)
+                throw new HttpRequestException("Offline");
             if (BaselineChanged)
                 throw new ReplicaSiteBaselineChangedException(new InvalidOperationException());
+            await beforePost(ServerDate, ct);
+            Uploads.Add(edit);
             if (RejectOversize)
                 throw new ReplicaSiteRejectedException("Too long.");
             if (ThrowAfterDispatch)
                 throw new HttpRequestException("Receipt lost");
-            return Task.FromResult(ConflictId);
+            return ConflictId;
         }
     }
 

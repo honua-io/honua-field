@@ -13,11 +13,11 @@ using Honua.Sdk.Offline.Abstractions;
 namespace Honua.Field.Core.Sync;
 
 /// <summary>Uses the versioned SDK's worker-scoped replica and feature clients.</summary>
-public sealed class SdkReplicaSiteTransport(Func<HttpClient> openHttp, GeoServicesTarget target) : IReplicaSiteTransport
+public sealed class SdkReplicaSiteTransport(Func<Func<DateTimeOffset, CancellationToken, Task>?, HttpClient> openHttp, GeoServicesTarget target) : IReplicaSiteTransport
 {
     public async Task<ReplicaSiteSnapshot> DownloadSiteAsync(long objectId, ReplicaSiteEdit? previous, CancellationToken ct)
     {
-        using var http = openHttp();
+        using var http = openHttp(null);
         var replicas = new ReplicaSyncClient(http);
         if (previous is { ObjectIdField: not null })
             return await RefreshAsync(replicas, previous, ct).ConfigureAwait(false);
@@ -101,9 +101,9 @@ public sealed class SdkReplicaSiteTransport(Func<HttpClient> openHttp, GeoServic
         };
     }
 
-    public async Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct)
+    public async Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, Func<DateTimeOffset, CancellationToken, Task> beforePost, CancellationToken ct)
     {
-        using var http = openHttp();
+        using var http = openHttp(beforePost);
         try
         {
             var result = await new ReplicaSyncClient(http).UploadUpdateAsync(new ReplicaUpdateRequest

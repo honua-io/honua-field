@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics;
+using System.Net.Http.Headers;
 using Honua.Field.Core.Sync;
 
 namespace Honua.Field.Core.Enterprise;
@@ -16,6 +18,10 @@ public sealed class OrdinaryReplayRequest(string principal, string nativeOrigin,
 
     /// <summary>Requires a live bearer session verified by this deployment.</summary>
     public bool RequiresWorkerSession { get; init; }
+
+    /// <summary>Freezes a replica edit against the deployment clock immediately before its authenticated POST.</summary>
+    public Func<DateTimeOffset, CancellationToken, Task>? BeforeReplicaUpload { get; init; }
+    private (DateTimeOffset Date, long Started)? _replicaClock;
 
     /// <summary>Whether the authorization handler prevented dispatch.</summary>
     public bool WasBlocked { get; private set; }
@@ -35,8 +41,11 @@ public sealed class OrdinaryReplayRequest(string principal, string nativeOrigin,
         throw new HttpRequestException("Reconnect to the original layer and sign in with the original account before syncing.");
     }
 
-    internal Task CheckpointAsync(HttpRequestMessage request)
+    internal Task CheckpointAsync(HttpRequestMessage request, CancellationToken ct)
     {
+        if (BeforeReplicaUpload is { } freeze && request.Method == HttpMethod.Post)
+            return freeze(FreshReplicaDate(), ct);
+
         var path = request.RequestUri?.AbsolutePath;
         if (path?.EndsWith("/ApplyEdits", StringComparison.Ordinal) == true && BeforeFeatureEdit is { } feature)
         {
@@ -48,8 +57,20 @@ public sealed class OrdinaryReplayRequest(string principal, string nativeOrigin,
             ? attachment() : Task.CompletedTask;
     }
 
+    private DateTimeOffset FreshReplicaDate()
+    {
+        if (_replicaClock is not { } sample || Stopwatch.GetElapsedTime(sample.Started) >= TimeSpan.FromMinutes(1))
+            throw new InvalidOperationException("Reconnect to obtain the server time before uploading this edit.");
+        return sample.Date;
+    }
+
     internal void RecordDispatch(HttpRequestMessage request)
     {
+        if (BeforeReplicaUpload is not null && request.Method == HttpMethod.Post)
+        {
+            FreshReplicaDate();
+            _replicaClock = null;
+        }
         if (request.RequestUri?.AbsolutePath.EndsWith("/ApplyEdits", StringComparison.Ordinal) == true)
         {
             WasFeatureEditDispatched = true;
@@ -58,7 +79,7 @@ public sealed class OrdinaryReplayRequest(string principal, string nativeOrigin,
 
     private sealed class BoundHandler(OrdinaryReplayRequest binding, HttpMessageHandler inner) : DelegatingHandler(inner)
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             if (!Uri.TryCreate(binding.NativeOrigin, UriKind.Absolute, out var expected)
                 || request.RequestUri is not { IsAbsoluteUri: true } destination
@@ -70,7 +91,18 @@ public sealed class OrdinaryReplayRequest(string principal, string nativeOrigin,
             }
 
             request.Options.Set(Option, binding);
-            return base.SendAsync(request, cancellationToken);
+            // Each upload has its own client. Its SDK metadata GET validates the frozen generation
+            // before the upload POST. Ask the deployment for its current clock even after a restart.
+            if (binding.BeforeReplicaUpload is null || request.Method != HttpMethod.Get)
+                return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            binding._replicaClock = null;
+            request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
+            var started = Stopwatch.GetTimestamp();
+            var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode && response.Headers.Date is { } date
+                && !(response.Headers.Age > TimeSpan.Zero))
+                binding._replicaClock = (date, started);
+            return response;
         }
     }
 }

@@ -134,7 +134,7 @@ public sealed class AuthHeaderHandler : DelegatingHandler
                 replay.Reject();
             }
 
-            await replay.CheckpointAsync(request).ConfigureAwait(false);
+            await replay.CheckpointAsync(request, cancellationToken).ConfigureAwait(false);
             if (!MatchesOrdinaryContext(replay))
             {
                 replay.Reject();

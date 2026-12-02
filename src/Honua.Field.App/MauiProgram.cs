@@ -344,9 +344,10 @@ public static class MauiProgram
 		{
 			var replay = sp.GetRequiredService<OrdinaryRecordReplay>();
 			bool Matches() => replay.MatchesReplicaScope(scope);
-			HttpClient OpenHttp()
+			HttpClient OpenHttp(Func<DateTimeOffset, CancellationToken, Task>? beforePost)
 			{
-				var binding = new OrdinaryReplayRequest(scope.Principal, scope.Target.BaseUrl, Matches) { RequiresWorkerSession = true };
+				var binding = new OrdinaryReplayRequest(scope.Principal, scope.Target.BaseUrl, Matches)
+				{ RequiresWorkerSession = true, BeforeReplicaUpload = beforePost };
 				var handler = sp.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(GrpcHttpClient);
 				return new HttpClient(binding.Bind(handler))
 				{

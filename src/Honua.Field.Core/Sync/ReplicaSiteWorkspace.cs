@@ -17,7 +17,8 @@ public sealed record ReplicaSiteEdit(
     long ObjectId, string ReplicaId, long Generation, ReplicaSiteState State,
     string? SiteName = null, string? UploadId = null, string? ConflictId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ObjectIdField = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? FirstSubmissionUtc = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? FirstSubmissionUtc = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool UsesServerClock = false);
 
 /// <summary>The selected site's attributes and acknowledged generation from the same replica response.</summary>
 public sealed record ReplicaSiteSnapshot(string ReplicaId, long Generation, string? SiteName, string ObjectIdField);
@@ -32,17 +33,17 @@ public sealed class ReplicaSiteBaselineChangedException(Exception inner) : Excep
 public interface IReplicaSiteTransport
 {
     Task<ReplicaSiteSnapshot> DownloadSiteAsync(long objectId, ReplicaSiteEdit? previous, CancellationToken ct);
-    Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct);
+    Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, Func<DateTimeOffset, CancellationToken, Task> beforePost, CancellationToken ct);
 }
 
 /// <summary>Stores the replica, edit and retry identity in the encrypted Field database.</summary>
 public sealed class ReplicaSiteWorkspace(
     string databasePath, string? encryptionKey, OrdinaryReplayScope scope,
-    Func<bool> matchesScope, IReplicaSiteTransport transport, TimeProvider? clock = null) : SqliteStoreBase(databasePath, encryptionKey)
+    Func<bool> matchesScope, IReplicaSiteTransport transport) : SqliteStoreBase(databasePath, encryptionKey)
 {
     // Server upload acknowledgments expire after 24 hours. Leave an hour for transit and clock drift.
     private static readonly TimeSpan RetryLifetime = TimeSpan.FromHours(23);
-    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private sealed class RetryExpiredException : Exception;
 
     // Keep two pages from registering the same site or dispatching its frozen upload concurrently.
     private sealed class SiteLock
@@ -118,10 +119,6 @@ public sealed class ReplicaSiteWorkspace(
                 snapshot.SiteName, ObjectIdField: snapshot.ObjectIdField),
                 CancellationToken.None).ConfigureAwait(false);
         }
-        else
-        {
-            edit = await CheckRetryLifetimeAsync(edit, ct).ConfigureAwait(false);
-        }
         EnsureScope();
         return edit;
     }
@@ -146,32 +143,52 @@ public sealed class ReplicaSiteWorkspace(
     private async Task<ReplicaSiteEdit> UploadFrozenAsync(ReplicaSiteEdit edit, CancellationToken ct)
     {
         EnsureScope();
-        bool firstAttempt = edit.State == ReplicaSiteState.Saved;
-        if (firstAttempt)
-            edit = await WriteAsync(edit, edit with
-            {
-                State = ReplicaSiteState.Uploading, FirstSubmissionUtc = _clock.GetUtcNow(),
-            }, ct).ConfigureAwait(false);
-        if (edit.State != ReplicaSiteState.Uploading || await ReadAsync(edit.ObjectId, ct).ConfigureAwait(false) != edit)
+        var original = edit;
+        if (edit.State is not (ReplicaSiteState.Saved or ReplicaSiteState.Uploading)
+            || await ReadAsync(edit.ObjectId, ct).ConfigureAwait(false) != edit)
             throw new InvalidOperationException("Reopen the current saved edit before uploading.");
-        edit = await CheckRetryLifetimeAsync(edit, ct).ConfigureAwait(false);
-        EnsureScope();
-        if (edit.State == ReplicaSiteState.ReceiptExpired)
-            return edit;
+        var dispatched = false;
+        async Task BeforePost(DateTimeOffset serverDate, CancellationToken cancellation)
+        {
+            EnsureScope();
+            if (edit.State == ReplicaSiteState.Saved)
+                edit = await WriteAsync(edit, edit with
+                {
+                    State = ReplicaSiteState.Uploading, FirstSubmissionUtc = serverDate, UsesServerClock = true,
+                }, cancellation).ConfigureAwait(false);
+            else if (!edit.UsesServerClock || edit.FirstSubmissionUtc is not { } first
+                || serverDate < first || serverDate - first >= RetryLifetime)
+            {
+                edit = await WriteAsync(edit, edit with { State = ReplicaSiteState.ReceiptExpired }, cancellation).ConfigureAwait(false);
+                throw new RetryExpiredException();
+            }
+            dispatched = true;
+        }
+
         string? conflictId;
-        try { conflictId = await transport.UploadSiteAsync(edit, ct).ConfigureAwait(false); }
+        try
+        {
+            conflictId = await transport.UploadSiteAsync(edit, BeforePost, ct).ConfigureAwait(false);
+            if (!dispatched)
+                throw new InvalidOperationException("The worker upload did not checkpoint the edit before dispatch.");
+        }
+        catch (RetryExpiredException)
+        {
+            EnsureScope();
+            return edit;
+        }
         catch (ReplicaSiteBaselineChangedException)
         {
             var review = await WriteAsync(edit, edit with { State = ReplicaSiteState.BaselineChanged }, CancellationToken.None).ConfigureAwait(false);
             EnsureScope();
             return review;
         }
-        catch (ReplicaSiteRejectedException) when (firstAttempt)
+        catch (ReplicaSiteRejectedException) when (dispatched && original.State == ReplicaSiteState.Saved)
         {
-            await WriteAsync(edit, edit with { State = ReplicaSiteState.Saved, FirstSubmissionUtc = null }, CancellationToken.None).ConfigureAwait(false);
+            await WriteAsync(edit, original, CancellationToken.None).ConfigureAwait(false);
             throw;
         }
-        catch (ReplicaSiteRejectedException)
+        catch (ReplicaSiteRejectedException) when (dispatched)
         {
             // Rejection of a replay cannot establish whether the earlier request applied.
             var review = await WriteAsync(edit, edit with { State = ReplicaSiteState.ReceiptUnconfirmed }, CancellationToken.None).ConfigureAwait(false);
@@ -184,17 +201,6 @@ public sealed class ReplicaSiteWorkspace(
         }, CancellationToken.None).ConfigureAwait(false);
         EnsureScope();
         return result;
-    }
-
-    private Task<ReplicaSiteEdit> CheckRetryLifetimeAsync(ReplicaSiteEdit edit, CancellationToken ct)
-    {
-        if (edit.State == ReplicaSiteState.Uploading)
-        {
-            var now = _clock.GetUtcNow();
-            if (edit.FirstSubmissionUtc is not { } first || now < first || now - first >= RetryLifetime)
-                return WriteAsync(edit, edit with { State = ReplicaSiteState.ReceiptExpired }, ct);
-        }
-        return Task.FromResult(edit);
     }
 
     /// <summary>Downloads subsequent server changes to an applied or removed site.</summary>

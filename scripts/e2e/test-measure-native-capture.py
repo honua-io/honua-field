@@ -42,7 +42,8 @@ class CaptureTimingTests(unittest.TestCase):
         lines[2:2] = [line(2, timing["APP"], "outbox-saved", "8123"),
                        line(2, timing["INPUT"], "another-trial-submit", "991")]
         result = measurements("\n".join(lines), token, pid)
-        self.assertEqual(9, result["shutterToDurableOutboxMs"])
+        self.assertEqual(8, result["shutterToDurableOutboxMs"])
+        self.assertEqual(1, result["jpegReadyToPhotoAttachedMs"])
         self.assertEqual(2, result["submitToDurableOutboxMs"])
         self.assertEqual(1, result["submissionPersistenceMs"])
 

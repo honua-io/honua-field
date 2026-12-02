@@ -48,14 +48,15 @@ def worker_credentials(directory, username, *, roles=("editor",)):
     return {"username": username, "password": jwt}
 
 
-def main(directory, inspection, county_service, county_sign):
+def main(directory, inspection, county_service, county_sign, worker_b):
     base = "https://127.0.0.1:5191"
     service_name = "field_county_inspections" if county_service else "field_inspections"
     service = "svc-field-county-inspections-feature" if county_service else "svc-field-inspections-feature"
     layer_id = 69101 if county_service else 68950
-    credentials = worker_credentials(directory, "pilot-crew-a")
+    credentials = worker_credentials(directory, "pilot-crew-b" if worker_b else "pilot-crew-a")
     username, jwt = credentials["username"], credentials["password"]
-    (directory / "worker.json").write_text(json.dumps(credentials))
+    credential_file = "worker-b.json" if worker_b else "worker.json"
+    (directory / credential_file).write_text(json.dumps(credentials))
     context = ssl.create_default_context(cafile=str(directory / "tls.crt"))
 
     def post(route, data, headers):
@@ -66,11 +67,18 @@ def main(directory, inspection, county_service, county_sign):
         "username": username, "password": jwt, "client": "requestip", "f": "json",
     }).encode(), {"Content-Type": "application/x-www-form-urlencoded"})["token"]
     task_id = str(uuid4())
-    if inspection:
+    if inspection or worker_b:
         with urlopen(Request(base + "/api/v1/auth/session",
                              headers={"Authorization": "Bearer " + token}),
                      context=context, timeout=20) as response:
             actor = json.load(response)["actorId"]
+        if worker_b:
+            original = json.loads((directory / "task.json").read_text())
+            if original["assignee"] == actor:
+                # This server can project two named accounts onto one legacy task actor.
+                print(json.dumps(original))
+                return
+    if inspection:
         admin = {"X-API-Key": (directory / "admin").read_text().strip()}
         fixture = {}
         if county_sign:
@@ -132,15 +140,16 @@ def main(directory, inspection, county_service, county_sign):
 
 
 if __name__ == "__main__":
-    args = argparse.ArgumentParser()
+    args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("directory", type=Path)
     group = args.add_mutually_exclusive_group()
     group.add_argument("--county-service", action="store_true")
     group.add_argument("--inspection", action="store_true")
     group.add_argument("--county-sign", action="store_true")
+    group.add_argument("--worker-b", action="store_true")
     options = args.parse_args()
     try:
         main(options.directory, options.inspection or options.county_sign,
-             options.county_service or options.county_sign, options.county_sign)
+             options.county_service or options.county_sign, options.county_sign, options.worker_b)
     except (OSError, ValueError, KeyError) as error:
         raise SystemExit(f"Assignment fixture setup failed ({type(error).__name__})") from None

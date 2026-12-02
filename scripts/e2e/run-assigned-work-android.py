@@ -49,12 +49,16 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def carries_credentials(path, headers):
+    return path == DEPLOYMENT_PREFIX + TOKEN_ROUTE or "Authorization" in headers or "X-API-Key" in headers
+
+
 def has_assignment(body, args):
     items = body.get("items", [])
     return (
-        len(items) == 1
-        and items[0].get("taskId") == args.task
-        and items[0].get("assignee") == args.assignee
+        (len(items) == 1 or getattr(args, "allow_other_assignments", False))
+        and sum(item.get("taskId") == args.task for item in items) == 1
+        and all(item.get("assignee") == args.assignee for item in items)
         and not body.get("nextCursor")
     )
 
@@ -66,6 +70,7 @@ def has_named_profile(body, args):
         and isinstance(personal_actor, str)
         and bool(personal_actor.strip())
         and personal_actor != args.assignee
+        and personal_actor == getattr(args, "personal_actor", personal_actor)
     )
 
 
@@ -89,6 +94,7 @@ def readback(args, username, password):
     query = urlencode({"serviceId": args.service, "assignee": args.assignee})
     if not has_assignment(request(TASKS_ROUTE + "?" + query, headers=headers), args):
         raise RuntimeError("Fixture worker did not read exactly the expected assignment")
+    return profile["personalActorId"]
 
 
 def enter(android, input_apk, username, password):
@@ -112,6 +118,9 @@ def enter(android, input_apk, username, password):
 class Observer:
     def __init__(self, args):
         self.lock = threading.Lock()
+        self.credential_requests = 0
+        self.expected_sign_in = None
+        self.signed_out_request_count = None
         self.exchange_count = 0
         self.exchange_denied = False
         self.phase = 0
@@ -127,6 +136,22 @@ class Observer:
             def log_message(self, *_):
                 pass
 
+            def parse_request(self):
+                if not super().parse_request():
+                    return False
+                path = urlsplit(self.path).path
+                with observer.lock:
+                    if carries_credentials(path, self.headers):
+                        observer.credential_requests += 1
+                    # Capture eligibility when the headers arrive, including for requests
+                    # whose bodies are still in flight when the second worker taps Sign in.
+                    self.expected_sign_in = None
+                    if (self.command == "POST" and path == DEPLOYMENT_PREFIX + TOKEN_ROUTE
+                            and self.headers.get_content_type() == "application/x-www-form-urlencoded"
+                            and "Authorization" not in self.headers and "X-API-Key" not in self.headers):
+                        self.expected_sign_in = observer.expected_sign_in
+                return True
+
             def do_POST(self):
                 self.forward()
 
@@ -134,14 +159,14 @@ class Observer:
                 self.forward()
 
             def forward(self):
+                path = urlsplit(self.path)
                 with observer.lock:
                     phase = observer.phase
-                path = urlsplit(self.path)
                 if path.path not in {DEPLOYMENT_PREFIX + route for route in (PROFILE_ROUTE, TASKS_ROUTE, TOKEN_ROUTE)}:
                     self.send_error(404)
                     return
                 upstream_route = path.path.removeprefix(DEPLOYMENT_PREFIX)
-                headers = {name: self.headers[name] for name in ("Authorization", "Content-Type")
+                headers = {name: self.headers[name] for name in ("Authorization", "X-API-Key", "Content-Type")
                            if name in self.headers}
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
@@ -160,7 +185,11 @@ class Observer:
                     with response:
                         encoded = response.read()
                         if response.status == 200:
-                            observer.observe(path, json.loads(encoded), headers.get("Authorization", ""), args, phase)
+                            body = json.loads(encoded)
+                            observer.observe(path, body, headers.get("Authorization", ""), args, phase)
+                            if self.expected_sign_in and isinstance(body.get("token"), str) and body["token"]:
+                                form = parse_qs(data.decode("utf-8"))
+                                observer.finish_worker_sign_in(self.expected_sign_in, form)
                         self.send_response(response.status)
                         self.send_header("Content-Type", response.headers.get("Content-Type", "application/json"))
                         self.send_header("Content-Length", str(len(encoded)))
@@ -175,6 +204,26 @@ class Observer:
         self.server.socket = front.wrap_socket(self.server.socket, server_side=True)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
+    def expect_worker_sign_in(self, username, password):
+        with self.lock:
+            self.expected_sign_in = (username, password)
+
+    def finish_worker_sign_in(self, expected, form):
+        with self.lock:
+            if (self.expected_sign_in == expected
+                    and form.get("username") == [expected[0]] and form.get("password") == [expected[1]]):
+                # Only the successful, explicitly requested exchange may carry credentials.
+                self.signed_out_request_count = self.credential_requests - 1
+                self.expected_sign_in = None
+
+    def verify_signed_out_traffic(self):
+        with self.lock:
+            if self.signed_out_request_count is None:
+                raise RuntimeError("The observer did not see the requested second worker sign-in")
+            if self.signed_out_request_count:
+                raise RuntimeError(f"Signed-out app sent {self.signed_out_request_count} credential-bearing requests")
+            return self.signed_out_request_count
+
     def observe(self, path, body, authorization, args, phase):
         with self.lock:
             if path.path == DEPLOYMENT_PREFIX + TOKEN_ROUTE:
@@ -187,6 +236,8 @@ class Observer:
             same_bearer = self.bearer_digest == hashlib.sha256(authorization.encode()).digest()
             if path.path == DEPLOYMENT_PREFIX + PROFILE_ROUTE:
                 self.verified_profile = same_bearer and has_named_profile(body, args)
+                if not self.verified_profile:
+                    self.mismatch = True
             elif same_bearer and self.verified_profile and has_assignment(body, args):
                 query = parse_qs(path.query)
                 if query.get("serviceId") == [args.service] and query.get("assignee") == [args.assignee]:
@@ -250,7 +301,7 @@ def run(args):
         raise RuntimeError("Use a loopback HTTPS URL and private credentials and TLS key files")
     credentials = json.loads(args.credentials.read_text())
     username, password = credentials["username"], credentials["password"]
-    readback(args, username, password)
+    args.personal_actor = readback(args, username, password)
     android = Android(args.adb, args.serial)
     if android.shell("getprop", "ro.kernel.qemu") != "1":
         raise RuntimeError("A disposable emulator is required")
@@ -297,6 +348,7 @@ def run(args):
             raise RuntimeError("Installed APK digest differed from the provided APK")
         args.report.write_text(json.dumps({
             "apkSha256": digest,
+            "personalActorSha256": hashlib.sha256(args.personal_actor.encode()).hexdigest(),
             "initialAuthenticatedRefreshes": first,
             "relaunchAuthenticatedRefreshes": resumed,
             "coldRelaunch": True,

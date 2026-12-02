@@ -76,6 +76,10 @@ public sealed class AuthSessionManager
     public event EventHandler? SessionExpired;
 
     private bool _allowPersistedRestore = true;
+    private volatile bool _requiresSignOutRetry;
+
+    /// <summary>Whether the previous account still needs to be removed from secure storage.</summary>
+    public bool RequiresSignOutRetry => _requiresSignOutRetry;
 
     private DateTimeOffset Now => _clock.GetUtcNow();
 
@@ -181,14 +185,21 @@ public sealed class AuthSessionManager
             // Once the process has explicitly changed accounts, a later restore must
             // never revive an old copy even if secure persistence reported a failure.
             _allowPersistedRestore = false;
-            _store.Set(next);
             if (next is null)
             {
+                _requiresSignOutRetry = true;
+                _store.Set(null);
                 await _persistence.ClearAsync(cancellationToken).ConfigureAwait(false);
+                _requiresSignOutRetry = false;
             }
             else
             {
+                if (_requiresSignOutRetry)
+                {
+                    throw new InvalidOperationException("Finish signing out before switching accounts.");
+                }
                 await _persistence.SaveAsync(next, cancellationToken).ConfigureAwait(false);
+                _store.Set(next);
             }
             return true;
         }

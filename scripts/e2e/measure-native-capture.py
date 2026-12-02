@@ -8,6 +8,7 @@ import re
 import runpy
 import shlex
 import statistics
+import time
 import uuid
 
 here = Path(__file__).resolve().parent
@@ -118,6 +119,41 @@ def mark_up_warmup_photo(device):
     device.screen(has_saved_overlay, "photo with one saved markup")
 
 
+def attached_photo_geotag(root):
+    labels = [node.get("text", "") for node in root.iter("node") if node.get("package") == PACKAGE]
+    if "1 attached" in labels:
+        for label in labels:
+            if label.startswith("Photo · "):
+                for detail in label.split(" · "):
+                    if re.fullmatch(r"GPS 45\.52000, -122\.67000(?: \([^)]*\))?", detail):
+                        return detail
+    return None
+
+
+def attached_photo_without_location(root):
+    if not any(node.get("package") == PACKAGE and node.get("text") == "1 attached" for node in root.iter("node")):
+        return None
+    for row in root.iter("node"):
+        labels = [node.get("text", "") for node in row if node.get("package") == PACKAGE]
+        if "Markup" in labels:
+            for label in labels:
+                details = label.split(" · ")
+                if details[0] == "Photo" and not any(part.startswith("GPS ") for part in details):
+                    return label
+    return None
+
+
+def deny_location_once(device):
+    def find_deny(root):
+        return next((node for node in root.iter("node")
+                     if node.get("package") in {"com.android.permissioncontroller", "com.google.android.permissioncontroller"}
+                     and node.get("resource-id", "").endswith(":id/permission_deny_button")), None)
+
+    deny = device.screen(find_deny, "Android location permission denial")
+    left, top, right, bottom = device.bounds(deny)
+    device.shell("input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+
+
 def record_footer(device, directory, name, *, enabled):
     def footer_matches(root):
         nodes = [node for node in root.iter("node") if node.get("package") == PACKAGE]
@@ -148,7 +184,14 @@ def record_footer(device, directory, name, *, enabled):
     (directory / f"footer-{name}.png").write_bytes(device.adb("exec-out", "screencap", "-p"))
 
 
-def trial(device, directory, index, camera):
+def visible_outbox_ids(root, header):
+    texts = [node.get("text", "") for node in root.iter("node") if node.get("package") == PACKAGE]
+    if header not in texts:
+        return set()
+    return {text for text in texts if base["OUTBOX_RECORD"].fullmatch(text)}
+
+
+def trial(device, directory, index, camera, prior_ids, *, deny_location=False):
     token = uuid.uuid4().hex
     tap(device, ["Sample Inspection Demo"], scroll=True)
     if index == 1:
@@ -170,26 +213,41 @@ def trial(device, directory, index, camera):
         package=camera, marker=token + "-shutter")
     tap(device, ["done_button", "btn_done", "review_done", "done", "Use photo", "Confirm"],
         package=camera, marker=token + "-confirm")
-    control(device, ["1 attached"], PACKAGE)
+    if deny_location:
+        deny_location_once(device)
+        device.screen(attached_photo_without_location, "one untagged photo after a single permission denial")
+        geotag = None
+    else:
+        geotag = device.screen(attached_photo_geotag, "one attached photo at the seeded GPS position")
     if index == 1:
         mark_up_warmup_photo(device)
         record_footer(device, directory, "ready", enabled=True)
     tap(device, ["Submit"], marker=token + "-submit")
     tap(device, ["Sync"])
     header = f"Outbox {index} · Conflicts 0 · Sent 0 · Failed 0"
-    device.element(header)
+    def new_record(root):
+        unseen = visible_outbox_ids(root, header) - prior_ids
+        return next(iter(unseen)) if len(unseen) == 1 else None
+
+    record_id = device.screen(new_record, "the newly saved Outbox record")
     device.shell("log", "-t", INPUT, token + "-end")
     trace = logcat(device)
     (directory / f"trial-{index}.log").write_text(trace)
     metrics = measurements(trace, token, pid)
     device.shell("am", "force-stop", PACKAGE)
+    if device.shell("pidof " + PACKAGE + " || true"):
+        raise RuntimeError("Field still has a live process after force-stop")
     device.shell("am", "force-stop", "com.google.android.apps.nexuslauncher")
+    start = time.monotonic_ns()
     device.launch()
     tap(device, ["Sync"])
-    device.element(header)
+    device.screen(lambda root: True if record_id in visible_outbox_ids(root, header) else None,
+                  "the same saved record and Outbox count after cold launch")
+    recovery_ms = (time.monotonic_ns() - start) / 1_000_000
     tap(device, ["Capture"])
     return {"trial": index, "warmup": index == 1, "verifiedOptionalMarkup": index == 1,
-            "restoredOutboxCount": index, "metrics": metrics}
+            "restoredOutboxCount": index, "restoredRecordId": record_id,
+            "restartToObservedOutboxMs": recovery_ms, "geotag": geotag, "metrics": metrics}
 
 
 def run(device, apk, directory, count):
@@ -210,6 +268,7 @@ def run(device, apk, directory, count):
         digest = hashlib.file_digest(data, "sha256").hexdigest()
     report = {"apkSha256": digest, "device": device.shell("getprop", "ro.build.fingerprint"),
               "camera": camera, "clock": "Android logcat monotonic microseconds",
+              "recoveryClock": "Host monotonic, from launcher resolution through ADB navigation and Outbox verification",
               "includesAutomatedUiInteraction": True, "trials": []}
     def persist():
         (directory / "timing.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -222,12 +281,26 @@ def run(device, apk, directory, count):
         device.shell("setprop", "log.tag." + APP, "DEBUG")
         device.shell("am", "force-stop", "com.google.android.apps.nexuslauncher")
         device.launch()
+        prior_ids = set()
         for index in range(1, count + 2):
             print(f"Native capture {index}/{count + 1}", flush=True)
-            report["trials"].append(trial(device, directory, index, camera))
+            result = trial(device, directory, index, camera, prior_ids)
+            prior_ids.add(result["restoredRecordId"])
+            report["trials"].append(result)
             persist()
         report["medianMs"] = {key: statistics.median(t["metrics"][key] for t in report["trials"][1:])
                               for key in INTERVALS}
+        report["medianRestartToObservedOutboxMs"] = statistics.median(
+            t["restartToObservedOutboxMs"] for t in report["trials"][1:])
+        persist()
+        # Keep the permission dialog outside the timed samples.
+        for permission in ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"]:
+            name = "android.permission." + permission
+            device.shell("pm", "revoke", PACKAGE, name)
+            device.shell("pm", "clear-permission-flags", PACKAGE, name, "user-set", "user-fixed")
+        device.shell("am", "force-stop", PACKAGE)
+        device.launch()
+        report["singleLocationDenial"] = trial(device, directory, count + 2, camera, prior_ids, deny_location=True)
         persist()
     except Exception as error:
         report["error"] = str(error)

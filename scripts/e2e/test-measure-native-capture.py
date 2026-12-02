@@ -27,6 +27,54 @@ def trace():
 
 
 class CaptureTimingTests(unittest.TestCase):
+    def test_restored_record_ids_require_the_expected_field_outbox(self):
+        header = "Outbox 2 · Conflicts 0 · Sent 0 · Failed 0"
+        record_id = "ac12" * 8
+        package = timing["PACKAGE"]
+        root = ElementTree.fromstring(f'''<hierarchy><node package="{package}" text="{header}"/>
+            <node package="{package}" text="{record_id}"/><node package="other" text="{'ff' * 16}"/>
+            <node package="{package}" text="Pending"/></hierarchy>''')
+        visible = timing["visible_outbox_ids"]
+        self.assertEqual({record_id}, visible(root, header))
+        root[0].set("text", "Outbox 1 · Conflicts 0 · Sent 0 · Failed 0")
+        self.assertFalse(visible(root, header))
+
+    def test_geotag_belongs_to_one_attached_photo_at_the_seeded_position(self):
+        package = timing["PACKAGE"]
+        point = "GPS 45.52000, -122.67000 (±5.0m, 0m alt)"
+        root = ElementTree.fromstring(f"""
+            <hierarchy><node package="{package}" text="1 attached"/>
+            <node package="{package}" text="Photo · {point}"/></hierarchy>
+        """)
+        locate = timing["attached_photo_geotag"]
+        self.assertEqual(point, locate(root))
+        root[1].set("package", "camera")
+        self.assertIsNone(locate(root))
+        root[1].set("package", package)
+        root[1].set("text", "Photo · GPS 45.52000, -122.67001")
+        self.assertIsNone(locate(root))
+        root[1].set("text", "Photo")
+        self.assertIsNone(locate(root))
+        root[1].set("text", f"Photo · {point}")
+        root[0].set("text", "0 attached")
+        self.assertIsNone(locate(root))
+
+    def test_denied_permission_requires_an_attached_photo_without_gps(self):
+        package = timing["PACKAGE"]
+        root = ElementTree.fromstring(f'''<hierarchy><node package="{package}" text="1 attached"/>
+            <node package="{package}" text="Photo"/><node>
+            <node package="{package}" text="Photo · 100×100"/>
+            <node package="{package}" text="Markup"/></node></hierarchy>''')
+        summary = root[2][0]
+        locate = timing["attached_photo_without_location"]
+        self.assertEqual("Photo · 100×100", locate(root))
+        summary.set("text", "Photo · GPS 45.52000, -122.67000")
+        self.assertIsNone(locate(root))
+        summary.set("text", "Photo")
+        self.assertEqual("Photo", locate(root))
+        root[0].set("text", "0 attached")
+        self.assertIsNone(locate(root))
+
     def test_selects_picker_before_matching_field_label(self):
         root = ElementTree.fromstring("""
             <hierarchy>

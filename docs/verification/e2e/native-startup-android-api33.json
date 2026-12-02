@@ -1,0 +1,114 @@
+{
+  "device": "google/sdk_gphone64_x86_64/emu64x:13/TE1A.240213.009/12342917:userdebug/dev-keys",
+  "abi": "x86_64",
+  "clock": "Android CLOCK_MONOTONIC nanoseconds across launcher dispatch, UI observation and HWUI",
+  "path": "launcher > Capture > tapped Sync tab > local count and saved ID > two completed MainActivity frames",
+  "trials": [
+    {
+      "launcherToCaptureMs": 6471.074728,
+      "captureToVerifiedOutboxMs": 1116.199851,
+      "launcherToVerifiedOutboxMs": 7587.274579,
+      "launcherToSecondCompletedFrameMs": 7676.155382,
+      "secondFrameAtOrAfterProbePress": false,
+      "observedFrameCount": 15,
+      "completedFramesNs": [
+        [
+          151269101242,
+          151336338906
+        ],
+        [
+          151319101240,
+          151357402466
+        ]
+      ]
+    },
+    {
+      "launcherToCaptureMs": 4486.051242,
+      "captureToVerifiedOutboxMs": 873.161211,
+      "launcherToVerifiedOutboxMs": 5359.212453,
+      "launcherToSecondCompletedFrameMs": 5422.966144,
+      "secondFrameAtOrAfterProbePress": false,
+      "observedFrameCount": 19,
+      "completedFramesNs": [
+        [
+          159435767582,
+          159472609598
+        ],
+        [
+          159452434248,
+          159487658657
+        ]
+      ]
+    },
+    {
+      "launcherToCaptureMs": 4058.479316,
+      "captureToVerifiedOutboxMs": 876.237111,
+      "launcherToVerifiedOutboxMs": 4934.716427,
+      "launcherToSecondCompletedFrameMs": 5019.629194,
+      "secondFrameAtOrAfterProbePress": false,
+      "observedFrameCount": 18,
+      "completedFramesNs": [
+        [
+          166335767306,
+          166389936351
+        ],
+        [
+          166352433972,
+          166419513922
+        ]
+      ]
+    },
+    {
+      "launcherToCaptureMs": 3798.408508,
+      "captureToVerifiedOutboxMs": 925.051844,
+      "launcherToVerifiedOutboxMs": 4723.460352,
+      "launcherToSecondCompletedFrameMs": 4764.297822,
+      "secondFrameAtOrAfterProbePress": false,
+      "observedFrameCount": 21,
+      "completedFramesNs": [
+        [
+          173002433706,
+          173023480721
+        ],
+        [
+          173019100372,
+          173043112467
+        ]
+      ]
+    },
+    {
+      "launcherToCaptureMs": 3778.671482,
+      "captureToVerifiedOutboxMs": 823.171722,
+      "launcherToVerifiedOutboxMs": 4601.843204,
+      "launcherToSecondCompletedFrameMs": 4673.247116,
+      "secondFrameAtOrAfterProbePress": false,
+      "observedFrameCount": 22,
+      "completedFramesNs": [
+        [
+          179635766774,
+          179687402541
+        ],
+        [
+          179652433440,
+          179705550636
+        ]
+      ]
+    }
+  ],
+  "installedApp": {
+    "package": "io.honua.collect",
+    "uid": "10174",
+    "versionCode": 5,
+    "versionName": "1.1",
+    "apkSha256": "a49d8f1af83ef283003b2f2be7d44f47c216f598113787c47a78c5994224358b",
+    "certificateSha256": "7e08ed3b9465dca99e6ac16eaa637c31f33611f191e22b6f5cd000fcbdeca739"
+  },
+  "launcher": "io.honua.collect/crc6490b85cd101108deb.MainActivity",
+  "recordId": "e78c23ab743d461db33fbe39a2b21c9b",
+  "medianMs": {
+    "launcherToCaptureMs": 4058.479316,
+    "captureToVerifiedOutboxMs": 876.237111,
+    "launcherToVerifiedOutboxMs": 4934.716427,
+    "launcherToSecondCompletedFrameMs": 5019.629194
+  }
+}

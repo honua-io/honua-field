@@ -26,8 +26,7 @@ can distinguish an activity launch from a usable screen. [Machine-readable resul
 The median was **11.067 s**. The shared WSL2 host had concurrent builds, with a
 one-minute load average of approximately 20–33 around these trials on 18
 logical CPUs. The two other Android emulators were paused. These observations
-support the decision on this emulator. Physical handset performance and
-native-shell startup were outside this comparison.
+support the hybrid shell decision on this emulator.
 
 | Other adoption gate | Installed result |
 | --- | --- |
@@ -48,6 +47,35 @@ The map started on a local, background-only style. During diagnosis it had a
 and no loaded style or sources. The app reported
 `Asset setup failed: Map style readiness timed out`. The first failed prerequisite was initial style readiness. The underlying
 worker or rendering cause remains undetermined.
+
+## Native MAUI cold start through the Outbox
+
+The native app opens on Capture. On December 2, 2026, a hosted API 33 Pixel 2
+emulator launched the signed Release APK in airplane mode from a stopped
+process. After Capture appeared, the driver tapped Sync and verified that the
+Outbox showed one pending inspection with the same saved ID on each launch.
+The final timestamp is the second completed MainActivity HWUI frame whose
+intended start followed that observation. All ten measured frames started
+before the optional probe input.
+
+| Trial | Launcher to Capture | Launcher to verified Outbox | Launcher to second completed frame |
+| --- | ---: | ---: | ---: |
+| 1 | 6.471 s | 7.587 s | 7.676 s |
+| 2 | 4.486 s | 5.359 s | 5.423 s |
+| 3 | 4.058 s | 4.935 s | 5.020 s |
+| 4 | 3.798 s | 4.723 s | 4.764 s |
+| 5 | 3.779 s | 4.602 s | 4.673 s |
+
+The median was **4.058 s to Capture**, **0.876 s from Capture to the verified
+Outbox**, and **5.020 s from launch through both frames**. Android's system
+caches persisted between trials. The end marker measures renderer completion
+on x86-64 with SwiftShader. This run did not measure physical display scanout.
+The hybrid spike above uses a different screen, host and frame observer.
+
+The installed APK SHA-256 was
+`a49d8f1af83ef283003b2f2be7d44f47c216f598113787c47a78c5994224358b`
+from revision `3a9044e391e803ee367321ffc00add2cd6c944c2`.
+[Per-trial results and signer](e2e/native-startup-android-api33.json) · [Hosted run](https://github.com/honua-io/honua-field/actions/runs/46907409152) · [Raw probe and frame logs](https://github.com/honua-io/honua-field/actions/runs/46907409152/artifacts/15620912670)
 
 ## Native MAUI camera baseline
 

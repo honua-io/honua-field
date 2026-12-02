@@ -131,7 +131,10 @@ def record_footer(device, directory, name, *, enabled):
         summaries = [n for n in nodes if n.get("text", "").endswith("field(s) need attention.")]
         if bool(summaries) == enabled:
             return None
-        if any(submit in n.iter("node") for n in nodes if n.get("scrollable") == "true"):
+        # Shell's horizontal pager contains the whole page, including its fixed footer.
+        vertical_scrolls = [node for node in nodes if node.get("class", "").endswith("ScrollView")
+                            and not node.get("class", "").endswith("HorizontalScrollView")]
+        if any(submit in area.iter("node") for area in vertical_scrolls):
             raise RuntimeError("Submit is inside the scrolling form")
         return True
 
@@ -175,6 +178,7 @@ def trial(device, directory, index, camera):
     (directory / f"trial-{index}.log").write_text(trace)
     metrics = measurements(trace, token, pid)
     device.shell("am", "force-stop", PACKAGE)
+    device.shell("am", "force-stop", "com.google.android.apps.nexuslauncher")
     device.launch()
     tap(device, ["Sync"])
     device.element(header)
@@ -211,6 +215,7 @@ def run(device, apk, directory, count):
             device.shell("pm", "grant", PACKAGE, "android.permission." + permission)
         set_airplane_mode(device, True)
         device.shell("setprop", "log.tag." + APP, "DEBUG")
+        device.shell("am", "force-stop", "com.google.android.apps.nexuslauncher")
         device.launch()
         for index in range(1, count + 2):
             print(f"Native capture {index}/{count + 1}", flush=True)
@@ -223,6 +228,8 @@ def run(device, apk, directory, count):
         report["error"] = str(error)
         persist()
         (directory / "failure.log").write_text(logcat(device))
+        if device.shell("test -f " + shlex.quote(device.xml_path) + " && echo present || true") == "present":
+            (directory / "failure.xml").write_bytes(device.adb("exec-out", "cat", device.xml_path))
         (directory / "failure.png").write_bytes(device.adb("exec-out", "screencap", "-p"))
         raise
     finally:

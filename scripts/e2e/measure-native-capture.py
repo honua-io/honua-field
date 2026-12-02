@@ -71,19 +71,26 @@ def control(device, names, package, scroll=False):
         nodes = [node for node in root.iter("node") if node.get("package") == package]
         # Android pickers can share their visible field label's text. Prefer the
         # MAUI AutomationId over accessibility text and translated captions.
+        clipped_top = None
         for attribute in ("resource-id", "content-desc", "text"):
             for node in nodes:
                 value = node.get(attribute, "")
                 if attribute == "resource-id":
                     value = value.rsplit("/", 1)[-1]
                 if value.casefold() in wanted:
-                    return node
+                    left, top, right, bottom = device.bounds(node)
+                    if right - left >= 8 and bottom - top >= 8:
+                        return node
+                    clipped_top = bottom
         if scroll:
             area = next((node for node in nodes if node.get("scrollable") == "true"), None)
             if area is not None:
                 l, t, r, b = device.bounds(area)
                 x = (l + r) // 2
-                device.shell("input", "swipe", str(x), str((3*b+t)//4), str(x), str((b+3*t)//4), "320")
+                start, end = (3*b+t)//4, (b+3*t)//4
+                if clipped_top is not None and clipped_top <= t:
+                    start, end = end, start
+                device.shell("input", "swipe", str(x), str(start), str(x), str(end), "320")
         return None
 
     return device.screen(locate, " or ".join(names), timeout=75)
@@ -129,7 +136,7 @@ def open_sample_form(device):
 
 
 def mark_up_warmup_photo(device):
-    tap(device, ["Markup"], scroll=True)
+    tap(device, ["Mark up Photo 1", "Markup"], scroll=True)
     left, top, right, bottom = device.bounds(control(device, ["PhotoAnnotationCanvas"], PACKAGE))
     width, height = right - left, bottom - top
     device.shell("input", "swipe", str(left + width // 4), str(top + height // 4),

@@ -138,7 +138,7 @@ class Android:
 
     @staticmethod
     def bounds(node):
-        return tuple(map(int, re.findall(r"\d+", node.get("bounds", ""))))
+        return tuple(map(int, re.findall(r"-?\d+", node.get("bounds", ""))))
 
     def tap(self, text=None, *, kind=None):
         left, top, right, bottom = self.bounds(self.element(text, kind=kind))

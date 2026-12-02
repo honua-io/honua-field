@@ -2,12 +2,25 @@ name: Native Field camera timing
 
 on:
   workflow_dispatch:
+    inputs:
+      measurement:
+        description: Installed preview exercise
+        type: choice
+        default: camera
+        options:
+          - camera
+          - talkback
+          - talkback-submit
+          - talkback-photos
   pull_request:
     paths:
       - .github/workflows/native-capture-timing.yml
       - scripts/e2e/assigned-work-input/**
       - scripts/e2e/measure-native-capture.py
       - scripts/e2e/test-measure-native-capture.py
+      - scripts/e2e/measure-native-form-focus.py
+      - scripts/e2e/test-measure-native-form-focus.py
+      - scripts/e2e/run-native-field-measurement.sh
       - src/Honua.Field.App/Capture/CaptureTiming.cs
       - src/Honua.Field.App/App.xaml
       - src/Honua.Field.App/Views/FormPage.xaml
@@ -26,6 +39,8 @@ jobs:
           persist-credentials: false
       - name: Check timing parser
         run: python3 scripts/e2e/test-measure-native-capture.py
+      - name: Check native form focus parser
+        run: python3 scripts/e2e/test-measure-native-form-focus.py
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
@@ -53,23 +68,24 @@ jobs:
           git rev-parse HEAD > "$RUNNER_TEMP/capture-timing/source-revision.txt"
           bash scripts/e2e/assigned-work-input/build.sh "$RUNNER_TEMP/capture-input"
           sudo chmod a+rw /dev/kvm
-      - name: Capture offline and verify the Outbox after each restart
+      - name: Exercise installed Field on a fresh emulator
+        env:
+          MEASUREMENT: ${{ inputs.measurement || 'camera' }}
         uses: reactivecircus/android-emulator-runner@1dcd0090116d15e7c562f8db72807de5e036a4ed # v2.34.0
         with:
           emulator-build: 16970787 # 37.3.10.0
           api-level: 33
-          target: google_apis
+          target: ${{ startsWith(inputs.measurement, 'talkback') && 'google_apis_playstore' || 'google_apis' }}
           arch: x86_64
           profile: pixel_2
           disable-animations: true
           disable-spellchecker: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics -camera-back emulated -camera-front none
           script: |
-            adb -s emulator-5554 emu geo fix -122.67 45.52
-            python3 scripts/e2e/measure-native-capture.py --serial emulator-5554 --apk "$RUNNER_TEMP/field-preview.apk" --input-apk "$RUNNER_TEMP/capture-input/input.apk" --output "$RUNNER_TEMP/capture-timing"
+            bash scripts/e2e/run-native-field-measurement.sh
       - name: Preserve timing samples and device logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: native-camera-timing
+          name: ${{ startsWith(inputs.measurement, 'talkback') && 'native-form-talkback' || 'native-camera-timing' }}
           path: ${{ runner.temp }}/capture-timing

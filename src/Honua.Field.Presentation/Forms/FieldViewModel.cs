@@ -53,6 +53,16 @@ public sealed class FieldViewModel : ObservableObject
     /// <summary>Whether a value is required.</summary>
     public bool IsRequired => State.IsRequired;
 
+    /// <summary>The native editor prompt, including the current requirement and any authored guidance.</summary>
+    public string InputPrompt
+    {
+        get
+        {
+            var name = IsRequired ? $"{Label} (required)" : Label;
+            return string.IsNullOrWhiteSpace(HelpText) ? name : $"{name}. {HelpText}";
+        }
+    }
+
     /// <summary>The widget kind a renderer should present.</summary>
     public CaptureWidgetKind Widget { get; }
 
@@ -201,7 +211,7 @@ public sealed class FieldViewModel : ObservableObject
         {
             if (MediaItemsAreStale())
             {
-                _mediaItems = State.Media.Select(a => new MediaAttachmentItemViewModel(a)).ToList();
+                _mediaItems = State.Media.Select((attachment, index) => new MediaAttachmentItemViewModel(attachment, index + 1)).ToList();
             }
 
             return _mediaItems!;
@@ -381,6 +391,7 @@ public sealed class FieldViewModel : ObservableObject
 
         OnPropertyChanged(nameof(IsVisible));
         OnPropertyChanged(nameof(IsRequired));
+        OnPropertyChanged(nameof(InputPrompt));
         OnPropertyChanged(nameof(ErrorText));
         OnPropertyChanged(nameof(HasError));
         OnPropertyChanged(nameof(MediaCount));

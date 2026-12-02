@@ -14,7 +14,7 @@
             <DataTemplate x:Key="TextEditor">
                 <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
-                    <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Placeholder="{Binding HelpText}" />
+                    <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Placeholder="{Binding InputPrompt}" />
                     <Label Text="{Binding ErrorText}" IsVisible="{Binding HasError}" TextColor="Red" FontSize="12" />
                 </VerticalStackLayout>
             </DataTemplate>
@@ -22,7 +22,7 @@
             <DataTemplate x:Key="NumberEditor">
                 <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
-                    <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Keyboard="Numeric" />
+                    <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Keyboard="Numeric" Placeholder="{Binding InputPrompt}" />
                     <Label Text="{Binding ErrorText}" IsVisible="{Binding HasError}" TextColor="Red" FontSize="12" />
                 </VerticalStackLayout>
             </DataTemplate>
@@ -30,14 +30,14 @@
             <DataTemplate x:Key="ToggleEditor">
                 <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" VerticalOptions="Center" />
-                    <Switch Grid.Column="1" IsToggled="{Binding Value, Mode=TwoWay}" />
+                    <Switch Grid.Column="1" SemanticProperties.Description="{Binding InputPrompt}" IsToggled="{Binding Value, Mode=TwoWay}" />
                 </Grid>
             </DataTemplate>
 
             <DataTemplate x:Key="ChoiceEditor">
                 <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
-                    <Picker AutomationId="{Binding FieldId}" ItemsSource="{Binding Choices}" ItemDisplayBinding="{Binding Label}"
+                    <Picker AutomationId="{Binding FieldId}" Title="{Binding InputPrompt}" ItemsSource="{Binding Choices}" ItemDisplayBinding="{Binding Label}"
                             SelectedItem="{Binding SelectedChoice, Mode=TwoWay}" />
                     <Label Text="{Binding ErrorText}" IsVisible="{Binding HasError}" TextColor="Red" FontSize="12" />
                 </VerticalStackLayout>
@@ -99,11 +99,14 @@
                                     <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
                                         <Label Text="{Binding SummaryLine}" FontSize="12" VerticalOptions="Center" />
                                         <Button Grid.Column="1" Text="Markup" FontSize="11" Padding="6,2"
+                                                SemanticProperties.Description="{Binding AccessibleName, StringFormat='Mark up {0}'}"
                                                 IsVisible="{Binding CanAnnotate}"
                                                 Clicked="OnAnnotateMediaItem" />
                                         <Button Grid.Column="2" Text="Note" FontSize="11" Padding="6,2"
+                                                SemanticProperties.Description="{Binding AccessibleName, StringFormat='Edit note for {0}'}"
                                                 Clicked="OnEditMediaCaption" />
                                         <Button Grid.Column="3" Text="×" FontSize="11" Padding="6,2"
+                                                SemanticProperties.Description="{Binding AccessibleName, StringFormat='Remove {0}'}"
                                                 Clicked="OnRemoveMediaItem" />
                                     </Grid>
                                 </Border>
@@ -118,7 +121,7 @@
                 <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                        <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Placeholder="{Binding HelpText}" />
+                        <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Placeholder="{Binding InputPrompt}" />
                         <Button Grid.Column="1" Text="{Binding CaptureActionLabel}" Clicked="OnScanBarcode" />
                     </Grid>
                     <Label Text="{Binding ErrorText}" IsVisible="{Binding HasError}" TextColor="Red" FontSize="12" />
@@ -140,7 +143,7 @@
             <DataTemplate x:Key="FallbackEditor">
                 <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
-                    <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" />
+                    <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Placeholder="{Binding InputPrompt}" />
                 </VerticalStackLayout>
             </DataTemplate>
 

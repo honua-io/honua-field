@@ -1,12 +1,12 @@
 """Seed one scoped assignment and write no credentials to stdout."""
 
+import argparse
 import base64
 import hashlib
 import hmac
 import json
 from pathlib import Path
 import ssl
-import sys
 import time
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -17,9 +17,9 @@ def segment(value):
     return base64.urlsafe_b64encode(value).rstrip(b"=")
 
 
-def main(directory, inspection):
+def main(directory, inspection, worker_b):
     base = "https://127.0.0.1:5191"
-    username = "pilot-crew-a"
+    username = "pilot-crew-b" if worker_b else "pilot-crew-a"
     service = "svc-field-inspections-feature"
     now = int(time.time())
     header = segment(b'{"alg":"HS256","typ":"JWT"}')
@@ -30,7 +30,8 @@ def main(directory, inspection):
     signature = segment(hmac.digest((directory / "signing").read_bytes().strip(),
                                     header + b"." + claims, hashlib.sha256))
     jwt = b".".join((header, claims, signature)).decode()
-    (directory / "worker.json").write_text(json.dumps({"username": username, "password": jwt}))
+    credential_file = "worker-b.json" if worker_b else "worker.json"
+    (directory / credential_file).write_text(json.dumps({"username": username, "password": jwt}))
     context = ssl.create_default_context(cafile=str(directory / "tls.crt"))
 
     def post(route, data, headers):
@@ -41,11 +42,18 @@ def main(directory, inspection):
         "username": username, "password": jwt, "client": "requestip", "f": "json",
     }).encode(), {"Content-Type": "application/x-www-form-urlencoded"})["token"]
     task_id = str(uuid4())
-    if inspection:
+    if inspection or worker_b:
         with urlopen(Request(base + "/api/v1/auth/session",
                              headers={"Authorization": "Bearer " + token}),
                      context=context, timeout=20) as response:
             actor = json.load(response)["actorId"]
+        if worker_b:
+            original = json.loads((directory / "task.json").read_text())
+            if original["assignee"] == actor:
+                # This server can project two named accounts onto one legacy task actor.
+                print(json.dumps(original))
+                return
+    if inspection:
         admin = {"X-API-Key": (directory / "admin").read_text().strip()}
         edits = post("/rest/services/field_inspections/FeatureServer/68950/addFeatures", urlencode({
             "f": "json",
@@ -97,7 +105,13 @@ def main(directory, inspection):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--inspection", action="store_true")
+    mode.add_argument("--worker-b", action="store_true")
+    args = parser.parse_args()
     try:
-        main(Path(sys.argv[1]), sys.argv[2:] == ["--inspection"])
+        main(args.directory, args.inspection, args.worker_b)
     except (OSError, ValueError, KeyError) as error:
         raise SystemExit(f"Assignment fixture setup failed ({type(error).__name__})") from None

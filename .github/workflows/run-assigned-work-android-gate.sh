@@ -148,3 +148,8 @@ inspection_count=$("${db[@]}" -At -c \
 jq --arg server "$(git -C server-candidate rev-parse HEAD)" --argjson count "$inspection_count" \
    '. + {serverRevision: $server, inspectionRows: $count}' "$state/host-report.json" \
    > "$RUNNER_TEMP/assigned-work-host-receipts.json"
+
+printf '%s\n' shared-device-sign-out-and-switch >> "$RUNNER_TEMP/assigned-work-stage.txt"
+python3 scripts/e2e/fixtures/seed-assigned-work.py "$state" --worker-b > "$state/task-b.json"
+python3 scripts/e2e/run-shared-device-android.py --serial "$serial" --state "$state" \
+    --report "$RUNNER_TEMP/assigned-work-shared-device.json"

@@ -180,6 +180,96 @@ public class LoginViewModelTests
 
         tcs.SetResult(SampleSession());
         await pending;
+        Assert.False(vm.LoginCommand.CanExecute(null));
+        Assert.True(vm.SignOutCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task SignOut_ClearsCredentialsAndPreventsColdRestoreBeforeNextOperatorSignsIn()
+    {
+        var storage = new TestSessionPersistence();
+        var live = new AuthSessionStore();
+        var vm = AccountScreen(live, storage);
+        await vm.LoginAsync();
+        Assert.Same(live.Current, storage.Saved);
+        Assert.Equal(string.Empty, vm.Password);
+        Assert.Contains("operator-a", vm.SignedInText);
+
+        await vm.SignOutAsync();
+        Assert.Null(live.Current);
+        Assert.Null(storage.Saved);
+        Assert.Equal(string.Empty, vm.Username);
+        Assert.Null(vm.SignedInText);
+        Assert.True(vm.CanShowSignIn);
+
+        var next = AccountScreen(new AuthSessionStore(), storage);
+        await next.RestoreAsync();
+        Assert.False(next.IsAuthenticated);
+        next.Username = "operator-b";
+        next.Password = "second";
+        await next.LoginAsync();
+        Assert.Equal("operator-b", storage.Saved?.UserId);
+    }
+
+    [Fact]
+    public async Task FailedSignOut_RemovesLiveTokenAndRequiresRetryBeforeSwitch()
+    {
+        var storage = new TestSessionPersistence { FailClear = true };
+        var live = new AuthSessionStore();
+        var vm = AccountScreen(live, storage);
+        await vm.LoginAsync();
+
+        await vm.SignOutAsync();
+        Assert.Null(live.Current);
+        Assert.Null(vm.SignedInText);
+        Assert.False(vm.LoginCommand.CanExecute(null));
+        Assert.Equal("Retry sign out", vm.SignOutText);
+        await vm.RestoreAsync();
+        Assert.False(vm.IsAuthenticated);
+        storage.FailClear = false;
+        await vm.SignOutAsync();
         Assert.True(vm.LoginCommand.CanExecute(null));
+        Assert.Null(storage.Saved);
+    }
+
+    [Fact]
+    public async Task FailedSignInPersistence_DoesNotExposeTokenToTransportOrReportSuccess()
+    {
+        var live = new AuthSessionStore();
+        var vm = AccountScreen(live, new TestSessionPersistence { FailSave = true });
+        await vm.LoginAsync();
+        Assert.Null(live.Current);
+        Assert.False(vm.IsAuthenticated);
+        Assert.True(vm.CanShowSignIn);
+        Assert.NotNull(vm.ErrorMessage);
+    }
+
+    private static LoginViewModel AccountScreen(AuthSessionStore live, ISessionPersistence storage) =>
+        new((name, _, _) => Task.FromResult<AuthSession?>(SampleSession() with { UserId = name, DisplayName = name }),
+            new AuthSessionManager(live, storage)) { Username = "operator-a", Password = "first" };
+
+    private sealed class TestSessionPersistence : ISessionPersistence
+    {
+        public AuthSession? Saved { get; private set; }
+        public bool FailClear { get; set; }
+        public bool FailSave { get; init; }
+
+        public Task<AuthSession?> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(Saved);
+
+        public Task SaveAsync(AuthSession session, CancellationToken cancellationToken = default)
+        {
+            if (FailSave)
+                throw new IOException();
+            Saved = session;
+            return Task.CompletedTask;
+        }
+
+        public Task ClearAsync(CancellationToken cancellationToken = default)
+        {
+            if (FailClear)
+                throw new IOException();
+            Saved = null;
+            return Task.CompletedTask;
+        }
     }
 }

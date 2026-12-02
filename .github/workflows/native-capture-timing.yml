@@ -1,0 +1,71 @@
+name: Native Field camera timing
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/native-capture-timing.yml
+      - scripts/e2e/measure-native-capture.py
+      - scripts/e2e/test-measure-native-capture.py
+      - src/Honua.Field.App/Capture/CaptureTiming.cs
+      - src/Honua.Field.App/Views/FormPage.xaml.cs
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check timing parser
+        run: python3 scripts/e2e/test-measure-native-capture.py
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/field-dotnet
+        with:
+          global-json-file: global.json
+      - name: Build signed Release APK
+        run: |
+          dotnet="$RUNNER_TEMP/field-dotnet/dotnet"
+          project=src/Honua.Field.App/Honua.Field.App.csproj
+          "$dotnet" workload install maui-android
+          "$dotnet" build "$project" -f net11.0-android -t:InstallAndroidDependencies -p:AcceptAndroidSDKLicenses=True
+          "$dotnet" build "$project" -f net11.0-android -c Release -t:SignAndroidPackage \
+            -p:AndroidPackageFormats=apk -p:AndroidKeyStore=false \
+            -p:EmbedAssembliesIntoApk=true -p:RuntimeIdentifier=android-x64
+          mapfile -d '' apks < <(find src/Honua.Field.App/bin/Release/net11.0-android -type f -name '*-Signed.apk' -print0)
+          test "${#apks[@]}" -eq 1
+          cp "${apks[0]}" "$RUNNER_TEMP/field-preview.apk"
+      - name: Prepare evidence and enable hardware acceleration
+        run: |
+          mkdir -p "$RUNNER_TEMP/capture-timing"
+          git rev-parse HEAD > "$RUNNER_TEMP/capture-timing/source-revision.txt"
+          sudo chmod a+rw /dev/kvm
+      - name: Capture offline and verify the Outbox after each restart
+        uses: reactivecircus/android-emulator-runner@1dcd0090116d15e7c562f8db72807de5e036a4ed # v2.34.0
+        with:
+          emulator-build: 16970787 # 37.3.10.0
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          disable-spellchecker: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics -camera-back emulated -camera-front none
+          script: |
+            adb -s emulator-5554 emu geo fix -122.67 45.52
+            python3 scripts/e2e/measure-native-capture.py --serial emulator-5554 --apk "$RUNNER_TEMP/field-preview.apk" --output "$RUNNER_TEMP/capture-timing"
+      - name: Preserve timing samples and device logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-camera-timing
+          path: ${{ runner.temp }}/capture-timing

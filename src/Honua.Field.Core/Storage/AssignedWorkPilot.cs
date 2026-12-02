@@ -10,7 +10,7 @@ using Honua.Sdk.Field.Tasks;
 namespace Honua.Field.Core.Storage;
 
 /// <summary>Connects the signed-in Field session to its encrypted assigned-work partition.</summary>
-public sealed class AssignedWorkPilot(
+public sealed partial class AssignedWorkPilot(
     IAuthSessionStore sessions,
     AuthSessionManager sessionManager,
     Func<CancellationToken, Task<MobileRecordStore>> openRecords,
@@ -20,6 +20,12 @@ public sealed class AssignedWorkPilot(
 {
     private readonly SemaphoreSlim _syncGate = new(1, 1);
 
+    /// <summary>Private installation directory containing the captured evidence.</summary>
+    public string? MediaDirectory { get; init; }
+
+    /// <summary>Deployment to which this assigned work belongs.</summary>
+    public Uri Server => server;
+
     /// <summary>Reads cached work for the specified active user without accessing the network.</summary>
     public async Task<AssignedWorkSnapshot> ReadAsync(string accountSubject, CancellationToken ct = default)
     {
@@ -27,14 +33,14 @@ public sealed class AssignedWorkPilot(
         var session = RequireActiveSession(accountSubject);
         return WorkScope(session) is null
             ? new AssignedWorkSnapshot([], [])
-            : await UseAsync(accountSubject, (work, token) => work.ReadAsync(token), ct, session)
+            : await UseAsync(accountSubject, (work, _, token) => work.ReadAsync(token), ct, session)
                 .ConfigureAwait(false);
     }
 
     /// <summary>Persists a versioned transition for replay by the owning user.</summary>
     public Task QueueTransitionAsync(
         string accountSubject, Guid taskId, WorkTaskTransitionRequest request, CancellationToken ct = default) =>
-        UseAsync<object?>(accountSubject, async (work, token) =>
+        UseAsync<object?>(accountSubject, async (work, _, token) =>
         {
             await work.QueueTransitionAsync(taskId, request, token).ConfigureAwait(false);
             return null;
@@ -49,7 +55,7 @@ public sealed class AssignedWorkPilot(
     public Task QueueCompletionWithAttachmentsAsync(
         string accountSubject, Guid taskId, WorkTaskCompletionRequest request,
         IReadOnlyList<AssignedAttachmentReference> attachments, CancellationToken ct = default) =>
-        UseAsync<object?>(accountSubject, async (work, token) =>
+        UseAsync<object?>(accountSubject, async (work, _, token) =>
         {
             await work.QueueCompletionWithAttachmentsAsync(taskId, request, attachments, token).ConfigureAwait(false);
             return null;
@@ -58,7 +64,7 @@ public sealed class AssignedWorkPilot(
     /// <summary>Queues an independent request linked to an existing asset for replay by the owning user.</summary>
     public Task QueueAssetRequestAsync(
         string accountSubject, WorkTaskAssetRequest request, CancellationToken ct = default) =>
-        UseAsync<object?>(accountSubject, async (work, token) =>
+        UseAsync<object?>(accountSubject, async (work, _, token) =>
         {
             await work.QueueAssetRequestAsync(request, token).ConfigureAwait(false);
             return null;
@@ -104,9 +110,16 @@ public sealed class AssignedWorkPilot(
                 }
             }
 
-            await UseAsync<object?>(session.UserId, async (work, token) =>
+            await UseAsync<object?>(session.UserId, async (work, client, token) =>
             {
-                await work.ReplayAsync(token).ConfigureAwait(false);
+                if (MediaDirectory is { } directory)
+                {
+                    await work.ReplayWithAttachmentsAsync(new AssignedInspectionEvidence(client, directory), token).ConfigureAwait(false);
+                }
+                else
+                {
+                    await work.ReplayAsync(token).ConfigureAwait(false);
+                }
                 await work.RefreshAsync(token).ConfigureAwait(false);
                 return null;
             }, ct, session).ConfigureAwait(false);
@@ -118,10 +131,14 @@ public sealed class AssignedWorkPilot(
     }
 
     private async Task<T> UseAsync<T>(
-        string accountSubject, Func<OfflineAssignedWork, CancellationToken, Task<T>> action,
+        string accountSubject, Func<OfflineAssignedWork, WorkTaskClient, CancellationToken, Task<T>> action,
         CancellationToken ct, AuthSession? expectedSession = null)
     {
-        var session = expectedSession ?? RequireActiveSession(accountSubject);
+        var session = RequireActiveSession(accountSubject);
+        if (expectedSession is not null && !ReferenceEquals(session, expectedSession))
+        {
+            throw new InvalidOperationException("The signed-in session changed. Reopen the assigned work.");
+        }
         var scope = WorkScope(session)
             ?? throw new InvalidOperationException("Assigned work requires a server-verified account.");
 
@@ -136,7 +153,8 @@ public sealed class AssignedWorkPilot(
             var records = await openRecords(operation.Token).ConfigureAwait(false);
             operation.Token.ThrowIfCancellationRequested();
             using var http = AuthorizedClient(session);
-            var result = await action(records.CreateAssignedWork(new WorkTaskClient(http), scope), operation.Token)
+            var client = new WorkTaskClient(http);
+            var result = await action(records.CreateAssignedWork(client, scope), client, operation.Token)
                 .ConfigureAwait(false);
             CancelIfSessionChanged(null, EventArgs.Empty);
             operation.Token.ThrowIfCancellationRequested();

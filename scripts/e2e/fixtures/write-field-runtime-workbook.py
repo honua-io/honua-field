@@ -27,6 +27,7 @@ if args.assigned_work:
     sheets["survey"] = [
         ["type", "name", "label", "required"],
         ["text", "name", "Inspection name", "yes"],
+        ["image", "photo", "Inspection photo"],
     ]
     del sheets["choices"]
 

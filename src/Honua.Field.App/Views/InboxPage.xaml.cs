@@ -37,13 +37,17 @@ public partial class InboxPage : ContentPage
         IHttpClientFactory httpClientFactory,
         IRelatedRecordStore relatedStore,
         AppSettings settings,
-        IAuthSessionStore sessions)
+        IAuthSessionStore sessions,
+        Core.Storage.AssignedWorkPilot? pilot = null,
+        PublishedInspectionPages? inspections = null)
     {
         _book = book ?? throw new ArgumentNullException(nameof(book));
         _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
         _relatedStore = relatedStore ?? throw new ArgumentNullException(nameof(relatedStore));
         _settings = settings;
         _sessions = sessions;
+        _pilot = pilot;
+        _inspections = inspections;
         InitializeComponent();
     }
 
@@ -60,6 +64,8 @@ public partial class InboxPage : ContentPage
         _viewModel = InboxViewModel.CreateDemo(DemoUserId, SampleForms.FieldSite().FormId);
         _viewModel.OpenRequested += OnOpenRequested;
         BindingContext = _viewModel;
+        _sessions.Changed += OnAssignedSessionChanged;
+        ReloadAssigned();
     }
 
     private void OnAssignmentSelected(object? sender, SelectionChangedEventArgs e)

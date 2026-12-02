@@ -74,7 +74,9 @@ def parse_package_versions(props_path: Path, mapview: bool = False) -> dict[str,
     props: dict[str, str] = {}
     for group in root.findall("PropertyGroup"):
         for elem in group:
-            if elem.text is not None and (mapview or elem.get("Condition") != MAPVIEW_CONDITION):
+            # Evaluate only the published configuration selected for this notice check.
+            condition = elem.get("Condition")
+            if elem.text is not None and (not condition or (mapview and condition == MAPVIEW_CONDITION)):
                 props[elem.tag] = elem.text.strip()
 
     def expand(value: str) -> str:

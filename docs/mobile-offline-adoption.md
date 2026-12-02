@@ -296,8 +296,8 @@ acceptance.
 
 Assigned-work lifecycle integration is wired via runtime DI (`AssignedWorkPilot`)
 in all builds using the single locked dependency graph. Field restores the
-published Mobile 0.1.0-alpha.2 packages, including `Honua.Mobile.Offline.Tasks`,
-and `Honua.Sdk.Field` 5.2.0 from nuget.org. The hosted Assigned work pilot job
+published Mobile 0.1.0-alpha.4 packages, including `Honua.Mobile.Offline.Tasks`,
+and `Honua.Sdk.Field` 6.3.0 from nuget.org. The hosted Assigned work pilot job
 verifies authenticated assignment reads across a cold restart of the installed
 Android app. The Android published-form upgrade gate tests the candidate against
 the unchanged historical APK.

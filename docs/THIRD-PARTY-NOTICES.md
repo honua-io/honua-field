@@ -6,23 +6,21 @@ The .NET package table is verified against `Directory.Packages.props` and `src/*
 
 ## .NET packages (shipped in libraries and app binaries)
 
-Both the default capture renderer and the opt-in `FieldMapViewCapture=true` renderer use the unified `Honua.Sdk` 5.3.0, `Honua.Mobile` 0.1.0-alpha.3, and `Geospatial.Grpc` 1.6.0 package train. Only the opt-in renderer bundles Honua.Mobile.Maui.Maps. Its MapLibre GL JS, PMTiles and fflate license texts are included in `HonuaMapAssets`.
-
-Replica verification builds also include Honua.Sdk.Offline at the explicitly supplied `FieldReplicaSdkVersion`. The resolved version is recorded in the candidate build’s `obj/replica.packages.lock.json`.
+Both capture renderers use Honua.Sdk 6.3.0, Honua.Mobile 0.1.0-alpha.4 and Geospatial.Grpc 1.6.0. Only the opt-in renderer bundles Honua.Mobile.Maui.Maps. Its MapLibre GL JS, PMTiles and fflate license texts are included in `HonuaMapAssets`.
 
 <!-- nuget-table:start (verified by scripts/check-license-hygiene.py) -->
 | Package | Version | License | Project |
 |---|---|---|---|
 | BouncyCastle.Cryptography | 2.7.0 | MIT | https://www.bouncycastle.org/stable/nuget/csharp/website |
 | Geospatial.Grpc | 1.6.0 | Apache-2.0 | https://github.com/honua-io/geospatial-grpc |
-| Honua.Mobile.Maui.Maps | 0.1.0-alpha.3 | Apache-2.0 | https://github.com/honua-io/honua-mobile |
-| Honua.Mobile.Offline | 0.1.0-alpha.3 | Apache-2.0 | https://github.com/honua-io/honua-mobile |
-| Honua.Mobile.Offline.Tasks | 0.1.0-alpha.3 | Apache-2.0 | https://github.com/honua-io/honua-mobile |
-| Honua.Sdk.Field | 5.3.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
-| Honua.Sdk.GeoServices | 5.3.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
-| Honua.Sdk.Geometry | 5.3.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
-| Honua.Sdk.Grpc | 5.3.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
-| Honua.Sdk.Offline | $(FieldReplicaSdkVersion) | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
+| Honua.Mobile.Maui.Maps | 0.1.0-alpha.4 | Apache-2.0 | https://github.com/honua-io/honua-mobile |
+| Honua.Mobile.Offline | 0.1.0-alpha.4 | Apache-2.0 | https://github.com/honua-io/honua-mobile |
+| Honua.Mobile.Offline.Tasks | 0.1.0-alpha.4 | Apache-2.0 | https://github.com/honua-io/honua-mobile |
+| Honua.Sdk.Field | 6.3.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
+| Honua.Sdk.GeoServices | 6.3.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
+| Honua.Sdk.Geometry | 6.3.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
+| Honua.Sdk.Grpc | 6.3.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
+| Honua.Sdk.Offline | 6.3.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
 | Microsoft.Data.Sqlite.Core | 11.0.0 | MIT | https://docs.microsoft.com/dotnet/standard/data/sqlite/ |
 | Microsoft.Extensions.Http | 11.0.0 | MIT | https://dot.net/ |
 | Microsoft.Extensions.Logging.Debug | 11.0.0 | MIT | https://dot.net/ |

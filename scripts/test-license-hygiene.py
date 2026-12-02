@@ -90,7 +90,8 @@ class LicenseHygieneTests(unittest.TestCase):
             write_fixture_repo(root)
             props = root / "Directory.Packages.props"
             props.write_text(props.read_text().replace("</SdkVer>", '</SdkVer>'
-                f'<SdkVer Condition="{MOD.MAPVIEW_CONDITION}">2.0.0</SdkVer>'))
+                f'<SdkVer Condition="{MOD.MAPVIEW_CONDITION}">2.0.0</SdkVer>'
+                '<SdkVer Condition="test-only-override">9.0.0-test</SdkVer>'))
             self.assertTrue(any("expected 1.2.3, 2.0.0" in error for error in MOD.run_checks(root)))
             notices = root / "docs/THIRD-PARTY-NOTICES.md"
             notices.write_text(notices.read_text().replace("| 1.2.3 |", "| 1.2.3, 2.0.0 |"))

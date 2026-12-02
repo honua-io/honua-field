@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-#if HONUA_FIELD_REPLICA
 using System.Net;
 using System.Text.Json;
 using Honua.Sdk.Abstractions.Features;
@@ -136,4 +135,3 @@ public sealed class SdkReplicaSiteTransport(Func<Func<DateTimeOffset, Cancellati
         }
     }
 }
-#endif

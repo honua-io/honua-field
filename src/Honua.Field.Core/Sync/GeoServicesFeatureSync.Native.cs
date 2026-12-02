@@ -231,12 +231,11 @@ public sealed partial class GeoServicesFeatureSync
                 LayerId = target.LayerId,
                 Where = string.IsNullOrWhiteSpace(where) ? "1=1" : where,
                 SpatialFilter = filter,
-                OutSr = new Native.SpatialReference { Wkid = 4326 },
-                OutFields = ["*"],
-                ReturnGeometry = true,
-                // The server orders paged reads by this layer's declared object ID.
-                ResultOffset = offset,
-                ResultRecordCount = pageSize,
+                OutputCrs = new Native.SpatialReference { Wkid = 4326 },
+                Fields = ["*"],
+                IncludeGeometry = true,
+                Offset = offset,
+                Limit = pageSize,
             }, cancellationToken).ConfigureAwait(false);
 
             var records = new List<PulledRecord>(response.Features.Count);

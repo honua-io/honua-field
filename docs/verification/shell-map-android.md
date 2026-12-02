@@ -49,7 +49,53 @@ and no loaded style or sources. The app reported
 `Asset setup failed: Map style readiness timed out`. The first failed prerequisite was initial style readiness. The underlying
 worker or rendering cause remains undetermined.
 
+## Native MAUI camera baseline
+
+On December 2, 2026, the signed Field preview submitted six Sample Inspections
+in airplane mode on a hosted API 33 emulator. After each submission, the driver
+force-stopped and relaunched Field offline. The Outbox displayed the expected
+count each time, from one through six. The APK SHA-256 was
+`99e179a9dd45d36291c0193dd2bf53c868c0a92d7953f684ea24767855156ed1`
+at tested merge `a14b88bacf24f2b52e5ba9ad8ebecc94d9e26316`.
+[Per-trial measurements](e2e/native-capture-android-api33.json) · [Hosted run and device logs](https://github.com/honua-io/honua-field/actions/runs/46841799535)
+
+The warm-up took 21.913 s. The five measured shutter-to-durable-save trials
+took 14.845, 19.543, 14.808, 18.964 and 14.451 s. The **14.845 s median**
+exceeded the 2 s target. From the tap on Submit to the completed encrypted
+write, the median was **0.930 s**.
+
+| Interval | Median across five trials |
+| --- | ---: |
+| Shutter tap to native camera confirmation tap | 3.324 s |
+| Confirmation tap to photo returned to Field | 0.569 s |
+| Geotag lookup | 0.122 s |
+| File import and JPEG compression | 0.226 s |
+| JPEG ready to Skip markup tap | 2.187 s |
+| Skip tap to photo attached | 0.097 s |
+| Photo attached to Submit tap | 7.305 s |
+| Submit tap to durable Outbox write | 0.930 s |
+
+The automation finds visible controls, waits for the attachment count and
+scrolls to Submit. Those interactions contribute to the measured intervals.
+Two timed geotag lookups took over four seconds. The APK used the stock
+`com.android.camera2` on a Google x86-64 emulator with fixed test coordinates.
+The hybrid spike above used a different host and capture interaction sequence,
+so the elapsed times do not establish a relative speedup for either shell.
+
 ## Reproduction
+
+To measure the shipping MAUI capture flow, install its signed Release APK on a
+fresh Android emulator with a working camera through the [native camera timing
+driver](../../scripts/e2e/measure-native-capture.py). For example, run
+`python3 scripts/e2e/measure-native-capture.py --apk field-preview.apk --serial emulator-5554 --output timing`.
+The driver submits a Sample Inspection in airplane mode, force-stops Field and
+checks the Outbox count after each restart. `timing.json` contains the APK hash,
+emulator fingerprint, one warm-up, five measured trials and medians. The total
+includes camera confirmation and tapping Submit. The driver marks up the
+warm-up photo and verifies its saved overlay. The five measured trials attach
+the camera photo directly. Timings include geotagging, JPEG processing and
+the encrypted Outbox write. The [Android timing workflow](../../.github/workflows/native-capture-timing.yml)
+archives the report and device timing logs.
 
 The Android 13 / API 33 `sdk_gphone64_x86_64` emulator used KVM on an Intel Core
 Ultra 7 165H running WSL2 (`6.18.58.1-microsoft-standard-WSL2`). Its screen

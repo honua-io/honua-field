@@ -24,7 +24,7 @@
         </Grid>
 
         <Border Grid.Row="2" Stroke="LightGray" StrokeThickness="1" BackgroundColor="Black">
-            <GraphicsView x:Name="Canvas"
+            <GraphicsView x:Name="Canvas" AutomationId="PhotoAnnotationCanvas"
                           StartInteraction="OnStart"
                           DragInteraction="OnDrag"
                           EndInteraction="OnEnd" />

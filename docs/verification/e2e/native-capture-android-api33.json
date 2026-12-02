@@ -1,0 +1,123 @@
+{
+  "apkSha256": "99e179a9dd45d36291c0193dd2bf53c868c0a92d7953f684ea24767855156ed1",
+  "device": "google/sdk_gphone64_x86_64/emu64x:13/TE1A.240213.009/12342917:userdebug/dev-keys",
+  "camera": "com.android.camera2",
+  "clock": "Android logcat monotonic microseconds",
+  "includesAutomatedUiInteraction": true,
+  "trials": [
+    {
+      "trial": 1,
+      "warmup": true,
+      "restoredOutboxCount": 1,
+      "metrics": {
+        "shutterToDurableOutboxMs": 21912.701,
+        "shutterToConfirmationMs": 4631.845,
+        "confirmationToAppMs": 1091.381,
+        "geotagMs": 4653.366,
+        "importAndCompressMs": 139.727,
+        "markupPromptToSkipMs": 2463.318,
+        "skipToPhotoAttachedMs": 127.8,
+        "attachedToSubmitMs": 7362.059,
+        "submitToDurableOutboxMs": 1443.205,
+        "submissionPersistenceMs": 1404.387
+      }
+    },
+    {
+      "trial": 2,
+      "warmup": false,
+      "restoredOutboxCount": 2,
+      "metrics": {
+        "shutterToDurableOutboxMs": 14845.454,
+        "shutterToConfirmationMs": 3400.557,
+        "confirmationToAppMs": 648.7,
+        "geotagMs": 122.475,
+        "importAndCompressMs": 225.593,
+        "markupPromptToSkipMs": 2100.117,
+        "skipToPhotoAttachedMs": 92.256,
+        "attachedToSubmitMs": 7313.903,
+        "submitToDurableOutboxMs": 941.853,
+        "submissionPersistenceMs": 908.645
+      }
+    },
+    {
+      "trial": 3,
+      "warmup": false,
+      "restoredOutboxCount": 3,
+      "metrics": {
+        "shutterToDurableOutboxMs": 19542.729,
+        "shutterToConfirmationMs": 3427.568,
+        "confirmationToAppMs": 569.019,
+        "geotagMs": 4151.719,
+        "importAndCompressMs": 113.019,
+        "markupPromptToSkipMs": 2884.876,
+        "skipToPhotoAttachedMs": 92.821,
+        "attachedToSubmitMs": 7374.68,
+        "submitToDurableOutboxMs": 929.027,
+        "submissionPersistenceMs": 906.471
+      }
+    },
+    {
+      "trial": 4,
+      "warmup": false,
+      "restoredOutboxCount": 4,
+      "metrics": {
+        "shutterToDurableOutboxMs": 14808.178,
+        "shutterToConfirmationMs": 3323.648,
+        "confirmationToAppMs": 552.508,
+        "geotagMs": 71.526,
+        "importAndCompressMs": 363.995,
+        "markupPromptToSkipMs": 2187.303,
+        "skipToPhotoAttachedMs": 97.456,
+        "attachedToSubmitMs": 7289.18,
+        "submitToDurableOutboxMs": 922.562,
+        "submissionPersistenceMs": 894.541
+      }
+    },
+    {
+      "trial": 5,
+      "warmup": false,
+      "restoredOutboxCount": 5,
+      "metrics": {
+        "shutterToDurableOutboxMs": 18964.373,
+        "shutterToConfirmationMs": 2982.349,
+        "confirmationToAppMs": 521.773,
+        "geotagMs": 4161.951,
+        "importAndCompressMs": 91.239,
+        "markupPromptToSkipMs": 2864.75,
+        "skipToPhotoAttachedMs": 102.255,
+        "attachedToSubmitMs": 7290.081,
+        "submitToDurableOutboxMs": 949.975,
+        "submissionPersistenceMs": 921.518
+      }
+    },
+    {
+      "trial": 6,
+      "warmup": false,
+      "restoredOutboxCount": 6,
+      "metrics": {
+        "shutterToDurableOutboxMs": 14451.36,
+        "shutterToConfirmationMs": 3088.944,
+        "confirmationToAppMs": 630.942,
+        "geotagMs": 62.995,
+        "importAndCompressMs": 240.567,
+        "markupPromptToSkipMs": 2093.328,
+        "skipToPhotoAttachedMs": 99.414,
+        "attachedToSubmitMs": 7304.725,
+        "submitToDurableOutboxMs": 930.445,
+        "submissionPersistenceMs": 905.179
+      }
+    }
+  ],
+  "medianMs": {
+    "shutterToDurableOutboxMs": 14845.454,
+    "shutterToConfirmationMs": 3323.648,
+    "confirmationToAppMs": 569.019,
+    "geotagMs": 122.475,
+    "importAndCompressMs": 225.593,
+    "markupPromptToSkipMs": 2187.303,
+    "skipToPhotoAttachedMs": 97.456,
+    "attachedToSubmitMs": 7304.725,
+    "submitToDurableOutboxMs": 930.445,
+    "submissionPersistenceMs": 906.471
+  }
+}

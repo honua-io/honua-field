@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Exercise the boundaries of the installed Field capture timing measurement."""
+from pathlib import Path
+import runpy
+import unittest
+from unittest.mock import Mock
+from xml.etree import ElementTree
+
+timing = runpy.run_path(str(Path(__file__).with_name("measure-native-capture.py")))
+measurements, stages = timing["measurements"], timing["STAGES"]
+token, pid = "test-trial", "6130"
+
+
+def line(index, tag, message, process):
+    return f"    31.{index * 1000:06d}  {process}  7654 I {tag:16s}: {message}"
+
+
+def trace():
+    lines = []
+    for index, (tag, stage) in enumerate(stages):
+        if tag == timing["INPUT"]:
+            lines.append(line(index, tag, token + "-" + stage, "991"))
+        else:
+            lines.append(line(index, tag, stage, pid))
+    return lines
+
+
+class CaptureTimingTests(unittest.TestCase):
+    def test_selects_picker_before_matching_field_label(self):
+        root = ElementTree.fromstring("""
+            <hierarchy>
+                <node package="field" text="Status"/>
+                <node package="field" resource-id="field:id/status"/>
+            </hierarchy>
+        """)
+        device = Mock()
+        device.screen.side_effect = lambda locate, *args, **kwargs: locate(root)
+        self.assertIs(timing["control"](device, ["status"], "field"), root[1])
+
+    def test_same_process_and_trial_use_device_timestamps(self):
+        lines = trace()
+        lines[2:2] = [line(2, timing["APP"], "outbox-saved", "8123"),
+                       line(2, timing["INPUT"], "another-trial-submit", "991")]
+        result = measurements("\n".join(lines), token, pid)
+        self.assertEqual(8, result["shutterToDurableOutboxMs"])
+        self.assertEqual(1, result["jpegReadyToPhotoAttachedMs"])
+        self.assertEqual(2, result["submitToDurableOutboxMs"])
+        self.assertEqual(1, result["submissionPersistenceMs"])
+
+    def test_requires_one_complete_ordered_sequence(self):
+        lines = trace()
+        for invalid in [lines[:-2] + lines[-1:], lines[:4] + lines[3:],
+                        lines[:1] + lines[2:3] + lines[1:2] + lines[3:]]:
+            with self.subTest(trace=invalid), self.assertRaisesRegex(ValueError, "stages"):
+                measurements("\n".join(invalid), token, pid)
+
+    def test_rejects_backwards_time(self):
+        lines = trace()
+        lines[3] = lines[3].replace("31.003000", "31.001999")
+        with self.assertRaisesRegex(ValueError, "backwards"):
+            measurements("\n".join(lines), token, pid)
+
+
+if __name__ == "__main__":
+    unittest.main()

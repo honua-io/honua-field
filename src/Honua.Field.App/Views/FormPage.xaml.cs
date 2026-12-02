@@ -99,6 +99,7 @@ public partial class FormPage : ContentPage
             var saved = false;
             try
             {
+                CaptureTiming.Mark("submission-started");
                 record.Location ??= model.Session.VisibleFields.Select(field => field.Value)
                     .OfType<FieldGeoPoint>().FirstOrDefault() ?? assignmentLocation;
                 // Location widgets supply the feature geometry rather than a layer attribute.
@@ -128,6 +129,7 @@ public partial class FormPage : ContentPage
 
                 var entry = await book.AddSubmittedAsync(record, ordinaryPhotos: photos, ordinaryReplayScope: replayScope);
                 saved = true;
+                CaptureTiming.Mark("outbox-saved");
                 if (Navigation.NavigationStack.LastOrDefault() == this)
                 {
                     await Navigation.PopAsync();
@@ -394,21 +396,27 @@ public partial class FormPage : ContentPage
             return;
         }
 
+        if (capturedNow)
+        {
+            CaptureTiming.Mark("camera-returned");
+        }
+
         var (geotag, geoMeta) = capturedNow ? await TryCaptureGeotagAsync(field) : (null, null);
+        CaptureTiming.Mark("geotag-finished");
 
         // Land the original, downscale + re-encode (C8), and keep only the small copy.
         var imported = await CaptureFiles.ImportAsync(photo);
         var compressed = await ImageCompressor.CompressAsync(imported);
         TryDelete(imported);
+        CaptureTiming.Mark("jpeg-ready");
 
         var finalPath = compressed;
         var contentType = "image/jpeg";
         PhotoAnnotationOverlay? overlay = null;
         var metadata = geoMeta ?? new MediaCaptureMetadata();
 
-        // Offer markup/annotation (C7) — keep the original path in metadata so
-        // annotations remain re-editable alongside the flattened evidence JPEG.
-        if (await DisplayAlert("Photo", "Add markup to this photo?", "Annotate", "Skip"))
+        // Attach camera photos immediately. Workers can open Markup on the photo row.
+        if (!capturedNow && await DisplayAlert("Photo", "Add markup to this photo?", "Annotate", "Skip"))
         {
             var annotated = await PhotoAnnotationPage.CaptureResultAsync(Navigation, compressed);
             if (annotated is not null)
@@ -430,6 +438,7 @@ public partial class FormPage : ContentPage
                 annotationOverlay: overlay),
             finalPath,
             compressed);
+        CaptureTiming.Mark("photo-attached");
     }
 
     private async Task CaptureVideoAsync(FieldViewModel field)

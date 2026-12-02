@@ -1,0 +1,187 @@
+name: Live Server Compat
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/live-server-compat.yml
+      - scripts/e2e/up.sh
+      - scripts/e2e/down.sh
+      - scripts/e2e/seed-feature-sync.sh
+      - tests/Honua.Field.Core.Tests/Sync/FeatureSyncE2ETests*.cs
+      - tests/Honua.Field.Core.Tests/Honua.Field.Core.Tests.csproj
+      - src/Honua.Field.Core/**
+      - src/Honua.Field.Presentation/**
+      - Directory.Build.*
+      - Directory.Packages.props
+      - NuGet.config
+      - global.json
+  push:
+    branches: [trunk]
+    paths:
+      - .github/workflows/live-server-compat.yml
+      - scripts/e2e/up.sh
+      - scripts/e2e/down.sh
+      - scripts/e2e/seed-feature-sync.sh
+      - tests/Honua.Field.Core.Tests/Sync/FeatureSyncE2ETests*.cs
+      - tests/Honua.Field.Core.Tests/Honua.Field.Core.Tests.csproj
+      - src/Honua.Field.Core/**
+      - src/Honua.Field.Presentation/**
+      - Directory.Build.*
+      - Directory.Packages.props
+      - NuGet.config
+      - global.json
+  workflow_dispatch:
+    inputs:
+      server_image:
+        description: "Honua Server container image (tag or immutable @sha256 digest)"
+        required: false
+        default: "ghcr.io/honua-io/honua-server:nightly"
+      server_seed_ref:
+        description: "honua-io/honua-server git ref or SHA for tests/seed/*.sql"
+        required: false
+        default: "trunk"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-server-compat-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  live-server-compat:
+    name: Headless Linux live-server compat
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    env:
+      MSBuildEnableWorkloadResolver: "false"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "true"
+      DOTNET_NOLOGO: "true"
+      HONUA_SERVER_IMAGE: ${{ inputs.server_image || 'ghcr.io/honua-io/honua-server:nightly' }}
+      HONUA_SERVER_SEED_REF: ${{ inputs.server_seed_ref || 'trunk' }}
+      HONUA_E2E_POSTGIS_IMAGE: "postgis/postgis:18-3.6@sha256:4a43e3c3e5d55b9208240fc71db543b79c638766280c625a425bd0a2390989c4"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Fetch Honua Server seed fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${HONUA_SERVER_IMAGE}" || "${HONUA_SERVER_IMAGE}" =~ [[:space:]] ]]; then
+            echo "::error::Invalid server_image input"
+            exit 1
+          fi
+          if [[ ! "${HONUA_SERVER_SEED_REF}" =~ ^[A-Za-z0-9._/-]+$ || "${HONUA_SERVER_SEED_REF}" == *".."* ]]; then
+            echo "::error::Invalid server_seed_ref input: ${HONUA_SERVER_SEED_REF}"
+            exit 1
+          fi
+          seed_dir="${RUNNER_TEMP}/honua-server-seed/tests/seed"
+          mkdir -p "${seed_dir}"
+          base_url="https://raw.githubusercontent.com/honua-io/honua-server/${HONUA_SERVER_SEED_REF}/tests/seed"
+          for fixture in client-compat-v1.sql mobile-offline-demo-v1.sql; do
+            curl --fail --silent --show-error --location --retry 3 \
+              "${base_url}/${fixture}" -o "${seed_dir}/${fixture}"
+          done
+
+      - name: Pre-pull container images
+        shell: bash
+        run: |
+          set -euo pipefail
+          pull_with_retry() {
+            local image="$1"
+            local delay=10
+            for attempt in 1 2 3; do
+              if docker pull "${image}"; then
+                return 0
+              fi
+              if [[ "${attempt}" -lt 3 ]]; then
+                sleep "${delay}"
+                delay=$((delay * 2))
+              fi
+            done
+            echo "::error::Failed to pull ${image}"
+            return 1
+          }
+          pull_with_retry "${HONUA_SERVER_IMAGE}"
+          pull_with_retry "${HONUA_E2E_POSTGIS_IMAGE}"
+
+      - name: Start Honua Server container fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          api_key="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
+          echo "::add-mask::${api_key}"
+          echo "HONUA_E2E_APIKEY=${api_key}" >> "${GITHUB_ENV}"
+          HONUA_SERVER_REPO="${RUNNER_TEMP}/honua-server-seed" \
+            HONUA_E2E_APIKEY="${api_key}" \
+            scripts/e2e/up.sh
+
+      - name: Run live-server feature sync tests (REST and Geo gRPC)
+        shell: bash
+        env:
+          HONUA_E2E_SERVER: "http://127.0.0.1:18080"
+          HONUA_E2E_GRPC_SERVER: "http://127.0.0.1:18081"
+        run: |
+          set -euo pipefail
+          results_dir="${RUNNER_TEMP}/live-server-compat-results"
+          mkdir -p "${results_dir}"
+          dotnet test tests/Honua.Field.Core.Tests/Honua.Field.Core.Tests.csproj \
+            -c Release \
+            -p:RestoreLockedMode=true \
+            --filter "FullyQualifiedName~FeatureSyncE2ETests" \
+            --results-directory "${results_dir}" \
+            --logger "console;verbosity=normal" \
+            --logger "trx;LogFileName=live-server-compat.trx"
+
+          python3 - "${results_dir}/live-server-compat.trx" "${HONUA_SERVER_IMAGE}" "${HONUA_SERVER_SEED_REF}" <<'PY'
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+
+          trx_path, server_image, seed_ref = sys.argv[1:4]
+          root = ET.parse(trx_path).getroot()
+          ns = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
+          counters = root.find(".//t:ResultSummary/t:Counters", ns)
+          if counters is None:
+              raise SystemExit("Missing Counters element in TRX output")
+          total = int(counters.attrib.get("total", "0"))
+          executed = int(counters.attrib.get("executed", "0"))
+          passed = int(counters.attrib.get("passed", "0"))
+          failed = int(counters.attrib.get("failed", "0"))
+          not_executed = int(counters.attrib.get("notExecuted", "0"))
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write("### Honua Field — Headless Linux Live-Server Compat\n\n")
+                  fh.write("| Field | Value |\n|---|---|\n")
+                  fh.write(f"| Server image | `{server_image}` |\n")
+                  fh.write(f"| Server seed ref | `{seed_ref}` |\n")
+                  fh.write(f"| Tests | {passed}/{total} passed ({executed} executed, {failed} failed, {not_executed} skipped) |\n")
+          print(f"Live-server compat summary: {passed}/{total} passed, {failed} failed, {not_executed} skipped")
+          if executed < 18 or passed != executed or failed != 0 or not_executed != 0:
+              raise SystemExit(
+                  f"Expected >=18 executed FeatureSyncE2ETests with 0 failures and 0 skips; "
+                  f"got total={total} executed={executed} passed={passed} failed={failed} notExecuted={not_executed}"
+              )
+          PY
+
+      - name: Capture Honua Server logs on failure
+        if: failure()
+        shell: bash
+        run: |
+          docker ps -a || true
+          docker logs --tail 200 honua-e2e-srv || true
+
+      - name: Tear down Honua Server container fixture
+        if: always()
+        shell: bash
+        run: scripts/e2e/down.sh

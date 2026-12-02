@@ -7,6 +7,26 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
+county=false
+case "$#:${1:-}" in
+  0:) ;;
+  1:--county) county=true ;;
+  *) echo "Usage: $0 [--county]" >&2; exit 2 ;;
+esac
+
+if "$county"; then
+  : "${HONUA_SERVER_IMAGE:=ghcr.io/honua-io/honua-server@sha256:f3010ae672447e74061b66c2a6bbec9478d22e57507f50790657056f62e087f2}"
+  if [[ -z ${HONUA_SERVER_REPO:-} ]]; then
+    HONUA_SERVER_REPO=$(mktemp -d)
+    trap 'rm -rf -- "$HONUA_SERVER_REPO"' EXIT
+    mkdir -p "$HONUA_SERVER_REPO/tests/seed"
+    seed_url=https://raw.githubusercontent.com/honua-io/honua-server/786dc6e3094dab77dd2a8c98d297524e97bd3980/tests/seed
+    for fixture in client-compat-v1.sql mobile-offline-demo-v1.sql; do
+      curl --fail --silent --show-error --location --retry 2 "$seed_url/$fixture" -o "$HONUA_SERVER_REPO/tests/seed/$fixture"
+    done
+  fi
+fi
+
 if [ -z "${HONUA_SERVER_IMAGE:-}" ]; then
   echo "error: HONUA_SERVER_IMAGE is required (for example: HONUA_SERVER_IMAGE=ghcr.io/honua-io/honua-server:<tag> scripts/e2e/up.sh)." >&2
   exit 1
@@ -61,8 +81,16 @@ run_srv
 wait_ready
 
 "${SCRIPT_DIR}/seed-feature-sync.sh" "$SERVER_REPO" honua-e2e-pg honua_user honua_dev
+if "$county"; then
+  docker exec -i honua-e2e-pg psql -X -v ON_ERROR_STOP=1 -U honua_user -d honua_dev \
+    -1 -v "county_assets=$(cat "$SCRIPT_DIR/county/assets.json")" -f - < "$SCRIPT_DIR/county/seed.sql"
+fi
 run_srv
 wait_ready
+
+if "$county"; then
+  python3 "$SCRIPT_DIR/county/verify.py" "http://localhost:${HTTPPORT}"
+fi
 
 if [[ -z ${HONUA_E2E_APIKEY:-} ]]; then
   key_file=$(mktemp)

@@ -10,6 +10,8 @@ on:
       - 'scripts/e2e/run-assigned-work-android.py'
       - 'scripts/e2e/check-assigned-inspection.py'
       - 'scripts/e2e/test-check-assigned-inspection.py'
+      - 'scripts/e2e/run-shared-device-android.py'
+      - 'scripts/e2e/test-run-shared-device-android.py'
       - 'scripts/e2e/assigned-work-input/**'
       - 'scripts/e2e/fixtures/**'
       - 'scripts/e2e/county/**'
@@ -40,8 +42,9 @@ jobs:
           persist-credentials: false
       - name: Check the optional installed smoke harness
         run: |
-          python3 -m py_compile scripts/e2e/run-assigned-work-android.py scripts/e2e/check-assigned-inspection.py
+          python3 -m py_compile scripts/e2e/run-assigned-work-android.py scripts/e2e/check-assigned-inspection.py scripts/e2e/run-shared-device-android.py
           python3 scripts/e2e/test-check-assigned-inspection.py
+          python3 scripts/e2e/test-run-shared-device-android.py
           python3 scripts/e2e/fixtures/test_county_signs.py
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -168,4 +171,10 @@ jobs:
         with:
           name: honua-field-assigned-work-host-receipts
           path: ${{ runner.temp }}/assigned-work-host-receipts.json
+          if-no-files-found: error
+      - name: Upload installed shared-device sign-out and switch receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: honua-field-assigned-work-shared-device
+          path: ${{ runner.temp }}/assigned-work-shared-device.json
           if-no-files-found: error

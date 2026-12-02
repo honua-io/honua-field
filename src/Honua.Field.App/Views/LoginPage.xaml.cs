@@ -22,11 +22,13 @@ public partial class LoginPage : ContentPage
 {
     private readonly AuthSessionManager _manager;
 
+    private readonly IAuthSessionStore _sessions;
     private readonly LoginViewModel _viewModel;
 
-    public LoginPage(AuthSessionManager manager, IHttpClientFactory httpClientFactory)
+    public LoginPage(AuthSessionManager manager, IAuthSessionStore sessions, IHttpClientFactory httpClientFactory)
     {
         _manager = manager ?? throw new ArgumentNullException(nameof(manager));
+        _sessions = sessions;
         ArgumentNullException.ThrowIfNull(httpClientFactory);
         InitializeComponent();
 #if HONUA_ANDROID_FCM
@@ -38,48 +40,31 @@ public partial class LoginPage : ContentPage
         var http = httpClientFactory.CreateClient(MauiProgram.TokenHttpClient);
         var verifier = new ServerCredentialVerifier(http, verifyAccount: true);
 
-        _viewModel = new LoginViewModel(verifier.VerifyAsync);
-        _viewModel.Authenticated += OnAuthenticated;
-        _manager.SessionExpired += OnSessionExpired;
+        _viewModel = new LoginViewModel(verifier.VerifyAsync, manager);
         BindingContext = _viewModel;
-
-        // Resume a persisted, still-valid session so a returning user isn't forced to
-        // re-enter credentials. Expired sessions are dropped by the manager.
-        _ = ResumeAsync();
     }
 
-    private async Task ResumeAsync()
+    protected override void OnAppearing()
     {
-        var resumed = await _manager.RestoreAsync().ConfigureAwait(false);
-        if (resumed is not null)
-        {
-            Dispatcher.Dispatch(() =>
-            {
-                _viewModel.ResumeSession(resumed);
-                SignedInLabel.Text = GetSignedInText(resumed);
-            });
-        }
+        base.OnAppearing();
+        _manager.SessionExpired += OnSessionExpired;
+        _ = _viewModel.RestoreAsync();
     }
 
-    private async void OnAuthenticated(object? sender, AuthSession session)
+    protected override void OnDisappearing()
     {
-        // This is the seam that makes login functional: the transport handler now
-        // sends this token on every request, and the session is persisted for resume.
-        await _manager.SignInAsync(session).ConfigureAwait(false);
-        Dispatcher.Dispatch(() => SignedInLabel.Text = GetSignedInText(session));
+        _manager.SessionExpired -= OnSessionExpired;
+        base.OnDisappearing();
     }
-
-    private static string GetSignedInText(AuthSession session) =>
-        $"Signed in as {session.DisplayName ?? session.UserId}. Sync uses your account.";
 
     private void OnSessionExpired(object? sender, EventArgs e)
     {
-        // Marshal back to the UI thread — the lifecycle event can fire from a
-        // background request — and prompt a graceful re-sign-in.
         Dispatcher.Dispatch(() =>
         {
-            _viewModel.NotifySessionExpired();
-            SignedInLabel.Text = string.Empty;
+            if (_sessions.Current is null)
+            {
+                _viewModel.NotifySessionExpired();
+            }
         });
     }
 

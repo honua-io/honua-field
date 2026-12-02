@@ -181,14 +181,15 @@ public sealed class AuthSessionManager
             // Once the process has explicitly changed accounts, a later restore must
             // never revive an old copy even if secure persistence reported a failure.
             _allowPersistedRestore = false;
-            _store.Set(next);
             if (next is null)
             {
+                _store.Set(null);
                 await _persistence.ClearAsync(cancellationToken).ConfigureAwait(false);
             }
             else
             {
                 await _persistence.SaveAsync(next, cancellationToken).ConfigureAwait(false);
+                _store.Set(next);
             }
             return true;
         }

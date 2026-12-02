@@ -54,7 +54,6 @@ public sealed class SecureStorageSessionPersistence : ISessionPersistence
         return SecureStorage.Default.SetAsync(KeyName, json);
     }
 
-#if HONUA_ANDROID_FCM
     /// <inheritdoc />
     public async Task ClearAsync(CancellationToken cancellationToken = default)
     {
@@ -69,12 +68,4 @@ public sealed class SecureStorageSessionPersistence : ISessionPersistence
             SecureStorage.Default.Remove(KeyName);
         }
     }
-#else
-    /// <inheritdoc />
-    public Task ClearAsync(CancellationToken cancellationToken = default)
-    {
-        SecureStorage.Default.Remove(KeyName);
-        return Task.CompletedTask;
-    }
-#endif
 }

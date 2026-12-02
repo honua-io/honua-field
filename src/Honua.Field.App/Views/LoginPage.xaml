@@ -7,30 +7,41 @@
     <ScrollView Style="{StaticResource FieldFormColumn}">
         <VerticalStackLayout Padding="24" Spacing="16">
 
-            <Label Text="Sign in"
-                   Style="{StaticResource Headline}"
-                   SemanticProperties.HeadingLevel="Level1" />
+            <VerticalStackLayout IsVisible="{Binding CanShowSignIn}" Spacing="16">
+                <Label Text="Sign in"
+                       Style="{StaticResource Headline}"
+                       SemanticProperties.HeadingLevel="Level1" />
 
-            <Label Text="Authenticate to the Honua server to sync captured records."
-                   Style="{StaticResource SubHeadline}" />
+                <Label Text="Authenticate to the Honua server to sync captured records."
+                       Style="{StaticResource SubHeadline}" />
 
-            <Entry x:Name="UsernameEntry"
-                   Placeholder="Username"
-                   Text="{Binding Username}" />
+                <Entry x:Name="UsernameEntry"
+                       Placeholder="Username"
+                       Text="{Binding Username}" />
 
-            <Entry x:Name="PasswordEntry"
-                   Placeholder="API key / token"
-                   IsPassword="True"
-                   Text="{Binding Password}" />
+                <Entry x:Name="PasswordEntry"
+                       Placeholder="API key / token"
+                       IsPassword="True"
+                       Text="{Binding Password}" />
 
-            <Button Text="Sign in"
-                    Command="{Binding LoginCommand}"
-                    HorizontalOptions="Fill" />
+                <Button Text="Sign in"
+                        Command="{Binding LoginCommand}"
+                        HorizontalOptions="Fill" />
+            </VerticalStackLayout>
 
-            <Button x:Name="PushEnrollmentButton"
-                    Text="Copy push registration token"
-                    IsVisible="False"
-                    Clicked="OnCopyPushToken" />
+            <VerticalStackLayout IsVisible="{Binding IsAuthenticated}" Spacing="16">
+                <Label Text="{Binding SignedInText}"
+                       Style="{StaticResource Headline}"
+                       SemanticProperties.HeadingLevel="Level1" />
+                <Button x:Name="PushEnrollmentButton"
+                        Text="Copy push registration token"
+                        IsVisible="False"
+                        Clicked="OnCopyPushToken" />
+            </VerticalStackLayout>
+
+            <Button Text="{Binding SignOutText}"
+                    IsVisible="{Binding CanShowSignOut}"
+                    Command="{Binding SignOutCommand}" />
 
             <ActivityIndicator IsRunning="{Binding IsBusy}"
                                IsVisible="{Binding IsBusy}"
@@ -38,10 +49,6 @@
 
             <Label Text="{Binding ErrorMessage}"
                    TextColor="Red" />
-
-            <Label x:Name="SignedInLabel"
-                   IsVisible="{Binding IsAuthenticated}"
-                   TextColor="Green" />
 
         </VerticalStackLayout>
     </ScrollView>

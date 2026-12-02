@@ -2,7 +2,7 @@
 """Verify one averaged GPS point through the installed app on a disposable Android emulator.
 
 Install the candidate APK on a dedicated unlocked emulator first. The script
-grants location permission, injects mock GPS fixes through the emulator console,
+checks receiver permission denial and an unavailable receiver, injects phone GPS fixes,
 and verifies the point returned by Geometry > Done. No server is required.
 """
 
@@ -46,8 +46,32 @@ def main():
     for permission in ("ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"):
         device.shell("pm", "grant", PACKAGE, f"android.permission.{permission}")
 
+    nearby = "android.permission.BLUETOOTH_CONNECT"
+    device.shell("pm", "revoke", PACKAGE, nearby)
+    device.shell("pm", "set-permission-flags", PACKAGE, nearby, "user-set", "user-fixed")
     device.launch()
     device.tap("Geometry")
+    device.tap("Add receiver vertex")
+    denied = "Nearby devices permission is required. Enable it in Settings or use Add GPS vertex."
+    device.element(denied)
+    device.element("Point: 0 vertex(es)")
+
+    device.shell("pm", "clear-permission-flags", PACKAGE, nearby, "user-set", "user-fixed")
+    device.shell("pm", "grant", PACKAGE, nearby)
+    device.tap("Add receiver vertex")
+    expected = {
+        "Turn on Bluetooth to use a paired GNSS receiver.",
+        "Pair a Bluetooth serial GNSS receiver in Android Settings or use Add GPS vertex.",
+    }
+    unavailable = device.screen(
+        lambda root: next((node.get("text") for node in root.iter("node")
+                           if node.get("text") in expected), None),
+        "unavailable paired receiver",
+    )
+    device.element("Point: 0 vertex(es)")
+    (args.artifacts / "receiver-unavailable.json").write_text(
+        json.dumps({"permissionDenied": denied, "receiverUnavailable": unavailable, "vertices": 0}, indent=2) + "\n"
+    )
     device.tap("Add GPS vertex")
 
     stop = threading.Event()

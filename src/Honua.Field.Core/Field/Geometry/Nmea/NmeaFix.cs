@@ -33,6 +33,9 @@ public sealed record NmeaFix
     /// </summary>
     public double? HorizontalAccuracyMeters { get; init; }
 
+    /// <summary>Whether the current epoch has horizontal standard deviations from GST.</summary>
+    public bool HasGstHorizontalAccuracy { get; init; }
+
     /// <summary>
     /// Estimated vertical accuracy in metres (1σ) from the GST sentence's altitude
     /// standard deviation, when available.

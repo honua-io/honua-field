@@ -20,6 +20,7 @@ internal sealed class ReplicaSitePage : ContentPage
     private readonly Button _refresh = new() { Text = "Check for site changes" };
     private readonly Label _status = new() { AutomationId = "ReplicaStatus" };
     private readonly Label _baseline = new() { AutomationId = "ReplicaBaseline" };
+    private readonly Label _receipt = new() { AutomationId = "ReplicaUploadId" };
     private readonly Label _conflict = new() { AutomationId = "ReplicaConflictId" };
     private readonly IAuthSessionStore _sessions;
     private IDispatcherTimer? _expiry;
@@ -35,7 +36,7 @@ internal sealed class ReplicaSitePage : ContentPage
         Title = "Edit a replica site";
         Content = new ScrollView { Content = new VerticalStackLayout
         {
-            Padding = 16, Spacing = 8, Children = { _objectId, _open, _baseline, _name, _save, _upload, _refresh, _status, _conflict },
+            Padding = 16, Spacing = 8, Children = { _objectId, _open, _baseline, _name, _save, _upload, _refresh, _status, _conflict, _receipt },
         } };
         _objectId.TextChanged += (_, _) => Display(null);
         _name.TextChanged += (_, _) => EnableActions();
@@ -163,10 +164,15 @@ internal sealed class ReplicaSitePage : ContentPage
             : FormattableString.Invariant($"Replica {edit.ReplicaId} · generation {edit.Generation}");
         _name.Text = edit?.SiteName ?? string.Empty;
         _conflict.Text = edit?.ConflictId ?? string.Empty;
+        _receipt.Text = edit?.State is ReplicaSiteState.ReceiptExpired or ReplicaSiteState.BaselineChanged or ReplicaSiteState.ReceiptUnconfirmed
+            ? $"Upload ID: {edit.UploadId}" : string.Empty;
         _status.Text = edit?.State switch
         {
             ReplicaSiteState.Removed => "Site removed on the server.",
             ReplicaSiteState.Held => "Held for operator review",
+            ReplicaSiteState.ReceiptExpired => "The safe retry period has ended. Ask an operator to reconcile this upload ID with the saved edit.",
+            ReplicaSiteState.BaselineChanged => "The replica generation changed. Ask an operator to reconcile this upload ID with the saved edit.",
+            ReplicaSiteState.ReceiptUnconfirmed => "The retry was rejected. Ask an operator to verify the earlier upload using this ID.",
             ReplicaSiteState.Uploading => "Upload awaiting receipt. Retry to recover it.",
             _ => edit?.State.ToString() ?? string.Empty,
         };

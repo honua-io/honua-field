@@ -79,9 +79,17 @@ public sealed class SdkReplicaSiteTransport(Func<HttpClient> openHttp, GeoServic
         foreach (var field in attributes.EnumerateObject())
         {
             if (field.Name.Equals(idField, StringComparison.OrdinalIgnoreCase))
+            {
+                if (id.ValueKind != JsonValueKind.Undefined)
+                    throw new InvalidOperationException("The replica returned duplicate object IDs.");
                 id = field.Value;
+            }
             else if (field.Name.Equals("site_name", StringComparison.OrdinalIgnoreCase))
+            {
+                if (siteName.ValueKind != JsonValueKind.Undefined)
+                    throw new InvalidOperationException("The replica returned duplicate site names.");
                 siteName = field.Value;
+            }
         }
         if (id.ValueKind != JsonValueKind.Number || !id.TryGetInt64(out var actualId) || actualId != objectId)
             throw new InvalidOperationException("The replica returned an unexpected object ID.");
@@ -116,6 +124,10 @@ public sealed class SdkReplicaSiteTransport(Func<HttpClient> openHttp, GeoServic
                 },
             }, ct).ConfigureAwait(false);
             return result.ConflictId;
+        }
+        catch (ReplicaSyncException ex) when (ex.IsBaselineMismatch)
+        {
+            throw new ReplicaSiteBaselineChangedException(ex);
         }
         catch (ReplicaSyncException ex) when (ex.StatusCode == HttpStatusCode.RequestEntityTooLarge
             || (ex.StatusCode is null or HttpStatusCode.OK && ex.ServerErrorCode == 413))

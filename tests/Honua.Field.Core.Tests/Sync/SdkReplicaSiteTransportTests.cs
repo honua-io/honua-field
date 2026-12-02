@@ -56,6 +56,8 @@ public sealed class SdkReplicaSiteTransportTests
     [Theory]
     [InlineData("""{"attributes":{"FID":41,"site_name":"Replacement"}}""", true)]
     [InlineData("""{"attributes":{"FID":41}}""", false)]
+    [InlineData("""{"attributes":{"FID":42,"fid":41,"site_name":"Replacement"}}""", false)]
+    [InlineData("""{"attributes":{"FID":41,"site_name":"Old","SITE_NAME":"Replacement"}}""", false)]
     public async Task Same_page_replacement_requires_a_complete_site(string feature, bool complete)
     {
         var response = $$$"""{"serverGen":12,"edits":[{"id":9,"deleteIds":[41],"addFeatures":[{{{feature}}}]}]}""";
@@ -76,7 +78,7 @@ public sealed class SdkReplicaSiteTransportTests
         HttpClient OpenHttp() => new(connection, disposeHandler: false) { BaseAddress = new Uri("https://field.example/") };
         var transport = new SdkReplicaSiteTransport(OpenHttp, new("https://field.example", "water", 9));
         var stale = new ReplicaSiteEdit(41, "r1", 5, ReplicaSiteState.Uploading, "Frozen", "durable-upload", ObjectIdField: "FID");
-        await Assert.ThrowsAsync<ReplicaSyncException>(() => transport.UploadSiteAsync(stale, default));
+        await Assert.ThrowsAsync<ReplicaSiteBaselineChangedException>(() => transport.UploadSiteAsync(stale, default));
         Assert.Equal(0, connection.Uploads);
     }
 

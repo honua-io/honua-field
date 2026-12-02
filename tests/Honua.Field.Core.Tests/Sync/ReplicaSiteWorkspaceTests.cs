@@ -13,9 +13,16 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
     private readonly string _encryptionKey = Guid.NewGuid().ToString("N");
     private static readonly OrdinaryReplayScope Worker = new(new("https://first.example", "sites", 3), "operator-a");
     private readonly Transport _server = new();
+    private readonly Clock _clock = new();
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
 
     private ReplicaSiteWorkspace Open(OrdinaryReplayScope? scope = null, Func<bool>? matches = null)
-        => new(_path, _encryptionKey, scope ?? Worker, matches ?? (() => true), _server);
+        => new(_path, _encryptionKey, scope ?? Worker, matches ?? (() => true), _server, _clock);
 
     [Theory]
     [InlineData(false)]
@@ -79,6 +86,52 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
     }
 
     [Fact]
+    public async Task Expired_session_during_refresh_retains_the_acknowledged_receipt()
+    {
+        var ready = await Open().OpenSiteAsync(17);
+        var applied = await Open().UploadAsync(await Open().SaveAsync(ready, "Saved"));
+        bool signedIn = true;
+        _server.BeforeDownload = _ => { signedIn = false; return Task.CompletedTask; };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Open(matches: () => signedIn).RefreshSiteAsync(applied));
+        Assert.Equal(applied, await Open().OpenSiteAsync(17));
+    }
+
+    [Theory]
+    [InlineData(23)]
+    [InlineData(25)]
+    [InlineData(-1)]
+    public async Task Ambiguous_upload_outside_safe_retry_window_is_preserved_for_operator(int hours)
+    {
+        var saved = await Open().SaveAsync(await Open().OpenSiteAsync(19), "Keep this name");
+        _server.ThrowAfterDispatch = true;
+        await Assert.ThrowsAsync<HttpRequestException>(() => Open().UploadAsync(saved));
+        var frozen = await Open().OpenSiteAsync(19);
+        Assert.Equal(_clock.Now, frozen.FirstSubmissionUtc);
+        _clock.Now = _clock.Now.AddHours(hours);
+        _server.ThrowAfterDispatch = false;
+        var review = await Open().UploadAsync(frozen);
+        Assert.Equal(frozen with { State = ReplicaSiteState.ReceiptExpired }, review);
+        Assert.Equal(review, await Open().OpenSiteAsync(19));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Open().UploadAsync(review));
+        Assert.Single(_server.Uploads);
+    }
+
+    [Fact]
+    public async Task Registered_baseline_change_retains_payload_and_upload_identity_after_reopen()
+    {
+        var saved = await Open().SaveAsync(await Open().OpenSiteAsync(19), "Keep this name");
+        _server.BaselineChanged = true;
+        var review = await Open().UploadAsync(saved);
+        Assert.Equal(ReplicaSiteState.BaselineChanged, review.State);
+        Assert.Equal(saved.UploadId, review.UploadId);
+        Assert.Equal(saved.SiteName, review.SiteName);
+        Assert.Equal(review, await Open().OpenSiteAsync(19));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Open().RefreshSiteAsync(review));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Open().UploadAsync(review));
+        Assert.Single(_server.Uploads);
+    }
+
+    [Fact]
     public async Task Lost_response_retries_frozen_upload_and_stale_pages_cannot_replace_it()
     {
         var ready = await Open().OpenSiteAsync(19);
@@ -91,6 +144,7 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         Assert.Equal(saved.UploadId, pending.UploadId);
         await Assert.ThrowsAsync<InvalidOperationException>(() => Open().SaveAsync(pending, "Other edit"));
         _server.ThrowAfterDispatch = false;
+        _clock.Now = _clock.Now.AddHours(22);
         await Open().UploadAsync(pending);
         Assert.Equal(new[] { pending, pending }, _server.Uploads);
     }
@@ -113,6 +167,23 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() => Open(matches: () => false).OpenSiteAsync(1));
         Assert.Equal(original, await Open().OpenSiteAsync(1));
         Assert.Empty(_server.Uploads);
+    }
+
+    [Fact]
+    public async Task Rejected_retry_preserves_original_payload_for_reconciliation()
+    {
+        var saved = await Open().SaveAsync(await Open().OpenSiteAsync(10), "Unconfirmed edit");
+        _server.ThrowAfterDispatch = true;
+        await Assert.ThrowsAsync<HttpRequestException>(() => Open().UploadAsync(saved));
+        var frozen = await Open().OpenSiteAsync(10);
+        _server.ThrowAfterDispatch = false;
+        _server.RejectOversize = true;
+        var unconfirmed = await Open().UploadAsync(frozen);
+        Assert.Equal(frozen with { State = ReplicaSiteState.ReceiptUnconfirmed }, unconfirmed);
+        Assert.Equal(unconfirmed, await Open().OpenSiteAsync(10));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Open().SaveAsync(unconfirmed, "Replacement"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Open().UploadAsync(unconfirmed));
+        Assert.Equal(new[] { frozen, frozen }, _server.Uploads);
     }
 
     [Fact]
@@ -157,6 +228,7 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         public string? ConflictId { get; set; }
         public bool ThrowAfterDispatch { get; set; }
         public bool RejectOversize { get; set; }
+        public bool BaselineChanged { get; set; }
         public Func<long, Task>? BeforeDownload { get; set; }
         public async Task<ReplicaSiteSnapshot> DownloadSiteAsync(long objectId, ReplicaSiteEdit? edit, CancellationToken ct)
         {
@@ -170,6 +242,8 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         public Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct)
         {
             Uploads.Add(edit);
+            if (BaselineChanged)
+                throw new ReplicaSiteBaselineChangedException(new InvalidOperationException());
             if (RejectOversize)
                 throw new ReplicaSiteRejectedException("Too long.");
             if (ThrowAfterDispatch)

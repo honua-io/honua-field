@@ -141,30 +141,37 @@ jq --arg server "$(git -C server-candidate rev-parse HEAD)" \
    > "$RUNNER_TEMP/assigned-work-readback.json"
 
 verify_inspection() {
+    local expected_condition=$2
+    [[ $expected_condition =~ ^[1-5]$ ]]
     task_id=$(jq -er '.taskId' "$1")
     inspection_id=$(jq -er '.inspectionId' "$1")
     [[ $task_id =~ ^[0-9a-f-]{36}$ && $inspection_id =~ ^[0-9a-f-]{36}$ ]]
     inspection_count=$("${db[@]}" -At -c \
-        "SELECT count(*) FROM honua.asset_inspections WHERE task_id = '$task_id' HAVING bool_and(inspection_id = '$inspection_id')")
+        "SELECT count(*) FROM honua.asset_inspections WHERE task_id = '$task_id' HAVING bool_and(inspection_id = '$inspection_id' AND condition IS NOT DISTINCT FROM $expected_condition)")
     [[ $inspection_count == 1 ]]
 }
 
-printf "%s\n" installed-inspection-and-photo >> "$RUNNER_TEMP/assigned-work-stage.txt"
-python3 scripts/e2e/fixtures/seed-assigned-work.py "$state" --inspection > "$state/native-task.json"
-python3 scripts/e2e/check-assigned-inspection.py --state "$state" --serial "$serial" \
-    --report "$state/native-report.json" --diagnostics-dir "$RUNNER_TEMP"
-verify_inspection "$state/native-report.json"
-jq --arg server "$(git -C server-candidate rev-parse HEAD)" --argjson count "$inspection_count" \
-   --arg apk "$(jq -er .apkSha256 "$state/report.json")" \
-   '. + {serverRevision: $server, inspectionRows: $count, apkSha256: $apk}' "$state/native-report.json" \
-   > "$RUNNER_TEMP/assigned-work-native-inspection.json"
+run_native_inspection() {
+    local source=$1 task_file=$2 receipt=$3
+    printf '%s\n' "installed-$source-inspection-and-photo" >> "$RUNNER_TEMP/assigned-work-stage.txt"
+    python3 scripts/e2e/fixtures/seed-assigned-work.py "$state" --inspection > "$task_file"
+    python3 scripts/e2e/check-assigned-inspection.py --state "$state" --serial "$serial" \
+        --task "$task_file" --photo-source "$source" --report "$state/native-report.json" --diagnostics-dir "$RUNNER_TEMP"
+    verify_inspection "$state/native-report.json" 4
+    jq --arg server "$(git -C server-candidate rev-parse HEAD)" --argjson count "$inspection_count" \
+       --arg apk "$(jq -er .apkSha256 "$state/report.json")" \
+       '. + {serverRevision: $server, inspectionRows: $count, apkSha256: $apk}' "$state/native-report.json" > "$receipt"
+}
+
+run_native_inspection gallery "$state/native-task.json" "$RUNNER_TEMP/assigned-work-native-inspection.json"
+run_native_inspection camera "$state/camera-task.json" "$RUNNER_TEMP/assigned-work-native-camera-inspection.json"
 
 printf "%s\n" host-inspection-and-asset-request >> "$RUNNER_TEMP/assigned-work-stage.txt"
 python3 scripts/e2e/fixtures/seed-assigned-work.py "$state" --inspection > "$state/host-task.json"
 HONUA_ASSIGNED_WORK_FIXTURE="$state" MSBuildEnableWorkloadResolver=false \
     dotnet test tests/Honua.Field.Core.Tests/Honua.Field.Core.Tests.csproj -p:RestoreLockedMode=true \
     --filter FullyQualifiedName~AssignedWorkServerTests
-verify_inspection "$state/host-report.json"
+verify_inspection "$state/host-report.json" 3
 jq --arg server "$(git -C server-candidate rev-parse HEAD)" --argjson count "$inspection_count" \
    '. + {serverRevision: $server, inspectionRows: $count}' "$state/host-report.json" \
    > "$RUNNER_TEMP/assigned-work-host-receipts.json"

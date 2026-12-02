@@ -104,7 +104,7 @@ jobs:
             | tee "$RUNNER_TEMP/mapview-evidence/package-sha256.txt"
           echo "$PACKAGE_SOURCE 0.1.0-alpha.3" > "$RUNNER_TEMP/mapview-evidence/package-source.txt"
 
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'

@@ -60,6 +60,39 @@ class FocusTests(unittest.TestCase):
         self.assertEqual([("input", "tap", x, "5") for x in ("10", "10", "20")],
                          [call.args for call in device.shell.call_args_list])
 
+    def test_order_rejects_traversal_that_wraps_or_skips_photo_actions(self):
+        actions = list(driver["PHOTO_ACTIONS"])
+
+        def observed(sequence):
+            rows = [{"photoTraversal": True}, *(focus("", description=name) for name in sequence)]
+            return driver["observed_photo_actions"]("\n".join(map(json.dumps, rows)))
+
+        self.assertEqual(actions, observed(["Remove Photo 1", *actions]))
+        for wrong in (actions[0:2] + actions, [*actions[1:]], actions[:3] + actions[4:],
+                      actions[:2] + [actions[3], actions[2]] + actions[4:]):
+            with self.assertRaises(RuntimeError):
+                observed(wrong)
+
+    def test_snapshots_require_targeted_dialog_and_native_error_transition(self):
+        matches = driver["snapshot_matches"]
+        dialog = dict(package=driver["PACKAGE"], snapshot="remove-photo-2", dialogTitle="Remove attachment",
+                      dialogMessage="Remove Photo 2?", hasRemove=True, hasCancel=True)
+        self.assertTrue(matches(dialog, "remove-photo-2"))
+        for override in ({"dialogMessage": "Remove Photo 1?"}, {"hasCancel": False}, {"package": "android"}):
+            self.assertFalse(matches(dialog | override, "remove-photo-2"))
+        status = dict(package=driver["PACKAGE"], snapshot="missing-status", requiredError=True, statusValue="")
+        self.assertTrue(matches(status, "missing-status"))
+        corrected = status | dict(snapshot="resolved-status", statusValue="New", requiredError=False)
+        self.assertTrue(matches(corrected, "resolved-status"))
+        self.assertFalse(matches(corrected | {"requiredError": True}, "resolved-status"))
+        self.assertFalse(matches(corrected | {"statusValue": ""}, "resolved-status"))
+
+    def test_restart_uses_android_launcher_intent(self):
+        device = Mock()
+        driver["launch_from_home"](device, "app/.Main")
+        device.shell.assert_called_once_with("am", "start", "-W", "-a", "android.intent.action.MAIN",
+                                             "-c", "android.intent.category.LAUNCHER", "-n", "app/.Main")
+
     def test_second_photo_removal_requires_the_original_marked_photo_and_single_item(self):
         def tree(count, summary, package=driver["PACKAGE"]):
             root = ET.Element("hierarchy")

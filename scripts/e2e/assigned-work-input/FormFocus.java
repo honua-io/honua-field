@@ -42,13 +42,24 @@ public final class FormFocus extends Instrumentation {
             ui.setOnAccessibilityEventListener(this::observe);
             Log.i(TAG, "{\"observerReady\":true}");
             long deadline = SystemClock.elapsedRealtime() + 240_000;
-            String completionFile = "/data/local/tmp/honua-form-focus-done";
+            String requestFile = "/data/local/tmp/honua-form-focus-request";
             boolean done = false;
             while (SystemClock.elapsedRealtime() < deadline && !done) {
                 SystemClock.sleep(350);
                 try (var input = new ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(
-                    "ls " + completionFile))) {
-                    done = completionFile.equals(new String(input.readAllBytes(), StandardCharsets.UTF_8).trim());
+                    "cat " + requestFile))) {
+                    String request = new String(input.readAllBytes(), StandardCharsets.UTF_8).trim();
+                    done = request.equals("done");
+                    if (request.equals("missing-status") || request.equals("resolved-status")
+                        || request.equals("remove-photo-2")) {
+                        var root = ui.getRootInActiveWindow();
+                        if (root != null && fieldPackage.equals(root.getPackageName())) {
+                            var row = new JSONObject().put("snapshot", request)
+                                .put("package", fieldPackage).put("requiredError", false);
+                            snapshot(root, row);
+                            Log.i(TAG, row.toString());
+                        }
+                    }
                 }
             }
             if (!done) throw new IllegalStateException("Host did not finish touch gestures");
@@ -59,6 +70,30 @@ public final class FormFocus extends Instrumentation {
         } catch (Exception e) {
             result.putString("error", e.toString());
             finish(Activity.RESULT_CANCELED, result);
+        }
+    }
+
+    private void snapshot(AccessibilityNodeInfo node, JSONObject row) throws JSONException {
+        if (node.isVisibleToUser()) {
+            String id = node.getViewIdResourceName();
+            String text = node.getText() == null ? "" : node.getText().toString();
+            if (id != null && id.endsWith("/status") && (node.isEditable()
+                || "android.widget.EditText".equals(node.getClassName())
+                || "android.widget.Spinner".equals(node.getClassName()))) {
+                row.put("statusValue", text);
+            }
+            if (text.equals("Status is required.") || "Status is required.".equals(node.getContentDescription()))
+                row.put("requiredError", true);
+            if (text.equals("Remove attachment")) row.put("dialogTitle", text);
+            if (text.equals("Remove Photo 2?")) row.put("dialogMessage", text);
+            if (node.isEnabled() && node.isClickable() && id != null) {
+                if (text.equalsIgnoreCase("Remove") && id.endsWith("/button1")) row.put("hasRemove", true);
+                if (text.equalsIgnoreCase("Cancel") && id.endsWith("/button2")) row.put("hasCancel", true);
+            }
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            var child = node.getChild(i);
+            if (child != null) snapshot(child, row);
         }
     }
 

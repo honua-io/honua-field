@@ -17,6 +17,11 @@ TALKBACK = "com.google.android.marvin.talkback"
 SERVICE = TALKBACK + "/.TalkBackService"
 INPUT = "io.honua.fixtureinput"
 TAG = "HonuaFormFocus"
+REQUEST = "/data/local/tmp/honua-form-focus-request"
+PHOTO_ACTIONS = tuple(f"{action} Photo {number}" for number in (1, 2)
+                     for action in ("Mark up", "Edit note for", "Remove"))
+MAIN = "android.intent.action.MAIN"
+LAUNCHER = "android.intent.category.LAUNCHER"
 OUTBOX = "Outbox 1 · Conflicts 0 · Sent 0 · Failed 0"
 FIELDS = {"site_name": "Site name", "status": "Status"}
 
@@ -203,19 +208,65 @@ def prepare_two_photos(device, directory):
     (directory / "two-photos.xml").write_bytes(device.adb("exec-out", "cat", device.xml_path))
 
 
+def observed_photo_actions(lines):
+    actions = []
+    active = False
+    for line in lines.splitlines():
+        if not line.startswith("{"):
+            continue
+        row = json.loads(line)
+        if row.get("photoTraversal"):
+            actions.clear()
+            active = True
+        if active and row.get("package") == PACKAGE and row.get("type") == "TYPE_VIEW_ACCESSIBILITY_FOCUSED":
+            name = next((action for action in PHOTO_ACTIONS if named(action)(row)), None)
+            if name and (actions or name == PHOTO_ACTIONS[0]):
+                actions.append(name)
+    if tuple(actions) != PHOTO_ACTIONS:
+        raise RuntimeError(f"Unexpected photo action traversal: {actions}")
+    return actions
+
+
+def snapshot_matches(row, request):
+    if row.get("package") != PACKAGE or row.get("snapshot") != request:
+        return False
+    if request == "remove-photo-2":
+        return (row.get("dialogTitle") == "Remove attachment" and row.get("dialogMessage") == "Remove Photo 2?"
+                and row.get("hasRemove") is True and row.get("hasCancel") is True)
+    if request == "missing-status":
+        return "statusValue" in row and row.get("statusValue") != "New" and row.get("requiredError") is True
+    return request == "resolved-status" and row.get("statusValue") == "New" and row.get("requiredError") is False
+
+
+def request_snapshot(device, request):
+    device.shell("echo", request, ">", REQUEST)
+    try:
+        for _ in range(30):
+            for line in reversed(events(device).splitlines()):
+                if line.startswith("{"):
+                    row = json.loads(line)
+                    if snapshot_matches(row, request):
+                        return row
+            time.sleep(0.35)
+        raise RuntimeError(f"Native accessibility window did not establish {request}")
+    finally:
+        device.shell("echo", "waiting", ">", REQUEST)
+
+
 def remove_second_photo(device, axes, report):
     sequence = report["photoFocus"] = []
     seek = seek_focus(device, axes, sequence)
-    # Wait for the first row's first action, then traverse each unique action in order.
-    for number in (1, 2):
-        for verb in ("Mark up", "Edit note for", "Remove"):
-            target = f"{verb} Photo {number}"
-            mark(device, step=target)
-            seek(target, named(target))
+    mark(device, photoTraversal=True)
+    for target in PHOTO_ACTIONS:
+        mark(device, step=target)
+        seek(target, named(target))
+    report["orderedPhotoActions"] = observed_photo_actions(events(device))
     mark(device, step="confirm removal")
     activate_focus(device, axes)
     time.sleep(0.8)
-    seek("confirm removal", named("Remove"), 12)
+    report["removalDialog"] = request_snapshot(device, "remove-photo-2")
+    seek("confirm removal", lambda row: named("Remove")(row) and row.get("enabled") is True
+         and row.get("id", "").endswith("/button1"), 12)
     activate_focus(device, axes)
     time.sleep(0.8)
 
@@ -256,6 +307,7 @@ def submit_with_talkback(device, axes, report):
         time.sleep(0.6)
     mark(device, step="missing status")
     seek("missing status", named("Status is required."))
+    report["invalidStatus"] = request_snapshot(device, "missing-status")
     mark(device, step="status")
     seek("status", field("status"), 8, forward=False)
     mark(device, step="New option")
@@ -265,6 +317,7 @@ def submit_with_talkback(device, axes, report):
     mark(device, step="Submit")
     activate_focus(device, axes)
     time.sleep(0.8)
+    report["correctedStatus"] = request_snapshot(device, "resolved-status")
     seek("Submit", lambda row: named("Submit")(row) and row.get("enabled") is True)
     mark(device, step="Sync")
     activate_focus(device, axes)
@@ -277,7 +330,11 @@ def submit_with_talkback(device, axes, report):
     report["focusedPendingRecordId"] = pending_record_id(pending)
 
 
-def verify_restart(device, focused_id):
+def launch_from_home(device, component, *flags):
+    device.shell("am", "start", "-W", *flags, "-a", MAIN, "-c", LAUNCHER, "-n", component)
+
+
+def verify_restart(device, focused_id, launcher):
     def one_record(root):
         ids = capture["visible_outbox_ids"](root, OUTBOX)
         return next(iter(ids)) if len(ids) == 1 else None
@@ -288,7 +345,7 @@ def verify_restart(device, focused_id):
     device.shell("am", "force-stop", PACKAGE)
     if device.shell("pidof " + PACKAGE + " || true"):
         raise RuntimeError("Field survived the process stop")
-    device.launch()
+    launch_from_home(device, launcher)
     tap(device, ["Sync"])
     after = device.screen(one_record, "one Outbox record after relaunch")
     if after != before:
@@ -300,8 +357,7 @@ def observe_gestures(device, directory, exercise, report):
     state = device.shell("getevent", "-lp")
     (directory / "input-devices.txt").write_text(state)
     axes = touch_axes(state)
-    done = "/data/local/tmp/honua-form-focus-done"
-    device.shell("rm", "-f", done)
+    device.shell("echo", "waiting", ">", REQUEST)
     observer_args = [*device.command, "shell", "am", "instrument", "-w", "-e", "field", PACKAGE, INPUT + "/.FormFocus"]
     with ThreadPoolExecutor(max_workers=1) as executor:
         observer = executor.submit(subprocess.check_output, observer_args, text=True, timeout=265)
@@ -324,7 +380,7 @@ def observe_gestures(device, directory, exercise, report):
                     swipe(device, axes, index)
                     time.sleep(0.5)
         finally:
-            device.shell("touch", done)
+            device.shell("echo", "done", ">", REQUEST)
         return observer.result()
 
 
@@ -377,7 +433,8 @@ def run(device, apk, helper, directory, exercise=None):
                 break
             time.sleep(1)
         (directory / "services.txt").write_text(state)
-        device.shell("am", "start", "--activity-reorder-to-front", "-n", launcher)
+        report["launcherIntent"] = {"action": MAIN, "category": LAUNCHER, "component": launcher}
+        launch_from_home(device, launcher, "--activity-reorder-to-front")
         time.sleep(2)
         (directory / "window-before.txt").write_text(device.shell("dumpsys", "window", "displays"))
         result = observe_gestures(device, directory, exercise, report)
@@ -393,7 +450,7 @@ def run(device, apk, helper, directory, exercise=None):
             for key, value in previous.items():
                 restore(device, key, value)
             if exercise == "submit":
-                report["restoredRecordId"] = verify_restart(device, report["focusedPendingRecordId"])
+                report["restoredRecordId"] = verify_restart(device, report["focusedPendingRecordId"], launcher)
             else:
                 report["retainedPhoto"] = device.screen(remaining_marked_photo, "one remaining photo with the original markup")
                 (directory / "retained-photo.xml").write_bytes(device.adb("exec-out", "cat", device.xml_path))

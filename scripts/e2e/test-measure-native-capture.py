@@ -114,13 +114,31 @@ class CaptureTimingTests(unittest.TestCase):
     def test_selects_picker_before_matching_field_label(self):
         root = ElementTree.fromstring("""
             <hierarchy>
-                <node package="field" text="Status"/>
-                <node package="field" resource-id="field:id/status"/>
+                <node package="field" text="Status" bounds="[20,30][90,70]"/>
+                <node package="field" resource-id="field:id/status" bounds="[20,80][90,120]"/>
             </hierarchy>
         """)
         device = Mock()
+        device.bounds.side_effect = timing["Android"].bounds
         device.screen.side_effect = lambda locate, *args, **kwargs: locate(root)
         self.assertIs(timing["control"](device, ["status"], "field"), root[1])
+
+    def test_clipped_markup_scrolls_before_tapping(self):
+        root = ElementTree.fromstring("""
+            <hierarchy><node package="field" scrollable="true" bounds="[0,200][1100,1492]">
+                <node package="field" text="Markup" bounds="[619,1600][752,1492]"/>
+            </node></hierarchy>""")
+        device = Mock()
+        device.bounds.side_effect = timing["Android"].bounds
+
+        def screen(locate, *args, **kwargs):
+            self.assertIsNone(locate(root))
+            device.shell.assert_called_once_with("input", "swipe", "550", "1169", "550", "523", "320")
+            root[0][0].set("bounds", "[619,1050][752,1120]")
+            return locate(root)
+
+        device.screen.side_effect = screen
+        self.assertIs(timing["control"](device, ["Markup"], "field", scroll=True), root[0][0])
 
     def test_fixed_footer_is_a_sibling_of_vertical_form_inside_shell_pager(self):
         package = timing["PACKAGE"]

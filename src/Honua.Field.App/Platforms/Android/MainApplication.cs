@@ -25,9 +25,15 @@ public class MainApplication : MauiApplication
 	public override void OnTrimMemory(TrimMemory level)
 	{
 		base.OnTrimMemory(level);
+		var tiles = IPlatformApplication.Current?.Services?.GetService<CompatibilityRasterTiles>();
 		if (level >= TrimMemory.UiHidden)
 		{
-			IPlatformApplication.Current?.Services?.GetService<CompatibilityRasterTiles>()?.Clear();
+			tiles?.Clear();
+		}
+		else if (level >= TrimMemory.RunningLow)
+		{
+			// Still in the foreground: keep roughly one screen of tiles.
+			tiles?.Trim(32);
 		}
 	}
 #endif

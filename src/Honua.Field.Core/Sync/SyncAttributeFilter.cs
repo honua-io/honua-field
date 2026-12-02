@@ -35,8 +35,6 @@ namespace Honua.Field.Core.Sync;
 /// </remarks>
 public sealed class SyncAttributeFilter
 {
-    private static readonly TimeSpan LikeRegexTimeout = TimeSpan.FromMilliseconds(250);
-
     private readonly string _where;
     private readonly Func<FieldRecord, bool> _predicate;
 
@@ -178,21 +176,24 @@ public sealed class SyncAttributeFilter
     {
         var raw = Convert.ToString(pattern, CultureInfo.InvariantCulture) ?? string.Empty;
 
-        // Collapse consecutive '%' wildcards to prevent trivial exponential backtracking,
-        // and enforce a bounded regex match timeout against ReDoS inputs.
+        // Consecutive '%' wildcards are equivalent to one; collapse them to keep the pattern small.
         while (raw.Contains("%%", StringComparison.Ordinal))
         {
             raw = raw.Replace("%%", "%", StringComparison.Ordinal);
         }
 
         // Translate a SQL LIKE pattern (% = any run, _ = any char) to a regex once at parse time.
+        // NonBacktracking guarantees linear-time matching in the input length, so a
+        // pathological pattern such as '%a%a%a%b' cannot cause catastrophic backtracking
+        // (ReDoS) and no match timeout (which would throw out of Matches) is needed.
+        // Singleline lets '%' and '_' match newlines, as SQL LIKE does.
         var regexPattern = "^" + Regex.Escape(raw)
             .Replace("%", ".*", StringComparison.Ordinal)
             .Replace("_", ".", StringComparison.Ordinal) + "$";
         var regex = new Regex(
             regexPattern,
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-            LikeRegexTimeout);
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline
+                | RegexOptions.NonBacktracking);
 
         return r =>
         {

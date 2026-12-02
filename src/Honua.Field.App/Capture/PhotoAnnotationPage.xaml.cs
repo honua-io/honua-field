@@ -285,6 +285,15 @@ public partial class PhotoAnnotationPage : ContentPage
                 }
             }
 
+            if (Navigation.ModalStack.LastOrDefault() != this)
+            {
+                // Dismissed during the render (OnDisappearing skipped because _closing was set):
+                // resolve the caller and release the bitmap instead of hanging.
+                _result.TrySetResult(null);
+                _drawable.Dispose();
+                return;
+            }
+
             _closing = false;
             StatusLabel.Text = "Could not save the markup.";
             return;

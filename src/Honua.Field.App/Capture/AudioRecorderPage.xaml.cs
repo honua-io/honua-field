@@ -109,8 +109,23 @@ public partial class AudioRecorderPage : ContentPage
 
                 DeleteUncommittedRecording();
                 SaveButton.IsEnabled = false;
-                _recorder = _audioManager.CreateRecorder();
-                await _recorder.StartAsync();
+                var recorder = _audioManager.CreateRecorder();
+                await recorder.StartAsync();
+                if (_closing)
+                {
+                    // The modal was dismissed while the recorder was starting: never leave the mic live.
+                    try
+                    {
+                        await recorder.StopAsync();
+                    }
+                    catch (Exception)
+                    {
+                    }
+
+                    return;
+                }
+
+                _recorder = recorder;
                 _elapsed.Restart();
                 _isRecording = true;
                 RecordButton.Text = "■ Stop";

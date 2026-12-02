@@ -109,6 +109,28 @@ public class SyncAttributeFilterTests
         Assert.True(filter.Matches(Record(("name", input + "z"))));
     }
 
+    [Fact]
+    public void Like_with_interleaved_wildcards_matches_in_linear_time()
+    {
+        // Classic polynomial-backtracking shape for a backtracking regex engine.
+        var filter = SyncAttributeFilter.Parse("name LIKE '%a%a%a%a%a%a%b'");
+        var input = new string('a', 5000);
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.False(filter.Matches(Record(("name", input))));
+        Assert.True(filter.Matches(Record(("name", input + "b"))));
+        stopwatch.Stop();
+
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(2), $"LIKE took {stopwatch.Elapsed}");
+    }
+
+    [Fact]
+    public void Like_wildcards_match_across_newlines()
+    {
+        Assert.True(SyncAttributeFilter.Parse("note LIKE 'line1%line2'").Matches(Record(("note", "line1\nline2"))));
+        Assert.True(SyncAttributeFilter.Parse("note LIKE 'a_b'").Matches(Record(("note", "a\nb"))));
+    }
+
     [Theory]
     [InlineData("priority >=")]
     [InlineData("= 5")]

@@ -28,31 +28,12 @@ public sealed class CompatibilityRasterTiles(FieldBasemapTiles tiles) : IDisposa
     public event EventHandler? TileLoaded;
 
     /// <summary>
-    /// Returns the decoded tile if available, otherwise <see langword="null"/>
-    /// and schedules a background load that raises <see cref="TileLoaded"/>. A
-    /// disk-cached tile is decoded and returned without any network access, so
-    /// the map works offline for any area previously viewed or prefetched.
-    /// </summary>
-    /// <param name="zoom">Tile zoom level.</param>
-    /// <param name="x">Tile column.</param>
-    /// <param name="y">Tile row.</param>
-    /// <returns>The cached image, or null while loading.</returns>
-    public IImage? Get(int zoom, int x, int y)
-    {
-        var key = OsmTileUrl.CacheKey(zoom, x, y);
-        if (_cache.TryGet(key, out var image))
-        {
-            return image;
-        }
-
-        ScheduleLoadIfNeeded(key, zoom, x, y);
-        return null;
-    }
-
-    /// <summary>
     /// Acquires a ref-counted lease on the decoded tile so concurrent LRU eviction
     /// or memory trimming cannot dispose the native bitmap while the UI thread is
-    /// drawing it.
+    /// drawing it. Returns <see langword="null"/> and schedules a background load
+    /// that raises <see cref="TileLoaded"/> when the tile is not yet decoded. A
+    /// disk-cached tile is decoded without network access, so the map works
+    /// offline for any area previously viewed or prefetched.
     /// </summary>
     internal TileLease? Acquire(int zoom, int x, int y)
     {
@@ -213,24 +194,6 @@ public sealed class CompatibilityRasterTiles(FieldBasemapTiles tiles) : IDisposa
         {
             _capacity = Math.Max(1, capacity);
             _map = new Dictionary<string, LinkedListNode<CacheEntry>>(_capacity);
-        }
-
-        public bool TryGet(string key, out IImage image)
-        {
-            lock (_sync)
-            {
-                if (_map.TryGetValue(key, out var node))
-                {
-                    // Touch: move to the most-recently-used end.
-                    _lru.Remove(node);
-                    _lru.AddFirst(node);
-                    image = node.Value.Image;
-                    return true;
-                }
-            }
-
-            image = null!;
-            return false;
         }
 
         public bool TryAcquire(string key, out TileLease lease)

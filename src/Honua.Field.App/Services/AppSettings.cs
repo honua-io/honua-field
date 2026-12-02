@@ -89,7 +89,9 @@ public sealed record AppSettings
             LayerId = server.GetProperty("layerId").GetInt32(),
             FormId = server.TryGetProperty("formId", out var form) ? form.GetString() ?? "field_site" : "field_site",
             RelatedFormLayers = ReadRelatedFormLayers(server),
+#if DEBUG
             DemoApiKey = ReadApiKey(root), // null in source — no credential ships in the binary
+#endif
             PinnedCertificateSpki = ReadPins(server),
 #if DEBUG
             GrpcDevelopmentBaseAddress = ReadGrpcDevelopmentAddress(server, new Uri(serverBaseUrl, UriKind.Absolute)),
@@ -98,7 +100,11 @@ public sealed record AppSettings
 
         // Fail fast on a cleartext endpoint to a non-loopback host (no credential leak).
         EndpointSecurity.EnsureSecureTransport(settings.BaseUri);
-        return ApplyLocalOverride(ReadBasemap(root, settings));
+        settings = ReadBasemap(root, settings);
+#if DEBUG
+        settings = ApplyLocalOverride(settings);
+#endif
+        return settings;
     }
 
     private static AppSettings ReadBasemap(JsonElement root, AppSettings settings)
@@ -163,6 +169,7 @@ public sealed record AppSettings
             .ToArray();
     }
 
+#if DEBUG
     private static string? ReadApiKey(JsonElement root)
         => root.TryGetProperty("demo", out var demo)
             && demo.TryGetProperty("apiKey", out var key)
@@ -170,7 +177,6 @@ public sealed record AppSettings
             ? key.GetString()
             : null;
 
-#if DEBUG
     private static Uri? ReadGrpcDevelopmentAddress(JsonElement server, Uri endpoint) =>
         server.TryGetProperty("grpcDevelopmentBaseUrl", out var value)
             && value.ValueKind == JsonValueKind.String
@@ -180,12 +186,11 @@ public sealed record AppSettings
             && string.Equals(endpoint.Host, address.Host, StringComparison.OrdinalIgnoreCase)
             && address.PathAndQuery == "/" && address.Fragment.Length == 0 && address.UserInfo.Length == 0
             ? address : null;
-#endif
 
     /// <summary>
     /// Overlays an optional, gitignored <c>appsettings.local.json</c> from the app
     /// data directory (a local-dev credential convenience). Read with synchronous
-    /// file IO so startup never blocks on an async API; absent in normal/CI builds.
+    /// file IO so startup never blocks on an async API; compiled out of Release builds.
     /// </summary>
     private static AppSettings ApplyLocalOverride(AppSettings settings)
     {
@@ -198,7 +203,6 @@ public sealed record AppSettings
             }
 
             using var document = JsonDocument.Parse(File.ReadAllText(path));
-#if DEBUG
             if (document.RootElement.TryGetProperty("server", out var server))
             {
                 var endpoint = new Uri(server.GetProperty("baseUrl").GetString()!, UriKind.Absolute);
@@ -222,7 +226,6 @@ public sealed record AppSettings
             }
 
             settings = ReadBasemap(document.RootElement, settings);
-#endif
             return settings with { DemoApiKey = ReadApiKey(document.RootElement) ?? settings.DemoApiKey };
         }
         catch (Exception)
@@ -230,4 +233,5 @@ public sealed record AppSettings
             return settings; // a malformed local override must not break startup
         }
     }
+#endif
 }

@@ -37,7 +37,12 @@ public partial class GeometryCapturePage : ContentPage
     private readonly FieldBasemapTiles _tiles;
     private readonly CaptureGeometryOverlay _map;
 #if !HONUA_FIELD_MAPVIEW
+    private const int TileInvalidateIntervalMs = 33; // ~30 Hz max coalesced tile redraws
+    private const int MaxBackgroundCachedTiles = 32;
     private readonly CompatibilityRasterTiles _compatibilityTiles;
+    private int _tileInvalidatePending;
+    private long _lastTileInvalidateTick;
+    private volatile bool _pageVisible;
 #endif
     private bool _reopening;
     private Action<FieldGeoPoint>? _applyLocation;
@@ -519,7 +524,34 @@ public partial class GeometryCapturePage : ContentPage
         return new PointF((float)x, (float)y);
     }
 
-    private void OnTileLoaded(object? sender, EventArgs e) => Dispatcher.Dispatch(Canvas.Invalidate);
+    private void OnTileLoaded(object? sender, EventArgs e)
+    {
+        if (!_pageVisible || Interlocked.Exchange(ref _tileInvalidatePending, 1) != 0)
+        {
+            return;
+        }
+
+        var elapsedMs = Environment.TickCount64 - Volatile.Read(ref _lastTileInvalidateTick);
+        var delayMs = TileInvalidateIntervalMs - elapsedMs;
+        if (delayMs <= 0)
+        {
+            Dispatcher.Dispatch(FlushTileInvalidate);
+        }
+        else
+        {
+            Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(delayMs), FlushTileInvalidate);
+        }
+    }
+
+    private void FlushTileInvalidate()
+    {
+        Volatile.Write(ref _lastTileInvalidateTick, Environment.TickCount64);
+        Volatile.Write(ref _tileInvalidatePending, 0);
+        if (_pageVisible)
+        {
+            Canvas.Invalidate();
+        }
+    }
 
     private (GeoBoundingBox Bounds, int Zoom) VisibleTileArea()
     {
@@ -776,6 +808,7 @@ public partial class GeometryCapturePage : ContentPage
         base.OnAppearing();
         VerifyDraftScope();
 #if !HONUA_FIELD_MAPVIEW
+        _pageVisible = true;
         _compatibilityTiles.TileLoaded += OnTileLoaded;
 #endif
         if (Window is { } window)
@@ -789,6 +822,9 @@ public partial class GeometryCapturePage : ContentPage
         CancelSnapDownload();
         DisableSnap();
         StopGpsCapture();
+#if !HONUA_FIELD_MAPVIEW
+        _compatibilityTiles.Trim(MaxBackgroundCachedTiles);
+#endif
     }
 
     protected override void OnDisappearing()
@@ -804,6 +840,8 @@ public partial class GeometryCapturePage : ContentPage
         DisableSnap();
         StopGpsCapture();
 #if !HONUA_FIELD_MAPVIEW
+        _pageVisible = false;
+        Volatile.Write(ref _tileInvalidatePending, 0);
         _compatibilityTiles.TileLoaded -= OnTileLoaded;
 #endif
         base.OnDisappearing();

@@ -90,10 +90,8 @@ profiles and uploads screenshots and a JSON report for each. [Field #35](https:/
 4. **Reuse geometry primitives.** When snapping is enabled, the capture session
    calls [GeoSnapping](../src/Honua.Field.Core/Field/Geometry/GeoSnapping.cs).
    It projects geographic coordinates into metres for the published SDK’s nearest-vertex
-   and nearest-edge operations. Field’s parity tests cover equidistant targets and the date line. The separate
-   [PlanarTopology](../src/Honua.Field.Core/Field/Geometry/PlanarTopology.cs)
-   has only test callers in this repository. Retain its public helpers until their external
-   callers have been inventoried. Mobile supplies device positions.
+   and nearest-edge operations. Field’s parity tests cover equidistant targets and the date line.
+   Mobile supplies device positions.
    Field chooses the candidate targets and tolerance for the active tool and owns undo.
    [Field #223](https://github.com/honua-io/honua-field/issues/223)
 

@@ -9,6 +9,17 @@ namespace Honua.Field.App.Maps;
 /// <summary>Draws captured geometry, snap targets and attribution using the displayed map's projection.</summary>
 internal sealed class CaptureGeometryOverlay(string attribution, Func<FieldGeoPoint, double, double, PointF> project) : IDrawable
 {
+    private const float SnapCullMargin = 6f;
+
+    private static readonly Color SnapStrokeColor = Color.FromArgb("#155E75");
+    private static readonly Color PolygonFillColor = Color.FromArgb("#3F51B544");
+    private static readonly Color OverlayStrokeColor = Color.FromArgb("#3F51B5");
+    private static readonly Color VertexFillColor = Color.FromArgb("#FF5722");
+
+    private IReadOnlyList<SnapTarget> _snapTargets = [];
+    private SnapTargetBounds[] _snapTargetBounds = [];
+    private PointF[] _projectedVertices = [];
+
     /// <summary>The geographic point shown at the centre of the viewport.</summary>
     public FieldGeoPoint Center { get; set; } = new(21.31, -157.81);
 
@@ -19,7 +30,15 @@ internal sealed class CaptureGeometryOverlay(string attribution, Func<FieldGeoPo
     public IReadOnlyList<FieldGeoPoint> Vertices { get; set; } = [];
 
     /// <summary>Saved inspection points and downloaded paths available for snapping.</summary>
-    public IReadOnlyList<SnapTarget> SnapTargets { get; set; } = [];
+    public IReadOnlyList<SnapTarget> SnapTargets
+    {
+        get => _snapTargets;
+        set
+        {
+            _snapTargets = value ?? [];
+            _snapTargetBounds = ComputeSnapBounds(_snapTargets);
+        }
+    }
 
     public bool ProjectionReady { get; set; } = true;
 
@@ -49,39 +68,60 @@ internal sealed class CaptureGeometryOverlay(string attribution, Func<FieldGeoPo
 
     private void DrawSnapTargets(ICanvas canvas, float w, float h)
     {
+        if (_snapTargets.Count == 0)
+        {
+            return;
+        }
+
         canvas.FillColor = Colors.White;
-        canvas.StrokeColor = Color.FromArgb("#155E75");
+        canvas.StrokeColor = SnapStrokeColor;
         canvas.StrokeSize = 2;
         var worldSize = WebMercator.MapSize(Zoom);
-        foreach (var target in SnapTargets)
+        var halfWorld = worldSize / 2;
+        var minX = -SnapCullMargin;
+        var maxX = w + SnapCullMargin;
+        var minY = -SnapCullMargin;
+        var maxY = h + SnapCullMargin;
+
+        for (var t = 0; t < _snapTargets.Count; t++)
         {
-            if (target.Vertices.Count == 0)
+            var target = _snapTargets[t];
+            var vertexCount = target.Vertices.Count;
+            if (vertexCount == 0)
             {
                 continue;
             }
 
-            var first = Project(target.Vertices[0]);
+            // Fast bounding-box reject for multi-vertex features that do not span the antimeridian.
+            if (vertexCount > 4 && t < _snapTargetBounds.Length)
+            {
+                var bounds = _snapTargetBounds[t];
+                if (!bounds.SpansAntimeridian && IsBoundsOutsideViewport(bounds, w, h, minX, maxX, minY, maxY, halfWorld))
+                {
+                    continue;
+                }
+            }
+
+            var first = Project(target.Vertices[0], w, h);
             var previous = first;
             DrawVertex(first);
-            for (var i = 1; i < target.Vertices.Count; i++)
+            for (var i = 1; i < vertexCount; i++)
             {
-                var current = Project(target.Vertices[i]);
+                var current = Project(target.Vertices[i], w, h);
                 DrawEdge(previous, current);
                 DrawVertex(current);
                 previous = current;
             }
 
-            if (target.Closed)
+            if (target.Closed && vertexCount > 1)
             {
                 DrawEdge(previous, first);
             }
         }
 
-        PointF Project(FieldGeoPoint point) => this.Project(point, w, h);
-
         void DrawVertex(PointF point)
         {
-            if (point.X >= 0 && point.X <= w && point.Y >= 0 && point.Y <= h)
+            if (point.X >= minX && point.X <= maxX && point.Y >= minY && point.Y <= maxY)
             {
                 canvas.FillCircle(point.X, point.Y, 5);
                 canvas.DrawCircle(point.X, point.Y, 5);
@@ -90,22 +130,98 @@ internal sealed class CaptureGeometryOverlay(string attribution, Func<FieldGeoPo
 
         void DrawEdge(PointF from, PointF to)
         {
-            if (Math.Abs(from.X - to.X) <= worldSize / 2)
+            if (Math.Abs(from.X - to.X) > halfWorld)
             {
-                canvas.DrawLine(from.X, from.Y, to.X, to.Y);
+                return;
             }
+
+            if ((from.X < minX && to.X < minX) || (from.X > maxX && to.X > maxX)
+                || (from.Y < minY && to.Y < minY) || (from.Y > maxY && to.Y > maxY))
+            {
+                return;
+            }
+
+            canvas.DrawLine(from.X, from.Y, to.X, to.Y);
         }
+    }
+
+    private bool IsBoundsOutsideViewport(
+        SnapTargetBounds bounds,
+        float w,
+        float h,
+        float minX,
+        float maxX,
+        float minY,
+        float maxY,
+        double halfWorld)
+    {
+        var sw = Project(new FieldGeoPoint(bounds.MinLat, bounds.MinLon), w, h);
+        var ne = Project(new FieldGeoPoint(bounds.MaxLat, bounds.MaxLon), w, h);
+        var nw = Project(new FieldGeoPoint(bounds.MaxLat, bounds.MinLon), w, h);
+        var se = Project(new FieldGeoPoint(bounds.MinLat, bounds.MaxLon), w, h);
+
+        var bMinX = Math.Min(Math.Min(sw.X, ne.X), Math.Min(nw.X, se.X));
+        var bMaxX = Math.Max(Math.Max(sw.X, ne.X), Math.Max(nw.X, se.X));
+        if (bMaxX - bMinX > halfWorld)
+        {
+            return false;
+        }
+
+        var bMinY = Math.Min(Math.Min(sw.Y, ne.Y), Math.Min(nw.Y, se.Y));
+        var bMaxY = Math.Max(Math.Max(sw.Y, ne.Y), Math.Max(nw.Y, se.Y));
+        return bMaxX < minX || bMinX > maxX || bMaxY < minY || bMinY > maxY;
+    }
+
+    private static SnapTargetBounds[] ComputeSnapBounds(IReadOnlyList<SnapTarget> targets)
+    {
+        if (targets.Count == 0)
+        {
+            return [];
+        }
+
+        var result = new SnapTargetBounds[targets.Count];
+        for (var i = 0; i < targets.Count; i++)
+        {
+            var vertices = targets[i].Vertices;
+            if (vertices.Count == 0)
+            {
+                continue;
+            }
+
+            var minLat = double.PositiveInfinity;
+            var maxLat = double.NegativeInfinity;
+            var minLon = double.PositiveInfinity;
+            var maxLon = double.NegativeInfinity;
+            for (var v = 0; v < vertices.Count; v++)
+            {
+                var pt = vertices[v];
+                if (pt.Latitude < minLat) minLat = pt.Latitude;
+                if (pt.Latitude > maxLat) maxLat = pt.Latitude;
+                if (pt.Longitude < minLon) minLon = pt.Longitude;
+                if (pt.Longitude > maxLon) maxLon = pt.Longitude;
+            }
+
+            result[i] = new SnapTargetBounds(minLat, maxLat, minLon, maxLon, maxLon - minLon > 180.0);
+        }
+
+        return result;
     }
 
     private void DrawOverlay(ICanvas canvas, float w, float h)
     {
-        if (Vertices.Count == 0)
+        var count = Vertices.Count;
+        if (count == 0)
         {
             return;
         }
 
-        var pts = new PointF[Vertices.Count];
-        for (var i = 0; i < Vertices.Count; i++)
+        if (_projectedVertices.Length < count)
+        {
+            _projectedVertices = new PointF[Math.Max(count, Math.Max(8, _projectedVertices.Length * 2))];
+        }
+
+        var pts = _projectedVertices;
+        for (var i = 0; i < count; i++)
         {
             if (VertexPreview is { } preview && preview.Index == i)
             {
@@ -116,32 +232,33 @@ internal sealed class CaptureGeometryOverlay(string attribution, Func<FieldGeoPo
             pts[i] = Project(Vertices[i], w, h);
         }
 
-        if (pts.Length > 1)
+        if (count > 1)
         {
             var path = new PathF();
             path.MoveTo(pts[0].X, pts[0].Y);
-            for (var i = 1; i < pts.Length; i++)
+            for (var i = 1; i < count; i++)
             {
                 path.LineTo(pts[i].X, pts[i].Y);
             }
 
-            if (IsPolygon && pts.Length >= 3)
+            if (IsPolygon && count >= 3)
             {
                 path.Close();
-                canvas.FillColor = Color.FromArgb("#3F51B544"); // translucent fill
+                canvas.FillColor = PolygonFillColor; // translucent fill
                 canvas.FillPath(path);
             }
 
-            canvas.StrokeColor = Color.FromArgb("#3F51B5");
+            canvas.StrokeColor = OverlayStrokeColor;
             canvas.StrokeSize = 3;
             canvas.DrawPath(path);
         }
 
-        foreach (var p in pts)
+        for (var i = 0; i < count; i++)
         {
+            var p = pts[i];
             canvas.FillColor = Colors.White;
             canvas.FillCircle(p.X, p.Y, 7);
-            canvas.FillColor = Color.FromArgb("#FF5722");
+            canvas.FillColor = VertexFillColor;
             canvas.FillCircle(p.X, p.Y, 5);
         }
     }
@@ -152,4 +269,11 @@ internal sealed class CaptureGeometryOverlay(string attribution, Func<FieldGeoPo
         canvas.FontSize = 10;
         canvas.DrawString(attribution, w - 4, h - 4, HorizontalAlignment.Right);
     }
+
+    private readonly record struct SnapTargetBounds(
+        double MinLat,
+        double MaxLat,
+        double MinLon,
+        double MaxLon,
+        bool SpansAntimeridian);
 }

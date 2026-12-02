@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Concurrent;
 using System.Globalization;
 using Microsoft.Data.Sqlite;
 
@@ -31,7 +32,13 @@ public abstract class SqliteStoreBase
     /// <summary>Busy-wait (ms) before SQLite gives up on a contended lock.</summary>
     private const int BusyTimeoutMs = 5000;
 
+    private static readonly ConcurrentDictionary<string, byte> WalInitializedPaths = new(
+        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal);
+
     private readonly string _connectionString;
+    private readonly string? _walCacheKey;
     private readonly bool _encryptionRequested;
     private readonly SemaphoreSlim _schemaGate = new(1, 1);
     private bool _schemaReady;
@@ -60,6 +67,12 @@ public abstract class SqliteStoreBase
 
         _encryptionRequested = !string.IsNullOrEmpty(builder.Password);
         _connectionString = builder.ToString();
+        if (!string.IsNullOrWhiteSpace(builder.DataSource)
+            && !string.Equals(builder.DataSource, ":memory:", StringComparison.OrdinalIgnoreCase)
+            && builder.Mode != SqliteOpenMode.Memory)
+        {
+            _walCacheKey = Path.GetFullPath(builder.DataSource);
+        }
     }
 
     /// <summary>
@@ -101,16 +114,27 @@ public abstract class SqliteStoreBase
         }
     }
 
-    private static async Task ApplyConnectionPragmasAsync(SqliteConnection connection, CancellationToken ct)
+    private async Task ApplyConnectionPragmasAsync(SqliteConnection connection, CancellationToken ct)
     {
-        await using var command = connection.CreateCommand();
-        // busy_timeout: wait (not fail) on a contended lock; WAL: readers and a
-        // writer no longer block each other. journal_mode returns a row, which a
-        // non-query execution harmlessly ignores.
-        command.CommandText =
-            $"PRAGMA busy_timeout={BusyTimeoutMs.ToString(System.Globalization.CultureInfo.InvariantCulture)}; " +
-            "PRAGMA journal_mode=WAL;";
-        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await using (var busyCommand = connection.CreateCommand())
+        {
+            // busy_timeout is per-connection: wait (not fail) on a contended lock.
+            busyCommand.CommandText = $"PRAGMA busy_timeout={BusyTimeoutMs.ToString(CultureInfo.InvariantCulture)};";
+            await busyCommand.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        // journal_mode=WAL is persisted in the database file header, so it only needs to
+        // run once per database path per process rather than taking a write lock on every open.
+        if (_walCacheKey is not null && !WalInitializedPaths.ContainsKey(_walCacheKey))
+        {
+            await using var walCommand = connection.CreateCommand();
+            walCommand.CommandText = "PRAGMA journal_mode=WAL;";
+            var mode = await walCommand.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+            if (string.Equals(mode, "wal", StringComparison.OrdinalIgnoreCase))
+            {
+                WalInitializedPaths.TryAdd(_walCacheKey, 0);
+            }
+        }
     }
 
     /// <summary>

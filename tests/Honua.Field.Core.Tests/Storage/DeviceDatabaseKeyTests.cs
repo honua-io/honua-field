@@ -64,5 +64,21 @@ public class DeviceDatabaseKeyTests : IDisposable
         Assert.Empty(Directory.GetFiles(_directory));
     }
 
+    [Fact]
+    public async Task Resolved_key_is_cached_in_memory_without_rereading_secure_storage()
+    {
+        var reads = 0;
+        var deviceKey = new DeviceDatabaseKey(() =>
+        {
+            reads++;
+            return Task.FromResult<string?>("persisted-key");
+        }, _ => throw new InvalidOperationException("Unexpected key write"), Path.Combine(_directory, "records.db"));
+
+        Assert.Equal("persisted-key", await deviceKey.GetOrCreateAsync());
+        Assert.Equal("persisted-key", await deviceKey.GetOrCreateAsync());
+        Assert.Equal("persisted-key", await deviceKey.GetOrCreateAsync());
+        Assert.Equal(1, reads);
+    }
+
     public void Dispose() => Directory.Delete(_directory, true);
 }

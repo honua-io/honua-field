@@ -32,10 +32,12 @@ public partial class PhotoAnnotationPage : ContentPage
     private readonly AnnotationDrawable _drawable;
     private readonly bool _hadInitialOverlay;
     private readonly string _sourceImagePath;
-    private readonly TaskCompletionSource<PhotoAnnotationResult?> _result = new();
+    private readonly TaskCompletionSource<PhotoAnnotationResult?> _result =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string _color = Palette[0].Hex;
     private AnnotationShape _tool = AnnotationShape.Freehand;
     private bool _closing;
+    private bool _awaitingPrompt;
 
     private PhotoAnnotationPage(string sourceImagePath, PhotoAnnotationOverlay? initialOverlay = null)
     {
@@ -101,7 +103,21 @@ public partial class PhotoAnnotationPage : ContentPage
         var point = e.Touches[0];
         if (_tool == AnnotationShape.Text)
         {
-            var label = await DisplayPromptAsync("Add label", "Enter callout text:", "Add", "Cancel");
+            string? label;
+            _awaitingPrompt = true;
+            try
+            {
+                label = await DisplayPromptAsync("Add label", "Enter callout text:", "Add", "Cancel");
+            }
+            catch (Exception)
+            {
+                return;
+            }
+            finally
+            {
+                _awaitingPrompt = false;
+            }
+
             if (!string.IsNullOrWhiteSpace(label))
             {
                 _drawable.AddText(point, label.Trim(), Canvas.Width, Canvas.Height);
@@ -178,6 +194,33 @@ public partial class PhotoAnnotationPage : ContentPage
         StatusLabel.Text = string.Empty;
     }
 
+    protected override bool OnBackButtonPressed()
+    {
+        CompleteAsCancelled();
+        return base.OnBackButtonPressed();
+    }
+
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        if (!_awaitingPrompt)
+        {
+            CompleteAsCancelled();
+        }
+    }
+
+    private void CompleteAsCancelled()
+    {
+        if (_closing)
+        {
+            return;
+        }
+
+        _closing = true;
+        _result.TrySetResult(null);
+        _drawable.Dispose();
+    }
+
     private async void OnCancel(object? sender, EventArgs e)
     {
         if (_closing)
@@ -187,8 +230,18 @@ public partial class PhotoAnnotationPage : ContentPage
 
         _closing = true;
         _result.TrySetResult(null);
-        await Navigation.PopModalAsync();
-        _drawable.Dispose();
+        try
+        {
+            await Navigation.PopModalAsync();
+        }
+        catch (Exception)
+        {
+            // Modal was already dismissed.
+        }
+        finally
+        {
+            _drawable.Dispose();
+        }
     }
 
     private async void OnSave(object? sender, EventArgs e)
@@ -221,14 +274,44 @@ public partial class PhotoAnnotationPage : ContentPage
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
             or InvalidOperationException or ArgumentException)
         {
+            if (File.Exists(path))
+            {
+                try
+                {
+                    File.Delete(path);
+                }
+                catch (IOException)
+                {
+                }
+            }
+
+            if (Navigation.ModalStack.LastOrDefault() != this)
+            {
+                // Dismissed during the render (OnDisappearing skipped because _closing was set):
+                // resolve the caller and release the bitmap instead of hanging.
+                _result.TrySetResult(null);
+                _drawable.Dispose();
+                return;
+            }
+
             _closing = false;
             StatusLabel.Text = "Could not save the markup.";
             return;
         }
 
         _result.TrySetResult(new PhotoAnnotationResult(path, overlay));
-        await Navigation.PopModalAsync();
-        _drawable.Dispose();
+        try
+        {
+            await Navigation.PopModalAsync();
+        }
+        catch (Exception)
+        {
+            // Modal was already dismissed.
+        }
+        finally
+        {
+            _drawable.Dispose();
+        }
     }
 
     private static void DrawAnnotations(

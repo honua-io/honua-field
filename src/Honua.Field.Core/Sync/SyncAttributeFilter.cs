@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Honua.Sdk.Field.Records;
 
 namespace Honua.Field.Core.Sync;
@@ -166,8 +167,38 @@ public sealed class SyncAttributeFilter
             "<=" => r => Compare(Lookup(r, field), literal) <= 0,
             ">" => r => Compare(Lookup(r, field), literal) > 0,
             ">=" => r => Compare(Lookup(r, field), literal) >= 0,
-            _ when IsKeyword(op, "LIKE") => r => Like(Lookup(r, field), literal),
+            _ when IsKeyword(op, "LIKE") => CompileLike(field, literal),
             _ => throw new FormatException($"Unsupported operator '{op}'."),
+        };
+    }
+
+    private static Func<FieldRecord, bool> CompileLike(string field, object? pattern)
+    {
+        var raw = Convert.ToString(pattern, CultureInfo.InvariantCulture) ?? string.Empty;
+
+        // Consecutive '%' wildcards are equivalent to one; collapse them to keep the pattern small.
+        while (raw.Contains("%%", StringComparison.Ordinal))
+        {
+            raw = raw.Replace("%%", "%", StringComparison.Ordinal);
+        }
+
+        // Translate a SQL LIKE pattern (% = any run, _ = any char) to a regex once at parse time.
+        // NonBacktracking guarantees linear-time matching in the input length, so a
+        // pathological pattern such as '%a%a%a%b' cannot cause catastrophic backtracking
+        // (ReDoS) and no match timeout (which would throw out of Matches) is needed.
+        // Singleline lets '%' and '_' match newlines, as SQL LIKE does.
+        var regexPattern = "^" + Regex.Escape(raw)
+            .Replace("%", ".*", StringComparison.Ordinal)
+            .Replace("_", ".", StringComparison.Ordinal) + "$";
+        var regex = new Regex(
+            regexPattern,
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline
+                | RegexOptions.NonBacktracking);
+
+        return r =>
+        {
+            var text = Convert.ToString(Lookup(r, field), CultureInfo.InvariantCulture) ?? string.Empty;
+            return regex.IsMatch(text);
         };
     }
 
@@ -263,19 +294,6 @@ public sealed class SyncAttributeFilter
             StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool Like(object? value, object? pattern)
-    {
-        var text = Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
-        var raw = Convert.ToString(pattern, CultureInfo.InvariantCulture) ?? string.Empty;
-
-        // Translate a SQL LIKE pattern (% = any run, _ = any char) to a regex.
-        var regex = "^" + System.Text.RegularExpressions.Regex.Escape(raw)
-            .Replace("%", ".*", StringComparison.Ordinal)
-            .Replace("_", ".", StringComparison.Ordinal) + "$";
-        return System.Text.RegularExpressions.Regex.IsMatch(
-            text, regex, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-    }
-
     private static bool TryAsDouble(object? value, out double result)
     {
         switch (value)
@@ -319,6 +337,7 @@ public sealed class SyncAttributeFilter
             if (c == '\'')
             {
                 var start = i++;
+                var closed = false;
                 while (i < where.Length)
                 {
                     if (where[i] == '\'')
@@ -331,10 +350,16 @@ public sealed class SyncAttributeFilter
                         }
 
                         i++;
+                        closed = true;
                         break;
                     }
 
                     i++;
+                }
+
+                if (!closed)
+                {
+                    throw new FormatException("Unterminated string literal in where clause.");
                 }
 
                 tokens.Add(where[start..i]);

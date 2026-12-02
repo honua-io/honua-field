@@ -16,7 +16,6 @@ namespace Honua.Field.App.Services;
 public sealed class PublishedInspectionPages(AppSettings settings, RecordBook book,
     IHttpClientFactory clients, IRelatedRecordStore related, IAuthSessionStore sessions)
 {
-#if HONUA_FIELD_ASSIGNED_PHOTO
     /// <summary>Captures the published inspection into the owning worker's assigned-work queue.</summary>
     public FormPage CreateAssigned(PublishedFormPackage package, AuthSession owner, Honua.Sdk.Field.Tasks.WorkTask task,
         long? summaryRevision, AssignedWorkPilot pilot)
@@ -68,7 +67,6 @@ public sealed class PublishedInspectionPages(AppSettings settings, RecordBook bo
         };
         return page;
     }
-#endif
 
     /// <summary>Creates the inspection page using the selected published package.</summary>
     public FormPage Create(PublishedFormPackage package, FormSession session, Uri server, Action<string>? onSaved = null,

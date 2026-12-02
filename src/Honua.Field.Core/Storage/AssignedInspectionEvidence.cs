@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-#if HONUA_FIELD_ASSIGNED_PHOTO
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -162,4 +161,3 @@ public sealed partial class AssignedWorkPilot
             return null;
         }, ct, owner);
 }
-#endif

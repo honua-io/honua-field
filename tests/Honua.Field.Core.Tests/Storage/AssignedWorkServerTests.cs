@@ -58,9 +58,7 @@ public sealed class AssignedWorkServerTests
         Assert.NotNull(token);
         verifier.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
-#if HONUA_FIELD_ASSIGNED_PHOTO
         var media = Directory.CreateDirectory(Path.Combine(fixturePath, "host-media"));
-#endif
         async Task<(AssignedWorkPilot Pilot, AuthSessionManager Manager)> OpenAsync(
             Func<HttpClient>? createClient = null)
         {
@@ -71,9 +69,7 @@ public sealed class AssignedWorkServerTests
             var pilot = new AssignedWorkPilot(sessions, manager, _ => Task.FromResult(records),
                 createClient ?? (() => new HttpClient(Transport())), server, service)
             {
-#if HONUA_FIELD_ASSIGNED_PHOTO
                 MediaDirectory = media.FullName
-#endif
             };
             return (pilot, manager);
         }
@@ -102,7 +98,6 @@ public sealed class AssignedWorkServerTests
         Assert.Equal("in_progress", started.Status);
         Assert.Equal(assigned.Version + 1, started.Version);
         Assert.NotNull(started.Form);
-#if HONUA_FIELD_ASSIGNED_PHOTO
         var original = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "inspection.png"));
         var name = $"{Guid.NewGuid():N}.png";
         var path = Path.Combine(media.FullName, name);
@@ -116,17 +111,6 @@ public sealed class AssignedWorkServerTests
         }), [new SubmissionFile("file0", path, "image/png", name)], server.AbsoluteUri);
         var owner = Assert.IsType<AuthSession>(await manager.EnsureValidAsync());
         await AssignedInspectionCapture.QueueAsync(pilot, owner, started, null, 3, submission, completionId);
-#else
-        await pilot.QueueCompletionAsync(worker, taskId, new WorkTaskCompletionRequest
-        {
-            CommandId = completionId,
-            ExpectedVersion = started.Version,
-            Form = started.Form,
-            ObservedAt = DateTimeOffset.UtcNow,
-            Condition = 3,
-            Answers = JsonSerializer.SerializeToElement(new { name = "Host gate inspection" })
-        });
-#endif
         var lost = await Assert.ThrowsAsync<WorkTaskApiException>(() => pilot.SynchronizeAsync(online: true));
         Assert.IsType<HttpRequestException>(lost.InnerException);
         Assert.NotNull(committed);
@@ -143,10 +127,8 @@ public sealed class AssignedWorkServerTests
         await reopened.SynchronizeAsync(online: false);
         var pending = Assert.Single((await reopened.ReadAsync(worker)).Commands, command => command.CommandId == completionId);
         Assert.Equal(AssignedCommandStatus.Pending, pending.Status);
-#if HONUA_FIELD_ASSIGNED_PHOTO
         var photo = Assert.Single(pending.Attachments);
         var attachmentId = Assert.Single(pending.StagedAttachmentIds);
-#endif
         await reopened.SynchronizeAsync(online: true);
 
         var request = new WorkTaskAssetRequest
@@ -165,12 +147,10 @@ public sealed class AssignedWorkServerTests
         var completion = Assert.Single(stored.Commands, command => command.CommandId == completionId);
         Assert.Equal(AssignedCommandStatus.Confirmed, completion.Status);
         Assert.Equal("duplicate", completion.Receipt?.Outcome);
-#if HONUA_FIELD_ASSIGNED_PHOTO
         Assert.Equal(photo, Assert.Single(completion.Attachments));
         Assert.Equal(attachmentId, Assert.Single(completion.StagedAttachmentIds));
         var downloaded = await verifier.GetByteArrayAsync($"/api/v1/tasks/{taskId}/attachments/{attachmentId}");
         Assert.Equal(original, downloaded);
-#endif
         Assert.Equal(committed.InspectionId, completion.Receipt?.InspectionId);
         Assert.Equal(serverTask.Version, completion.Receipt?.Task?.Version);
 
@@ -195,11 +175,9 @@ public sealed class AssignedWorkServerTests
             completedVersion = serverTask.Version,
             replayOutcome = completion.Receipt!.Outcome,
             retainedLocalAttachmentReferences = completion.Attachments.Count,
-#if HONUA_FIELD_ASSIGNED_PHOTO
             attachmentId,
             photoBytes = downloaded.Length,
             photoSha256 = Convert.ToHexStringLower(SHA256.HashData(downloaded)),
-#endif
             requestTaskId = request.TaskId,
             requestCommandId = request.CommandId,
             requestOutcome = requestReceipt.Receipt!.Outcome

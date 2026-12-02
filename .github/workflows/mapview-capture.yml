@@ -72,12 +72,9 @@ jobs:
           if [[ -n "$INPUT_SHA$INPUT_RUN" ]]; then
             sha=$INPUT_SHA
             run=$INPUT_RUN
-          elif [[ -n "$CONFIGURED_SHA$CONFIGURED_RUN" ]]; then
+          else
             sha=$CONFIGURED_SHA
             run=$CONFIGURED_RUN
-          else
-            sha=a72982183073b8bd14e8ddc8e90e1868322a6027
-            run=46718455441
           fi
           if [[ ! "$sha" =~ ^[0-9a-f]{40}$ || ! "$run" =~ ^[0-9]+$ ]]; then
             echo "::error::Provide the Mobile CI numeric run ID and its full 40-character commit SHA together."
@@ -100,9 +97,8 @@ jobs:
             nuget.org) source=(--published) ;;
             *) echo "::error::Unknown candidate source"; exit 1 ;;
           esac
-          python3 scripts/e2e/mapview-candidate-feed.py "${source[@]}" "$RUNNER_TEMP/mobile-candidate" "$RUNNER_TEMP/mapview.config" \
+          python3 scripts/e2e/mapview-candidate-feed.py --package-source-receipt "$RUNNER_TEMP/mapview-evidence/package-source.txt" "${source[@]}" "$RUNNER_TEMP/mobile-candidate" "$RUNNER_TEMP/mapview.config" \
             | tee "$RUNNER_TEMP/mapview-evidence/package-sha256.txt"
-          echo "$PACKAGE_SOURCE 0.1.0-alpha.3" > "$RUNNER_TEMP/mapview-evidence/package-source.txt"
 
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:

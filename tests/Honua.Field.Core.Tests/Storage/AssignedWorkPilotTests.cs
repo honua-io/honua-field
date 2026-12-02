@@ -256,12 +256,8 @@ public sealed partial class AssignedWorkPilotTests
             await pilot.SynchronizeAsync(online: true);
             (pilot, _) = await OpenAsync();
             var snapshot = await pilot.ReadAsync("worker");
-#if HONUA_FIELD_ASSIGNED_PHOTO
             // Older captures have no readable native media reference and must remain recoverable.
             Assert.Equal(inspection.TaskId, Assert.Single(snapshot.Tasks).TaskId);
-#else
-            Assert.Empty(snapshot.Tasks);
-#endif
             var created = Assert.Single(snapshot.Commands, command => command.TaskId == create.TaskId);
             Assert.Equal(AssignedCommandStatus.Confirmed, created.Status);
             Assert.Equal(create.CommandId, created.Receipt?.CommandId);
@@ -274,13 +270,8 @@ public sealed partial class AssignedWorkPilotTests
             Assert.Equal(createBodies[0], createBodies[1]);
 
             var retained = Assert.Single(snapshot.Commands, command => command.TaskId == inspection.TaskId);
-            #if HONUA_FIELD_ASSIGNED_PHOTO
             Assert.Equal(AssignedCommandStatus.Pending, retained.Status);
             Assert.Null(retained.CurrentVersion);
-#else
-            Assert.Equal(AssignedCommandStatus.Conflict, retained.Status);
-            Assert.Equal(3, retained.CurrentVersion);
-#endif
             Assert.Equal(completion.Notes, retained.Completion?.Notes);
             Assert.Equal("damaged", retained.Completion?.Answers?.GetProperty("condition").GetString());
             Assert.Equal(photo, Assert.Single(retained.Attachments));

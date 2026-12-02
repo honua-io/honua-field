@@ -10,7 +10,6 @@ on:
       - 'scripts/e2e/run-assigned-work-android.py'
       - 'scripts/e2e/check-assigned-inspection.py'
       - 'scripts/e2e/test-check-assigned-inspection.py'
-      - '.github/workflows/build-assigned-pilot-packages.sh'
       - 'scripts/e2e/assigned-work-input/**'
       - 'scripts/e2e/fixtures/**'
       - 'scripts/e2e/county/**'
@@ -61,29 +60,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: honua-io/honua-sdk-dotnet
-          ref: 5f2dfcfb3219691d0ee707e1dfafce913f9ba508
-          path: assigned-candidates/sdk
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: honua-io/honua-mobile
-          ref: 1dc1c46dbe7b9a79dcb773ea625917fc6ee96152
-          path: assigned-candidates/mobile
-          persist-credentials: false
-      - name: Pack the pinned assignment-photo dependencies
-        env:
-          MSBuildEnableWorkloadResolver: 'false'
-        run: bash .github/workflows/build-assigned-pilot-packages.sh
       - name: Build installable Android pilot
         run: |
           set -euo pipefail
           project="src/Honua.Field.App/Honua.Field.App.csproj"
-          candidate=(-p:FieldAssignedSdkVersion=6.3.0-preview.669.2 -p:FieldAssignedMobileVersion=0.1.0-alpha.3.490.2 -p:RestoreConfigFile="$RUNNER_TEMP/assigned-pilot.config")
           dotnet workload install maui-android
-          dotnet build "$project" "${candidate[@]}" -f net11.0-android \
+          dotnet build "$project" -f net11.0-android \
             -t:InstallAndroidDependencies -p:AcceptAndroidSDKLicenses=True
           # Embed the isolated HTTPS fixture in this optional APK only.
           settings="src/Honua.Field.App/Resources/Raw/appsettings.json"
@@ -100,12 +82,14 @@ jobs:
             | .serviceId = $service
             | .layerId = $layer
             | .formId = "field_runtime_inspection")' "$original" > "$settings"
-          dotnet build "$project" "${candidate[@]}" -f net11.0-android \
+          dotnet build "$project" -f net11.0-android \
             -c Release -t:SignAndroidPackage -p:AndroidPackageFormats=apk -p:AndroidKeyStore=false
           mapfile -d '' apks < <(find src/Honua.Field.App/bin/Release/net11.0-android -type f -name '*-Signed.apk' -print0)
           test "${#apks[@]}" -eq 1
           mkdir -p "$RUNNER_TEMP/assigned-work-apk"
           cp "${apks[0]}" "$RUNNER_TEMP/assigned-work-apk/io.honua.collect-Signed.apk"
+          python3 scripts/e2e/verify-public-android-packages.py \
+            --apk "$RUNNER_TEMP/assigned-work-apk/io.honua.collect-Signed.apk" > "$RUNNER_TEMP/assigned-work-public-packages.json"
       - name: Upload pilot APK
         id: pilot-apk
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -176,6 +160,7 @@ jobs:
           path: |
             ${{ runner.temp }}/assigned-work-native-inspection.json
             ${{ runner.temp }}/assigned-work-native-camera-inspection.json
+            ${{ runner.temp }}/assigned-work-public-packages.json
           if-no-files-found: warn
       - name: Upload host inspection and asset request receipts
         if: success() && !inputs.county_sign

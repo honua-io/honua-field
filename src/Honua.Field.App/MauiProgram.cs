@@ -11,9 +11,7 @@ using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Field.Related;
 using Honua.Field.Core.History;
 using Honua.Field.Core.Storage;
-#if HONUA_FIELD_REPLICA
 using Honua.Field.Core.Records;
-#endif
 using Honua.Field.Core.Sync;
 using Honua.Field.Presentation.Auth;
 using Microsoft.Extensions.DependencyInjection;
@@ -295,10 +293,9 @@ public static class MauiProgram
 			() => sp.GetRequiredService<IHttpClientFactory>().CreateClient(assignedWorkHttpClient),
 			settings.BaseUri,
 			settings.ServiceId)
-#if HONUA_FIELD_ASSIGNED_PHOTO
-            { MediaDirectory = Honua.Field.App.Capture.CaptureFiles.MediaDirectory }
-#endif
-        );
+		{
+			MediaDirectory = Honua.Field.App.Capture.CaptureFiles.MediaDirectory
+		});
 
 		// Unauthenticated clients for third-party endpoints (still pooled by the factory).
 		void ConfigureTileClient(HttpClient client)
@@ -343,7 +340,6 @@ public static class MauiProgram
 		builder.Services.AddSingleton<Func<Task<SqliteSelectiveSyncStore>>>(_ => async () =>
 			new SqliteSelectiveSyncStore(dbPath, await databaseKey.GetOrCreateAsync().ConfigureAwait(false)));
 		builder.Services.AddSingleton<OrdinaryRecordReplay>();
-#if HONUA_FIELD_REPLICA
 		builder.Services.AddSingleton<Func<OrdinaryReplayScope, Task<ReplicaSiteWorkspace>>>(sp => async scope =>
 		{
 			var replay = sp.GetRequiredService<OrdinaryRecordReplay>();
@@ -362,7 +358,6 @@ public static class MauiProgram
 			return new ReplicaSiteWorkspace(dbPath, await databaseKey.GetOrCreateAsync().ConfigureAwait(false),
 				scope, Matches, new SdkReplicaSiteTransport(OpenHttp, scope.Target));
 		});
-#endif
 
 		// The shared, thread-safe record book over a SQLCipher-encrypted store. The
 		// book builds the store lazily so the encryption key is fetched from secure

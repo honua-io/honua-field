@@ -17,6 +17,7 @@ parser.add_argument("config", type=Path)
 parser.add_argument("--published", action="store_true", help="download the exact published versions from nuget.org")
 parser.add_argument("--android-only", action="store_true", help="accept a local neutral + Android development build")
 parser.add_argument("--mobile-head-sha", help="verify the artifact checkout against its pinned Mobile run head")
+parser.add_argument("--package-source-receipt", type=Path)
 args = parser.parse_args()
 if args.published and args.android_only:
     parser.error("Published packages must include every platform")
@@ -36,7 +37,10 @@ if args.mobile_head_sha is not None:
         if source_tree(checkout) != source_tree(args.mobile_head_sha):
             parser.error("The package checkout and the pinned Mobile commit have different source trees")
 
-version = "0.1.0-alpha.3"
+repo = Path(__file__).resolve().parents[2]
+version = ET.parse(repo / "Directory.Packages.props").findtext("./PropertyGroup/HonuaMobileVersion")
+if not version:
+    parser.error("Missing HonuaMobileVersion in Directory.Packages.props")
 maps = "Honua.Mobile.Maui.Maps"
 ids = {"Honua.Mobile." + suffix for suffix in ("Sdk", "Offline", "Offline.Tasks", "Maui", "Maui.Maps")}
 if args.published:
@@ -74,3 +78,7 @@ mapping = ET.SubElement(root.find("packageSourceMapping"), "packageSource", key=
 for package_id in sorted(ids):
     ET.SubElement(mapping, "package", pattern=package_id)
 root.write(args.config, encoding="utf-8", xml_declaration=True)
+
+if args.package_source_receipt:
+    source = "nuget.org" if args.published else "artifact"
+    args.package_source_receipt.write_text(f"{source} {version}\n")

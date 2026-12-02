@@ -42,12 +42,7 @@
        dependency fails the build instead of silently resolving. -->
   <PropertyGroup>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-    <DefineConstants Condition="'$(FieldAssignedSdkVersion)' != '' and '$(FieldAssignedMobileVersion)' != ''">$(DefineConstants);HONUA_FIELD_ASSIGNED_PHOTO</DefineConstants>
-    <NuGetLockFilePath Condition="'$(FieldAssignedSdkVersion)' != '' and '$(FieldAssignedMobileVersion)' != ''">$(MSBuildProjectDirectory)/obj/assigned-photo.packages.lock.json</NuGetLockFilePath>
-    <!-- Keep the opt-in candidate graph separate from the committed default train. -->
-    <DefineConstants Condition="'$(FieldReplicaSdkVersion)' != ''">$(DefineConstants);HONUA_FIELD_REPLICA</DefineConstants>
     <NuGetLockFilePath Condition="'$(FieldMapViewCapture)' == 'true'">$(MSBuildProjectDirectory)/obj/mapview.packages.lock.json</NuGetLockFilePath>
-    <NuGetLockFilePath Condition="'$(FieldReplicaSdkVersion)' != ''">$(MSBuildProjectDirectory)/obj/replica.packages.lock.json</NuGetLockFilePath>
   </PropertyGroup>
   <!-- The warnings-as-errors gate is in Directory.Build.targets, which is imported
        after the project sets UseMaui, so the MAUI app can be excluded correctly. -->

@@ -6,7 +6,7 @@ The .NET package table is verified against `Directory.Packages.props` and `src/*
 
 ## .NET packages (shipped in libraries and app binaries)
 
-Only the opt-in renderer bundles Honua.Mobile.Maui.Maps. Its MapLibre GL JS, PMTiles and fflate license texts are included in `HonuaMapAssets`.
+Both capture renderers use Honua.Sdk 6.3.0, Honua.Mobile 0.1.0-alpha.4 and Geospatial.Grpc 1.6.0. Only the opt-in renderer bundles Honua.Mobile.Maui.Maps. Its MapLibre GL JS, PMTiles and fflate license texts are included in `HonuaMapAssets`.
 
 <!-- nuget-table:start (verified by scripts/check-license-hygiene.py) -->
 | Package | Version | License | Project |

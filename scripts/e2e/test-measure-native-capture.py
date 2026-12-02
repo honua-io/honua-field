@@ -50,12 +50,16 @@ class CaptureTimingTests(unittest.TestCase):
     def test_denied_permission_requires_an_attached_photo_without_gps(self):
         package = timing["PACKAGE"]
         root = ElementTree.fromstring(f'''<hierarchy><node package="{package}" text="1 attached"/>
-            <node package="{package}" text="Photo · 100×100"/></hierarchy>''')
+            <node package="{package}" text="Photo"/><node>
+            <node package="{package}" text="Photo · 100×100"/>
+            <node package="{package}" text="Markup"/></node></hierarchy>''')
+        summary = root[2][0]
         locate = timing["attached_photo_without_location"]
         self.assertEqual("Photo · 100×100", locate(root))
-        root[1].set("text", "Photo · GPS 45.52000, -122.67000")
+        summary.set("text", "Photo · GPS 45.52000, -122.67000")
         self.assertIsNone(locate(root))
-        root[1].set("text", "Photo")
+        summary.set("text", "Photo")
+        self.assertEqual("Photo", locate(root))
         root[0].set("text", "0 attached")
         self.assertIsNone(locate(root))
 

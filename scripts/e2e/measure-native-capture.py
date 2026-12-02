@@ -130,12 +130,15 @@ def attached_photo_geotag(root):
 
 
 def attached_photo_without_location(root):
-    labels = [node.get("text", "") for node in root.iter("node") if node.get("package") == PACKAGE]
-    if "1 attached" in labels:
-        for label in labels:
-            details = label.split(" · ")
-            if details[0] == "Photo" and not any(part.startswith("GPS ") for part in details):
-                return label
+    if not any(node.get("package") == PACKAGE and node.get("text") == "1 attached" for node in root.iter("node")):
+        return None
+    for row in root.iter("node"):
+        labels = [node.get("text", "") for node in row if node.get("package") == PACKAGE]
+        if "Markup" in labels:
+            for label in labels:
+                details = label.split(" · ")
+                if details[0] == "Photo" and not any(part.startswith("GPS ") for part in details):
+                    return label
     return None
 
 

@@ -38,6 +38,7 @@ public sealed class NmeaFixAssembler
         Longitude = _longitude,
         AltitudeMeters = _altitude,
         HorizontalAccuracyMeters = HorizontalAccuracy,
+        HasGstHorizontalAccuracy = _gstHorizontalAccuracy.HasValue,
         VerticalAccuracyMeters = _verticalAccuracy,
         Hdop = _hdop,
         SpeedMetersPerSecond = _speed,

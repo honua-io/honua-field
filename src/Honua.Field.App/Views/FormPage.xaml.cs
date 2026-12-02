@@ -624,7 +624,7 @@ public partial class FormPage : ContentPage
             return;
         }
 
-        if (!await DisplayAlert("Remove attachment", $"Remove {item.FileName}?", "Remove", "Cancel"))
+        if (!await DisplayAlert("Remove attachment", $"Remove {item.AccessibleName}?", "Remove", "Cancel"))
         {
             return;
         }

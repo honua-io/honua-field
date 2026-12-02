@@ -307,6 +307,22 @@ public class FieldViewModelTests
     }
 
     [Fact]
+    public void Photo_action_names_follow_captions_and_current_attachment_order()
+    {
+        var photo = Field(NewPage(), "photo");
+        var first = CapturePhoto(photo);
+        var second = photo.CaptureMedia("/tmp/second.png");
+
+        Assert.Equal(["Photo 1, Front gate", "Photo 2"], photo.MediaItems.Select(item => item.AccessibleName));
+        photo.UpdateMediaCaption(second.AttachmentId, "East gate");
+        Assert.Equal("Photo 2, East gate", photo.MediaItems[1].AccessibleName);
+        photo.RemoveMedia(first.AttachmentId);
+        var retained = Assert.Single(photo.MediaItems);
+        Assert.Equal(second.AttachmentId, retained.AttachmentId);
+        Assert.Equal("Photo 1, East gate", retained.AccessibleName);
+    }
+
+    [Fact]
     public void AnnotateMedia_and_UpdateMediaCaption_edit_an_existing_photo()
     {
         var photo = Field(NewPage(), "photo");

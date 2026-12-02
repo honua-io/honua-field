@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Observe real TalkBack focus on the installed Field preview's two required sample inputs."""
+"""Exercise form controls on the installed Field preview using Google TalkBack gestures."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -127,8 +127,7 @@ def pending_record_id(row):
     return match.group(1) if match else None
 
 
-def submit_with_talkback(device, axes, report):
-    sequence = report["submissionFocus"] = []
+def seek_focus(device, axes, sequence):
     count = 0
 
     def seek(step, matches, limit=40):
@@ -144,9 +143,61 @@ def submit_with_talkback(device, axes, report):
                 right_swipe(device, axes, count)
                 time.sleep(0.55)
         raise RuntimeError(f"TalkBack did not focus {step} after {limit} gestures")
+    return seek
 
-    def named(name):
-        return lambda row: name in (row.get("text"), row.get("description"))
+
+def named(name):
+    return lambda row: any(name.casefold() == str(row.get(key, "")).casefold() for key in ("text", "description"))
+
+
+def prepare_two_photos(device, directory):
+    for permission in ("CAMERA", "ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"):
+        device.shell("pm", "grant", PACKAGE, "android.permission." + permission)
+    camera_component = device.shell("cmd", "package", "resolve-activity", "--brief", "-a",
+                                   "android.media.action.IMAGE_CAPTURE").splitlines()[-1]
+    camera = camera_component.split("/")[0]
+    if not re.fullmatch(r"[\w.]+/[\w.$]+", camera_component) or camera in ("android", PACKAGE):
+        raise RuntimeError(f"No external camera handles capture: {camera_component}")
+    for count in (1, 2):
+        tap(device, ["Add photo"], scroll=True)
+        tap(device, ["Take photo"])
+        tap(device, ["shutter_button", "photo_capture", "Take photo", "Take picture", "Shutter"], package=camera)
+        tap(device, ["done_button", "btn_done", "review_done", "done", "Use photo", "Confirm"], package=camera)
+        capture["control"](device, [f"{count} attached"], PACKAGE, scroll=True)
+        if count == 1:
+            capture["mark_up_warmup_photo"](device)
+    (directory / "two-photos.xml").write_bytes(device.adb("exec-out", "cat", device.xml_path))
+
+
+def remove_second_photo(device, axes, report):
+    sequence = report["photoFocus"] = []
+    seek = seek_focus(device, axes, sequence)
+    # Wait for the first row's first action, then traverse each unique action in order.
+    for number in (1, 2):
+        for verb in ("Mark up", "Edit note for", "Remove"):
+            target = f"{verb} Photo {number}"
+            mark(device, step=target)
+            seek(target, named(target))
+    mark(device, step="confirm removal")
+    activate_focus(device, axes)
+    time.sleep(0.8)
+    seek("confirm removal", named("Remove"), 12)
+    activate_focus(device, axes)
+    time.sleep(0.8)
+
+
+def remaining_marked_photo(root):
+    labels = [node.get("text", "") for node in root.iter("node") if node.get("package") == PACKAGE]
+    if "1 attached" in labels:
+        for label in labels:
+            if label.startswith("Photo · ") and "1 markup" in label.split(" · "):
+                return label
+    return None
+
+
+def submit_with_talkback(device, axes, report):
+    sequence = report["submissionFocus"] = []
+    seek = seek_focus(device, axes, sequence)
 
     def field(name):
         return lambda row: row.get("id", "").endswith("/" + name)
@@ -227,7 +278,9 @@ def observe_gestures(device, directory, exercise, report):
                 time.sleep(0.4)
             else:
                 raise RuntimeError("Timed out waiting for the focus observer")
-            if exercise:
+            if exercise == "photos":
+                remove_second_photo(device, axes, report)
+            elif exercise == "submit":
                 submit_with_talkback(device, axes, report)
             else:
                 for index in range(1, 37):
@@ -246,7 +299,7 @@ def restore(device, key, previous):
         device.shell("settings", "put", "secure", key, previous)
 
 
-def run(device, apk, helper, directory, exercise=False):
+def run(device, apk, helper, directory, exercise=None):
     if device.shell("getprop", "ro.kernel.qemu") != "1":
         raise RuntimeError("Use a dedicated emulator")
     for package in (PACKAGE, INPUT):
@@ -271,6 +324,8 @@ def run(device, apk, helper, directory, exercise=False):
         tap(device, ["Sample Inspection Demo"], scroll=True)
         capture["control"](device, ["site_name"], PACKAGE)
         (directory / "before-talkback.xml").write_bytes(device.adb("exec-out", "cat", device.xml_path))
+        if exercise == "photos":
+            prepare_two_photos(device, directory)
         launcher = device.shell("cmd", "package", "resolve-activity", "--brief", "-a",
                                 "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
                                 PACKAGE).splitlines()[-1]
@@ -295,14 +350,18 @@ def run(device, apk, helper, directory, exercise=False):
         report.update(summarize(events(device)))
         if "INSTRUMENTATION_CODE: -1" not in result or (not exercise and report["observedSwipes"] != 36):
             raise RuntimeError("TalkBack focus observation did not complete: " + result)
-        if report["missingInputs"]:
+        if exercise != "photos" and report["missingInputs"]:
             raise RuntimeError("No labelled TalkBack input focus for " + ", ".join(report["missingInputs"]))
-        if report["missingRequirement"]:
+        if exercise != "photos" and report["missingRequirement"]:
             raise RuntimeError("Required state is missing from TalkBack focus for " + ", ".join(report["missingRequirement"]))
         if exercise:
             for key, value in previous.items():
                 restore(device, key, value)
-            report["restoredRecordId"] = verify_restart(device, report["focusedPendingRecordId"])
+            if exercise == "submit":
+                report["restoredRecordId"] = verify_restart(device, report["focusedPendingRecordId"])
+            else:
+                report["retainedPhoto"] = device.screen(remaining_marked_photo, "one remaining photo with the original markup")
+                (directory / "retained-photo.xml").write_bytes(device.adb("exec-out", "cat", device.xml_path))
     except Exception as error:
         report["error"] = str(error)
         raise
@@ -326,6 +385,8 @@ if __name__ == "__main__":
     parser.add_argument("--apk", type=Path, required=True)
     parser.add_argument("--input-apk", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--exercise-submit", action="store_true")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--exercise-submit", action="store_const", const="submit", dest="exercise")
+    selection.add_argument("--exercise-photos", action="store_const", const="photos", dest="exercise")
     args = parser.parse_args()
-    run(Android(args.adb, args.serial), args.apk, args.input_apk, args.output, args.exercise_submit)
+    run(Android(args.adb, args.serial), args.apk, args.input_apk, args.output, args.exercise)

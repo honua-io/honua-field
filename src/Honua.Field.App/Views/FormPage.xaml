@@ -99,14 +99,14 @@
                                     <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
                                         <Label Text="{Binding SummaryLine}" FontSize="12" VerticalOptions="Center" />
                                         <Button Grid.Column="1" Text="Markup" FontSize="11" Padding="6,2"
-                                                SemanticProperties.Description="{Binding FileName, StringFormat='Mark up {0}'}"
+                                                SemanticProperties.Description="{Binding AccessibleName, StringFormat='Mark up {0}'}"
                                                 IsVisible="{Binding CanAnnotate}"
                                                 Clicked="OnAnnotateMediaItem" />
                                         <Button Grid.Column="2" Text="Note" FontSize="11" Padding="6,2"
-                                                SemanticProperties.Description="{Binding FileName, StringFormat='Edit note for {0}'}"
+                                                SemanticProperties.Description="{Binding AccessibleName, StringFormat='Edit note for {0}'}"
                                                 Clicked="OnEditMediaCaption" />
                                         <Button Grid.Column="3" Text="×" FontSize="11" Padding="6,2"
-                                                SemanticProperties.Description="{Binding FileName, StringFormat='Remove {0}'}"
+                                                SemanticProperties.Description="{Binding AccessibleName, StringFormat='Remove {0}'}"
                                                 Clicked="OnRemoveMediaItem" />
                                     </Grid>
                                 </Border>

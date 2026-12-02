@@ -103,7 +103,7 @@ def logcat(device):
 
 
 def mark_up_warmup_photo(device):
-    tap(device, ["Markup"], scroll=True)
+    tap(device, ["Mark up Photo 1", "Markup"], scroll=True)
     left, top, right, bottom = device.bounds(control(device, ["PhotoAnnotationCanvas"], PACKAGE))
     width, height = right - left, bottom - top
     device.shell("input", "swipe", str(left + width // 4), str(top + height // 4),

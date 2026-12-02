@@ -211,7 +211,7 @@ public sealed class FieldViewModel : ObservableObject
         {
             if (MediaItemsAreStale())
             {
-                _mediaItems = State.Media.Select(a => new MediaAttachmentItemViewModel(a)).ToList();
+                _mediaItems = State.Media.Select((attachment, index) => new MediaAttachmentItemViewModel(attachment, index + 1)).ToList();
             }
 
             return _mediaItems!;

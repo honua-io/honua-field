@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import runpy
 import unittest
+import xml.etree.ElementTree as ET
 
 driver = runpy.run_path(str(Path(__file__).with_name("measure-native-form-focus.py")))
 
@@ -16,6 +17,20 @@ def measure(*events):
 
 
 class FocusTests(unittest.TestCase):
+    def test_second_photo_removal_requires_the_original_marked_photo_and_single_item(self):
+        def tree(count, summary, package=driver["PACKAGE"]):
+            root = ET.Element("hierarchy")
+            for text in (f"{count} attached", summary):
+                ET.SubElement(root, "node", {"package": package, "text": text})
+            return root
+
+        retained = driver["remaining_marked_photo"]
+        summary = "Photo · 1600×1200 · 1 markup"
+        self.assertEqual(summary, retained(tree(1, summary)))
+        self.assertIsNone(retained(tree(2, summary)))
+        self.assertIsNone(retained(tree(1, "Photo · 1600×1200")))
+        self.assertIsNone(retained(tree(1, summary, "other.package")))
+
     def test_new_step_requires_fresh_focus_and_ignores_foreign_window(self):
         def last(*rows):
             return driver["focus_after"]("\n".join(json.dumps(row) for row in rows), "status")

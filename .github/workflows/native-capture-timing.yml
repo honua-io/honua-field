@@ -11,6 +11,7 @@ on:
           - camera
           - talkback
           - talkback-submit
+          - talkback-photos
   pull_request:
     paths:
       - .github/workflows/native-capture-timing.yml

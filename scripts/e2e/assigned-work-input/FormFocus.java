@@ -41,7 +41,7 @@ public final class FormFocus extends Instrumentation {
             }
             ui.setOnAccessibilityEventListener(this::observe);
             Log.i(TAG, "{\"observerReady\":true}");
-            long deadline = SystemClock.elapsedRealtime() + 90_000;
+            long deadline = SystemClock.elapsedRealtime() + 240_000;
             String completionFile = "/data/local/tmp/honua-form-focus-done";
             boolean done = false;
             while (SystemClock.elapsedRealtime() < deadline && !done) {
@@ -71,6 +71,7 @@ public final class FormFocus extends Instrumentation {
     private void observe(AccessibilityEvent event) {
         int type = event.getEventType();
         if (type != AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED
+            && type != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
             && type != AccessibilityEvent.TYPE_ANNOUNCEMENT
             && type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         try {
@@ -81,6 +82,7 @@ public final class FormFocus extends Instrumentation {
             if (fieldPackage.contentEquals(event.getPackageName() == null ? "" : event.getPackageName())) {
                 AccessibilityNodeInfo node = event.getSource();
                 if (node != null) {
+                    row.put("enabled", node.isEnabled());
                     row.put("class", node.getClassName());
                     row.put("id", node.getViewIdResourceName());
                     row.put("text", node.getText());

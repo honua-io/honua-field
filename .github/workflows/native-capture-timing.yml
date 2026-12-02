@@ -10,6 +10,7 @@ on:
         options:
           - camera
           - talkback
+          - talkback-submit
   pull_request:
     paths:
       - .github/workflows/native-capture-timing.yml
@@ -62,7 +63,7 @@ jobs:
           git rev-parse HEAD > "$RUNNER_TEMP/capture-timing/source-revision.txt"
           sudo chmod a+rw /dev/kvm
       - name: Build gesture observer
-        if: inputs.measurement == 'talkback'
+        if: startsWith(inputs.measurement, 'talkback')
         run: bash scripts/e2e/assigned-work-input/build.sh "$RUNNER_TEMP/focus-input"
       - name: Exercise installed Field on a fresh emulator
         env:
@@ -71,7 +72,7 @@ jobs:
         with:
           emulator-build: 16970787 # 37.3.10.0
           api-level: 33
-          target: ${{ inputs.measurement == 'talkback' && 'google_apis_playstore' || 'google_apis' }}
+          target: ${{ startsWith(inputs.measurement, 'talkback') && 'google_apis_playstore' || 'google_apis' }}
           arch: x86_64
           profile: pixel_2
           disable-animations: true
@@ -83,5 +84,5 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ${{ inputs.measurement == 'talkback' && 'native-form-talkback' || 'native-camera-timing' }}
+          name: ${{ startsWith(inputs.measurement, 'talkback') && 'native-form-talkback' || 'native-camera-timing' }}
           path: ${{ runner.temp }}/capture-timing

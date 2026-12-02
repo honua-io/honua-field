@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import runpy
 import shlex
+import subprocess
 import time
 
 capture = runpy.run_path(str(Path(__file__).with_name("measure-native-capture.py")))
@@ -15,6 +16,8 @@ Android, PACKAGE, tap = (capture[key] for key in ("Android", "PACKAGE", "tap"))
 TALKBACK = "com.google.android.marvin.talkback"
 SERVICE = TALKBACK + "/.TalkBackService"
 INPUT = "io.honua.fixtureinput"
+TAG = "HonuaFormFocus"
+OUTBOX = "Outbox 1 · Conflicts 0 · Sent 0 · Failed 0"
 FIELDS = {"site_name": "Site name", "status": "Status"}
 
 
@@ -65,48 +68,164 @@ def touch_axes(state):
     raise RuntimeError("Cannot determine the emulator touchscreen coordinate range")
 
 
+def send_touch(device, *events):
+    output = device.adb("emu", "event", "send", *events, "0:0:0").decode().splitlines()
+    if "OK" not in output:
+        raise RuntimeError("Emulator rejected a touch frame: " + " ".join(output))
+
+
 def right_swipe(device, axes, index):
-    def send(*events):
-        output = device.adb("emu", "event", "send", *events, "0:0:0").decode().splitlines()
-        if "OK" not in output:
-            raise RuntimeError("Emulator rejected a touch frame: " + " ".join(output))
 
     (xmin, xmax), (ymin, ymax) = axes
     start = xmin + (xmax - xmin) // 4
     distance = (xmax - xmin) // 2
     y = (ymin + ymax) // 2
-    send("3:47:0", f"3:57:{index}", f"3:53:{start}", f"3:54:{y}", "3:58:80", "1:330:1")
+    send_touch(device, "3:47:0", f"3:57:{index}", f"3:53:{start}", f"3:54:{y}", "3:58:80", "1:330:1")
     try:
         for step in range(1, 6):
             time.sleep(0.018)
-            send(f"3:53:{start + distance * step // 5}")
+            send_touch(device, f"3:53:{start + distance * step // 5}")
     finally:
-        send("3:57:-1", "1:330:0")
+        send_touch(device, "3:57:-1", "1:330:0")
 
 
-def observe_gestures(device, directory):
+def activate_focus(device, axes):
+    x, y = ((lo + hi) // 2 for lo, hi in axes)
+    for track in (501, 502):
+        send_touch(device, "3:47:0", f"3:57:{track}", f"3:53:{x}", f"3:54:{y}", "3:58:80", "1:330:1")
+        time.sleep(0.035)
+        send_touch(device, "3:57:-1", "1:330:0")
+        if track == 501:
+            time.sleep(0.08)
+
+
+def events(device):
+    return device.shell("logcat", "-d", "-v", "raw", "-s", TAG + ":I")
+
+
+def mark(device, **value):
+    device.shell("log", "-t", TAG, shlex.quote(json.dumps(value, separators=(",", ":"))))
+
+
+def focus_after(lines, step):
+    latest = None
+    active = False
+    for line in lines.splitlines():
+        if not line.startswith("{"):
+            continue
+        row = json.loads(line)
+        if "step" in row:
+            active = row["step"] == step
+            latest = None
+        if active and row.get("type") == "TYPE_VIEW_ACCESSIBILITY_FOCUSED":
+            latest = row
+    return latest if latest and latest.get("package") == PACKAGE else {}
+
+
+def submit_with_talkback(device, axes, report):
+    sequence = report["submissionFocus"] = []
+    count = 0
+
+    def seek(step, matches, limit=40):
+        nonlocal count
+        for attempt in range(limit + 1):
+            node = focus_after(events(device), step)
+            if node and matches(node):
+                sequence.append({"step": step, "afterSwipe": count, "node": node})
+                return node
+            if attempt < limit:
+                count += 1
+                mark(device, swipe=count)
+                right_swipe(device, axes, count)
+                time.sleep(0.55)
+        raise RuntimeError(f"TalkBack did not focus {step} after {limit} gestures")
+
+    def named(name):
+        return lambda row: name in (row.get("text"), row.get("description"))
+
+    def field(name):
+        return lambda row: row.get("id", "").endswith("/" + name)
+
+    mark(device, step="site name")
+    seek("site name", field("site_name"))
+    activate_focus(device, axes)
+    value = "CrewTalkBack"
+    time.sleep(0.7)
+    device.shell("input", "text", value)
+    for _ in range(12):
+        rows = [json.loads(line) for line in events(device).splitlines() if line.startswith("{")]
+        if any(row.get("type") == "TYPE_VIEW_TEXT_CHANGED" and row.get("package") == PACKAGE
+               and field("site_name")(row) and row.get("text") == value for row in rows):
+            break
+        time.sleep(0.25)
+    else:
+        raise RuntimeError("No native text change on the focused Site name input")
+    report["enteredSiteName"] = value
+    mark(device, step="status")
+    if re.search(r"m(?:InputShown|IsInputViewShown)=true", device.shell("dumpsys", "input_method")):
+        device.shell("input", "keyevent", "4")
+        time.sleep(0.6)
+    seek("status", field("status"))
+    mark(device, step="New option")
+    activate_focus(device, axes)
+    time.sleep(0.8)
+    seek("New option", named("New"), 10)
+    mark(device, step="Submit")
+    activate_focus(device, axes)
+    time.sleep(0.8)
+    seek("Submit", lambda row: named("Submit")(row) and row.get("enabled") is True)
+    mark(device, step="Sync")
+    activate_focus(device, axes)
+    time.sleep(1)
+    seek("Sync", named("Sync"))
+    mark(device, step="saved Outbox")
+    activate_focus(device, axes)
+    time.sleep(1)
+    seek("saved Outbox", named(OUTBOX))
+
+
+def verify_restart(device):
+    def one_record(root):
+        ids = capture["visible_outbox_ids"](root, OUTBOX)
+        return next(iter(ids)) if len(ids) == 1 else None
+
+    before = device.screen(one_record, "one submitted Outbox record")
+    device.shell("am", "force-stop", PACKAGE)
+    if device.shell("pidof " + PACKAGE + " || true"):
+        raise RuntimeError("Field survived the process stop")
+    device.launch()
+    tap(device, ["Sync"])
+    after = device.screen(one_record, "one Outbox record after relaunch")
+    if after != before:
+        raise RuntimeError("Submitted Outbox record changed after relaunch")
+    return after
+
+
+def observe_gestures(device, directory, exercise, report):
     state = device.shell("getevent", "-lp")
     (directory / "input-devices.txt").write_text(state)
     axes = touch_axes(state)
     done = "/data/local/tmp/honua-form-focus-done"
     device.shell("rm", "-f", done)
-    tag = "HonuaFormFocus"
+    observer_args = [*device.command, "shell", "am", "instrument", "-w", "-e", "field", PACKAGE, INPUT + "/.FormFocus"]
     with ThreadPoolExecutor(max_workers=1) as executor:
-        observer = executor.submit(device.shell, "am", "instrument", "-w", "-e", "field", PACKAGE, INPUT + "/.FormFocus")
+        observer = executor.submit(subprocess.check_output, observer_args, text=True, timeout=265)
         try:
             for _ in range(35):
                 if observer.done():
                     raise RuntimeError("Focus observer exited before setup: " + observer.result())
-                if '{"observerReady":true}' in device.shell("logcat", "-d", "-v", "raw", "-s", tag + ":I"):
+                if '{"observerReady":true}' in events(device):
                     break
                 time.sleep(0.4)
             else:
                 raise RuntimeError("Timed out waiting for the focus observer")
-            for index in range(1, 37):
-                marker = json.dumps({"swipe": index}, separators=(",", ":"))
-                device.shell("log", "-t", tag, shlex.quote(marker))
-                right_swipe(device, axes, index)
-                time.sleep(0.5)
+            if exercise:
+                submit_with_talkback(device, axes, report)
+            else:
+                for index in range(1, 37):
+                    mark(device, swipe=index)
+                    right_swipe(device, axes, index)
+                    time.sleep(0.5)
         finally:
             device.shell("touch", done)
         return observer.result()
@@ -119,7 +238,7 @@ def restore(device, key, previous):
         device.shell("settings", "put", "secure", key, previous)
 
 
-def run(device, apk, helper, directory):
+def run(device, apk, helper, directory, exercise=False):
     if device.shell("getprop", "ro.kernel.qemu") != "1":
         raise RuntimeError("Use a dedicated emulator")
     for package in (PACKAGE, INPUT):
@@ -163,22 +282,27 @@ def run(device, apk, helper, directory):
         device.shell("am", "start", "--activity-reorder-to-front", "-n", launcher)
         time.sleep(2)
         (directory / "window-before.txt").write_text(device.shell("dumpsys", "window", "displays"))
-        result = observe_gestures(device, directory)
+        result = observe_gestures(device, directory, exercise, report)
         (directory / "instrument.txt").write_text(result)
-        lines = device.shell("logcat", "-d", "-v", "raw", "-s", "HonuaFormFocus:I")
-        (directory / "events.jsonl").write_text("\n".join(s for s in lines.splitlines() if s.startswith("{")) + "\n")
-        report.update(summarize(lines))
-        if "INSTRUMENTATION_CODE: -1" not in result or report["observedSwipes"] != 36:
+        report.update(summarize(events(device)))
+        if "INSTRUMENTATION_CODE: -1" not in result or (not exercise and report["observedSwipes"] != 36):
             raise RuntimeError("TalkBack focus observation did not complete: " + result)
         if report["missingInputs"]:
             raise RuntimeError("No labelled TalkBack input focus for " + ", ".join(report["missingInputs"]))
         if report["missingRequirement"]:
             raise RuntimeError("Required state is missing from TalkBack focus for " + ", ".join(report["missingRequirement"]))
+        if exercise:
+            for key, value in previous.items():
+                restore(device, key, value)
+            report["restoredRecordId"] = verify_restart(device)
     except Exception as error:
         report["error"] = str(error)
         raise
     finally:
         try:
+            lines = events(device)
+            (directory / "events.jsonl").write_text("\n".join(s for s in lines.splitlines() if s.startswith("{")) + "\n")
+            report.update(summarize(lines))
             (directory / "focus.json").write_text(json.dumps(report, indent=2) + "\n")
             (directory / "focus.png").write_bytes(device.adb("exec-out", "screencap", "-p"))
             (directory / "window-after.txt").write_text(device.shell("dumpsys", "window", "displays"))
@@ -194,5 +318,6 @@ if __name__ == "__main__":
     parser.add_argument("--apk", type=Path, required=True)
     parser.add_argument("--input-apk", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--exercise-submit", action="store_true")
     args = parser.parse_args()
-    run(Android(args.adb, args.serial), args.apk, args.input_apk, args.output)
+    run(Android(args.adb, args.serial), args.apk, args.input_apk, args.output, args.exercise_submit)

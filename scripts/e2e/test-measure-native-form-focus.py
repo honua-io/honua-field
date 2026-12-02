@@ -16,6 +16,17 @@ def measure(*events):
 
 
 class FocusTests(unittest.TestCase):
+    def test_new_step_requires_fresh_focus_and_ignores_foreign_window(self):
+        def last(*rows):
+            return driver["focus_after"]("\n".join(json.dumps(row) for row in rows), "status")
+
+        start = {"step": "status"}
+        node = focus("status")
+        self.assertEqual({}, last(node, start))
+        self.assertEqual(node, last(start, node, {"swipe": 2}))
+        self.assertEqual({}, last(start, node, focus("system", package="android")))
+        self.assertEqual({}, last(start, node, {"step": "Submit"}))
+
     def test_reads_touchscreen_axes_without_using_mouse_range(self):
         listing = """add device 1: /dev/input/event1
   name: mouse

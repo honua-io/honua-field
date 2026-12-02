@@ -4,8 +4,9 @@ set -euo pipefail
 umask 077
 receipts="$RUNNER_TEMP/two-client-replica"
 mkdir -p "$receipts"
+sdk_version=$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("Directory.Packages.props").findtext(".//HonuaSdkDotNetTrainVersion", "").strip())')
 jq -n --arg field "$(git rev-parse HEAD)" \
-    --arg server "$(git -C server-candidate rev-parse HEAD)" --arg version "$SDK_VERSION" \
+    --arg server "$(git -C server-candidate rev-parse HEAD)" --arg version "$sdk_version" \
     '{field:$field,sdkSource:"nuget.org",server:$server,sdkVersion:$version}' > "$receipts/provenance.json"
 
 source scripts/e2e/fixtures/android-oidc-server.sh

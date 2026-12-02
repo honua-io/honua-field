@@ -49,7 +49,8 @@ assertions:
 
 ## CI
 
-The `mutation-test` job in `.github/workflows/ci.yml` runs Stryker on every PR.
+The `mutation-test` job in `.github/workflows/mutation-test.yml` runs Stryker
+nightly (08:00 UTC) and on manual `workflow_dispatch` rather than on every PR.
 It is **non-blocking** (`continue-on-error: true`): it informs reviewers of the
-assertion strength without gating the merge, because a portion of the surviving
-mutants are equivalent and a hard gate would flap.
+assertion strength without saturating PR runners or gating merges, because a
+portion of the surviving mutants are equivalent and a hard gate would flap.

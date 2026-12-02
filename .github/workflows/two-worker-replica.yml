@@ -28,8 +28,6 @@ jobs:
   two-clients:
     runs-on: ubuntu-latest
     timeout-minutes: 95
-    env:
-      SDK_VERSION: 6.3.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -54,7 +52,7 @@ jobs:
         run: |
           project=src/Honua.Field.App/Honua.Field.App.csproj
           dotnet workload install maui-android
-          opts=(-p:FieldReplicaSdkVersion="$SDK_VERSION" -p:RestoreLockedMode=false -p:RuntimeIdentifier=android-x64)
+          opts=(-p:RuntimeIdentifier=android-x64)
           dotnet build "$project" -f net11.0-android -t:InstallAndroidDependencies \
             -p:AcceptAndroidSDKLicenses=True "${opts[@]}"
           dotnet build "$project" -f net11.0-android -c Debug -t:SignAndroidPackage \

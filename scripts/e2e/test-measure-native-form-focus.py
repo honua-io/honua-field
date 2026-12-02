@@ -1,0 +1,40 @@
+import json
+from pathlib import Path
+import runpy
+import unittest
+
+driver = runpy.run_path(str(Path(__file__).with_name("measure-native-form-focus.py")))
+
+
+def focus(field, **overrides):
+    return {"type": "TYPE_VIEW_ACCESSIBILITY_FOCUSED", "package": driver["PACKAGE"],
+            "id": "io.honua.collect:id/" + field, "class": "android.widget.EditText", **overrides}
+
+
+def measure(*events):
+    return driver["summarize"]("\n".join(json.dumps(event) for event in events))
+
+
+class FocusTests(unittest.TestCase):
+    def test_inputs_receive_native_focus_with_labels(self):
+        result = measure({"swipe": 1}, focus("site_name", label="Site name"), {"swipe": 2},
+                         focus("status", **{"hint": "Status (required)", "class": "android.widget.Spinner"}))
+        self.assertEqual([], result["missingInputs"])
+        self.assertEqual([1, 2], [e["afterSwipe"] for e in result["fieldFocusEvents"]])
+
+    def test_static_labels_and_user_values_do_not_prove_labelled_editor_focus(self):
+        result = measure({"swipe": 1}, focus("site_name", text="Site name", eventText="[Site name]"),
+                         focus("status", **{"class": "android.widget.TextView", "description": "Status"}))
+        self.assertEqual(["site_name", "status"], result["missingInputs"])
+
+    def test_requires_swipe_field_package_focus_and_correct_identity(self):
+        result = measure(focus("site_name", label="Site name"), {"swipe": 1},
+                         focus("status", package="android", label="Status"),
+                         focus("status", type="TYPE_VIEW_FOCUSED", label="Status"),
+                         focus("unrelated", label="Site name"))
+        self.assertEqual(["site_name", "status"], result["missingInputs"])
+        self.assertEqual(1, len(result["fieldFocusEvents"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

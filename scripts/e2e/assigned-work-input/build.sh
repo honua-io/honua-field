@@ -10,8 +10,8 @@ sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK required}}
 platform=$(find "$sdk/platforms" -name android.jar | sort -V | tail -1)
 tools=$(find "$sdk/build-tools" -name apksigner | sort -V | tail -1)
 tools=${tools%/apksigner}
-javac --release 11 -cp "$platform" -d "$out/classes" "$source_dir/FixtureInput.java"
-"$tools/d8" --lib "$platform" --min-api 26 --output "$out" "$out/classes/io/honua/fixtureinput/FixtureInput.class"
+javac --release 11 -cp "$platform" -d "$out/classes" "$source_dir"/*.java
+"$tools/d8" --lib "$platform" --min-api 26 --output "$out" "$out/classes/io/honua/fixtureinput/"*.class
 "$tools/aapt" package -f -M "$source_dir/AndroidManifest.xml" -I "$platform" -F "$out/unsigned.apk"
 (cd "$out" && "$tools/aapt" add unsigned.apk classes.dex >/dev/null)
 keytool -genkeypair -keystore "$out/helper.jks" -storepass android -keypass android \

@@ -273,19 +273,21 @@ public static class MauiProgram
 				return handler;
 			});
 
+		HttpClientHandler CreateScopedRestHandler()
+		{
+			var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
+			if (pinningCallback is not null)
+			{
+				handler.ServerCertificateCustomValidationCallback =
+					(request, certificate, chain, errors) => pinningCallback(request, certificate, chain, errors);
+			}
+
+			return handler;
+		}
+
 		const string assignedWorkHttpClient = "honua-assigned-work";
 		builder.Services.AddHttpClient(assignedWorkHttpClient, client => client.Timeout = ServerRequestTimeout)
-			.ConfigurePrimaryHttpMessageHandler(() =>
-			{
-				var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
-				if (pinningCallback is not null)
-				{
-					handler.ServerCertificateCustomValidationCallback =
-						(request, certificate, chain, errors) => pinningCallback(request, certificate, chain, errors);
-				}
-
-				return handler;
-			});
+			.ConfigurePrimaryHttpMessageHandler(CreateScopedRestHandler);
 		builder.Services.AddSingleton(sp => new AssignedWorkPilot(
 			sp.GetRequiredService<IAuthSessionStore>(),
 			sp.GetRequiredService<AuthSessionManager>(),
@@ -310,17 +312,7 @@ public static class MauiProgram
 
 		// The signed attachment URL authorizes the download without Field credentials.
 		builder.Services.AddHttpClient(FeatureAttachmentDownloadHttpClient, client => client.Timeout = ServerRequestTimeout)
-			.ConfigurePrimaryHttpMessageHandler(() =>
-			{
-				var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
-				if (pinningCallback is not null)
-				{
-					handler.ServerCertificateCustomValidationCallback =
-						(request, certificate, chain, errors) => pinningCallback(request, certificate, chain, errors);
-				}
-
-				return handler;
-			});
+			.ConfigurePrimaryHttpMessageHandler(CreateScopedRestHandler);
 
 		// Ordinary phone feature operations use the authenticated native Honua pipeline.
 		builder.Services.AddSingleton<Func<OrdinaryReplayRequest, GeoServicesFeatureSync>>(sp => binding =>
@@ -340,6 +332,10 @@ public static class MauiProgram
 		builder.Services.AddSingleton<Func<Task<SqliteSelectiveSyncStore>>>(_ => async () =>
 			new SqliteSelectiveSyncStore(dbPath, await databaseKey.GetOrCreateAsync().ConfigureAwait(false)));
 		builder.Services.AddSingleton<OrdinaryRecordReplay>();
+		const string replicaHttpClient = "honua-replica";
+		builder.Services.AddHttpClient(replicaHttpClient)
+			.AddHttpMessageHandler<AuthHeaderHandler>()
+			.ConfigurePrimaryHttpMessageHandler(CreateScopedRestHandler);
 		builder.Services.AddSingleton<Func<OrdinaryReplayScope, Task<ReplicaSiteWorkspace>>>(sp => async scope =>
 		{
 			var replay = sp.GetRequiredService<OrdinaryRecordReplay>();
@@ -348,7 +344,7 @@ public static class MauiProgram
 			{
 				var binding = new OrdinaryReplayRequest(scope.Principal, scope.Target.BaseUrl, Matches)
 				{ RequiresWorkerSession = true, BeforeReplicaUpload = beforePost };
-				var handler = sp.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(GrpcHttpClient);
+				var handler = sp.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(replicaHttpClient);
 				return new HttpClient(binding.Bind(handler))
 				{
 					BaseAddress = new Uri(scope.Target.BaseUrl.TrimEnd('/') + "/"),

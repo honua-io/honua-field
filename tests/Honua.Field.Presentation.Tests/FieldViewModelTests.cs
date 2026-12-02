@@ -106,6 +106,7 @@ public class FieldViewModelTests
         Assert.Equal("Name", name.Label);
         Assert.Equal("Your full name", name.HelpText);
         Assert.True(name.IsRequired);
+        Assert.Equal("Name (required). Your full name", name.InputPrompt);
         Assert.Equal(CaptureWidgetKind.Text, name.Widget);
     }
 
@@ -303,6 +304,22 @@ public class FieldViewModelTests
         Assert.Contains("1 markup", item.SummaryLine);
         Assert.Contains("GPS 21.31000, -157.81000", item.SummaryLine);
         Assert.Contains("\"Front gate\"", item.SummaryLine);
+    }
+
+    [Fact]
+    public void Photo_action_names_follow_captions_and_current_attachment_order()
+    {
+        var photo = Field(NewPage(), "photo");
+        var first = CapturePhoto(photo);
+        var second = photo.CaptureMedia("/tmp/second.png");
+
+        Assert.Equal(["Photo 1, Front gate", "Photo 2"], photo.MediaItems.Select(item => item.AccessibleName));
+        photo.UpdateMediaCaption(second.AttachmentId, "East gate");
+        Assert.Equal("Photo 2, East gate", photo.MediaItems[1].AccessibleName);
+        photo.RemoveMedia(first.AttachmentId);
+        var retained = Assert.Single(photo.MediaItems);
+        Assert.Equal(second.AttachmentId, retained.AttachmentId);
+        Assert.Equal("Photo 1, East gate", retained.AccessibleName);
     }
 
     [Fact]

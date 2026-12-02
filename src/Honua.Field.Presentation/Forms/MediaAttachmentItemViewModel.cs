@@ -19,8 +19,15 @@ public sealed class MediaAttachmentItemViewModel
     /// <summary>Creates a view-model item from a captured attachment.</summary>
     /// <param name="attachment">The captured media attachment.</param>
     public MediaAttachmentItemViewModel(CapturedMediaAttachment attachment)
+        : this(attachment, 1)
+    {
+    }
+
+    /// <summary>Creates a presentation item at its one-based position within the field.</summary>
+    public MediaAttachmentItemViewModel(CapturedMediaAttachment attachment, int position)
     {
         ArgumentNullException.ThrowIfNull(attachment);
+        ArgumentOutOfRangeException.ThrowIfLessThan(position, 1);
 
         Attachment = attachment;
         Metadata = MediaCaptureMetadata.From(attachment);
@@ -31,6 +38,8 @@ public sealed class MediaAttachmentItemViewModel
         DimensionsSummary = Metadata is { WidthPixels: > 0, HeightPixels: > 0 }
             ? string.Format(CultureInfo.InvariantCulture, "{0}×{1}", Metadata.WidthPixels.Value, Metadata.HeightPixels.Value)
             : null;
+        var name = $"{MediaType} {position}";
+        AccessibleName = string.IsNullOrWhiteSpace(Caption) ? name : $"{name}, {Caption}";
         SummaryLine = BuildSummaryLine();
     }
 
@@ -54,6 +63,9 @@ public sealed class MediaAttachmentItemViewModel
 
     /// <summary>SDK media type (Photo, Video, Audio, Signature, Sketch, File).</summary>
     public FieldMediaType MediaType => Attachment.MediaType;
+
+    /// <summary>Media type, position and optional caption used to identify this row's actions.</summary>
+    public string AccessibleName { get; }
 
     /// <summary>Optional MIME content type.</summary>
     public string? ContentType => Attachment.ContentType;

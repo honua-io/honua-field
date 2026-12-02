@@ -186,8 +186,8 @@ def public_readback(state, task, command, receipt, marker, captured):
     with urlopen(Request(ORIGIN + "/sharing/rest/generateToken", data), context=tls, timeout=30) as response:
         token = json.load(response)["token"]
 
-    def get(route):
-        request = Request(ORIGIN + route, headers={"Authorization": "Bearer " + token})
+    def get(route, headers=None):
+        request = Request(ORIGIN + route, headers={"Authorization": "Bearer " + token} if headers is None else headers)
         with urlopen(request, context=tls, timeout=30) as response:
             return response.read()
 
@@ -201,6 +201,11 @@ def public_readback(state, task, command, receipt, marker, captured):
             "Public task history did not contain exactly one completion for this command")
     require(command["answers"]["name"] == marker, "Offline form answer did not reach the completion")
     require(command["condition"] == 4, "Worker-selected asset condition differs")
+    if "signCode" in task:
+        seed = runpy.run_path(str(HERE / "fixtures/seed-assigned-work.py"))
+        actual = seed["county_signs"](lambda route, data, headers: json.loads(get(route, headers)))
+        require(actual == task["signs"] and actual[task["signCode"]]["assetId"] == stored["assetId"]
+                and task["serviceId"] == stored["serviceId"], "County sign, service or neighbor changed on public read")
     [attachment] = command["attachments"]
     photo = get(route + "/attachments/" + str(UUID(attachment)))
     require(photo == captured and len(photo) > 0, "Public attachment differs from the captured photo")

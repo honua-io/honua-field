@@ -23,8 +23,6 @@
     <HonuaMobileVersion>0.1.0-alpha.3</HonuaMobileVersion>
     <GeospatialGrpcVersion>1.6.0</GeospatialGrpcVersion>
     <HonuaSdkDotNetTrainVersion Condition="'$(FieldAssignedSdkVersion)' != '' and '$(FieldAssignedMobileVersion)' != ''">6.2.0</HonuaSdkDotNetTrainVersion>
-    <HonuaMobileVersion Condition="'$(FieldAssignedSdkVersion)' != '' and '$(FieldAssignedMobileVersion)' != ''">0.1.0-alpha.3</HonuaMobileVersion>
-    <GeospatialGrpcVersion Condition="'$(FieldAssignedSdkVersion)' != '' and '$(FieldAssignedMobileVersion)' != ''">1.6.0</GeospatialGrpcVersion>
     <MauiVersion>11.0.10</MauiVersion>
   </PropertyGroup>
 

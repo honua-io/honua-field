@@ -18,6 +18,9 @@ gate = runpy.run_path(str(Path(__file__).with_name("check-download-scope.py")))
 Android, PACKAGE, check = gate["Android"], gate["PACKAGE"], gate["check"]
 SITE, LAYER = 6891001, 68910
 SERVICE = "mobile_offline_demo"
+SEED_NAME = "Pump Station Alpha"
+SITE_QUERY = (f"/rest/services/{SERVICE}/FeatureServer/{LAYER}/query?where=objectid%3D{SITE}"
+              "&outFields=objectid,site_name&returnGeometry=false&f=json")
 
 
 auth_gate = runpy.run_path(str(Path(__file__).with_name("run-assigned-work-android.py")))
@@ -47,16 +50,28 @@ class Fixture:
 
 
 def read_site(fixture, headers):
-    route = (f"/rest/services/{SERVICE}/FeatureServer/{LAYER}/query?where=objectid%3D{SITE}"
-             "&outFields=objectid,site_name&returnGeometry=false&f=json")
-    features = fixture.call(route, headers)["features"]
+    features = fixture.call(SITE_QUERY, headers)["features"]
     check(len(features) == 1 and features[0]["attributes"]["objectid"] == SITE, "Ordinary query did not return the seeded site")
     return features[0]["attributes"]["site_name"]
+
+
+def require_private_site(fixture):
+    try:
+        body = fixture.call(SITE_QUERY, {})
+    except RuntimeError as error:
+        if isinstance(error.__cause__, HTTPError) and error.__cause__.code in (401, 403):
+            return
+        raise
+    check(body.get("error", {}).get("code") in (401, 403, 499),
+          "The fixture must require authentication for independent feature reads")
 
 
 def verify_replica_access(fixture, headers):
     route = f"/rest/services/{SERVICE}/FeatureServer"
     headers = headers | {"Content-Type": "application/x-www-form-urlencoded"}
+    metadata = fixture.call(f"{route}/{LAYER}?f=json", headers)
+    check(str(metadata.get("objectIdField", "")).lower() == "objectid",
+          "The layer does not publish the seeded object ID field")
     fields = {
         "f": "json", "replicaName": f"preflight-{uuid.uuid4().hex}", "syncModel": "perReplica",
         "layers": str(LAYER),
@@ -169,7 +184,11 @@ def adjudicate(fixture, operator, replica, conflict, names):
     resolved = fixture.call(path + "/resolve", headers, json.dumps({"action": "acceptClient"}).encode())["data"]
     check(resolved["committedNewServerState"] is True and resolved["conflict"]["status"] == "resolved",
           "Resolution did not commit the held edit")
-    return {"before": detail["status"], "after": resolved["conflict"]["status"],
+    stored = fixture.call(path, headers)["data"]
+    check(stored["conflictId"] == conflict and stored["replicaId"] == replica
+          and stored["status"] == "resolved" and stored["resolutionAction"] == "acceptClient",
+          "Operator could not read back the saved resolution for the held conflict")
+    return {"before": detail["status"], "after": stored["status"], "action": stored["resolutionAction"],
             "clientName": names[1], "serverName": names[0], "committed": True, "effect": resolved["effect"]}
 
 
@@ -194,7 +213,9 @@ def run(args, report):
         check(not device.adb("reverse", "--list").strip(), "Use emulators without existing reverse routes")
     check(len(set(boot_ids)) == 2, "Select independently booted Android devices")
     report["bootIds"] = boot_ids
-    report["initial"] = initial = read_site(fixture, workers[0])
+    initial = read_site(fixture, workers[0])
+    check(initial == SEED_NAME, "The fixture did not start with the seeded value")
+    report["initial"] = initial
     names = [f"Worker{letter}{uuid.uuid4().hex[:8]}" for letter in ("A", "B")]
     ports = (args.port,)
     owned = []
@@ -232,7 +253,7 @@ def run(args, report):
             value(device, "ReplicaStatus", state)
             gate["snapshot"](device, args.artifacts, f"worker-{i+1}-upload")
             name = read_site(fixture, workers[1-i])
-            check(name == names[0], f"Unexpected active server state after upload {i+1}: {name}")
+            check(name == names[0], f"Unexpected active server state after upload {i+1}")
             report[f"upload{i+1}"] = {"status": state, "independentRead": name}
             print(f"Worker {i+1}: {state}", flush=True)
         held = value(devices[1], "ReplicaConflictId")
@@ -242,8 +263,17 @@ def run(args, report):
         value(devices[1], "ReplicaConflictId", held)
         report["conflictIdAfterRestart"] = held
         report["operator"] = adjudicate(fixture, operator, baselines[1]["replica"], held, names)
-        report["independentResolvedRead"] = read_site(fixture, workers[0])
-        check(report["independentResolvedRead"] == names[1], "Ordinary query did not return the adjudicated value")
+        final = read_site(fixture, workers[0])
+        check(final == names[1], "Ordinary query did not return the adjudicated value")
+        report["independentResolvedRead"] = final
+    except Exception:
+        for index, device in enumerate(owned, 1):
+            log = device.adb("logcat", "-d", "-v", "raw", "-s", "FieldReplica:W", "*:S").decode(errors="replace")
+            report[f"worker{index}Errors"] = [
+                line for line in log.splitlines()
+                if re.fullmatch(r"operation-error [\w.`+<>= ]{1,1200}", line)
+            ][-5:]
+        raise
     finally:
         for device in owned:
             for port in ports:

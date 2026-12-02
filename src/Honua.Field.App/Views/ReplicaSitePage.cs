@@ -137,6 +137,14 @@ internal sealed class ReplicaSitePage : ContentPage
         }
         catch (Exception ex)
         {
+#if ANDROID
+            // Retain error types and method names while keeping worker data out of device logs.
+            var frames = System.Text.RegularExpressions.Regex.Matches(ex.StackTrace ?? "", @"(?m)^\s*at ([\w.`+<>]+)\s*\(")
+                .Select(match => match.Groups[1].Value).Take(8);
+            var status = ex is HttpRequestException { StatusCode: { } httpStatus } ? (int)httpStatus : 0;
+            global::Android.Util.Log.Warn("FieldReplica",
+                $"operation-error {ex.GetType().Name} {ex.InnerException?.GetType().Name} http={status} {string.Join(" ", frames)}");
+#endif
             if (lifetime == _lifetime)
             {
                 Display(null);

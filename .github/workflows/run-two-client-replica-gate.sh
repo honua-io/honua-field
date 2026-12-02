@@ -14,6 +14,14 @@ start_server "$offline_sync"
 db=(docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d honua)
 "${db[@]}" < scripts/e2e/fixtures/field-runtime-inspection.sql >/dev/null
 bash scripts/e2e/seed-feature-sync.sh server-candidate "$container" postgres honua >/dev/null
+# Exercise independent readback on an authenticated layer in this disposable fixture.
+"${db[@]}" -1 -f - >/dev/null <<'SQL'
+UPDATE honua.services SET metadata = jsonb_set(metadata, '{accessPolicy,allowAnonymous}', 'false')
+WHERE service_name = 'mobile_offline_demo';
+UPDATE honua.layers SET metadata = jsonb_set(metadata, '{accessPolicy,allowAnonymous}', 'false')
+WHERE layer_id = 68910;
+SELECT honua.seed_metadata_v2_compat_snapshot();
+SQL
 kill "$server_pid"
 wait "$server_pid" || true
 server_pid=
@@ -30,11 +38,12 @@ state = Path(sys.argv[1])
 credentials = runpy.run_path("scripts/e2e/fixtures/seed-assigned-work.py")["worker_credentials"]
 gate = runpy.run_path("scripts/e2e/check-two-client-replicas.py")
 fixture = gate["Fixture"](5191, state / "tls.crt")
+gate["require_private_site"](fixture)
 profiles = []
 for user in ("worker-a", "worker-b"):
     login = credentials(state, user, roles=("data-editor:mobile_offline_demo",))
     headers, profile = fixture.sign_in(login)
-    assert gate["read_site"](fixture, headers)
+    assert gate["read_site"](fixture, headers) == gate["SEED_NAME"]
     gate["verify_replica_access"](fixture, headers)
     (state / (user + ".json")).write_text(json.dumps(login))
     profiles.append(profile)
@@ -42,6 +51,7 @@ for identity in ("actorId", "personalActorId"):
     assert profiles[0][identity] != profiles[1][identity]
 (Path(sys.argv[2]) / "worker-preflight.json").write_text(json.dumps({
     "workers": [p["actorId"] for p in profiles], "scopedReplicaCreateReadUnregister": True,
+    "anonymousSiteReadDenied": True,
 }, indent=2) + "\n")
 PY
 bash scripts/e2e/assigned-work-input/build.sh "$state/input"

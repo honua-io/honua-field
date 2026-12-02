@@ -34,7 +34,9 @@ public sealed class LoginViewModel : ObservableObject
     private bool _isBusy;
     private string? _errorMessage;
     private readonly AuthSessionManager? _manager;
+    private const string SignOutRetryMessage = "Sign-out could not finish. Retry before handing over this device.";
     private bool _retrySignOut;
+    private bool RetryNeeded => _retrySignOut || _manager?.RequiresSignOutRetry == true;
     private AuthSession? _session;
 
     /// <summary>Creates the login view-model over a credential verifier.</summary>
@@ -99,10 +101,10 @@ public sealed class LoginViewModel : ObservableObject
     public bool CanShowSignIn => !CanShowSignOut;
 
     /// <summary>Shows sign-out while an account or a pending removal exists.</summary>
-    public bool CanShowSignOut => IsAuthenticated || _retrySignOut;
+    public bool CanShowSignOut => IsAuthenticated || RetryNeeded;
 
     /// <summary>The action available for the current sign-out state.</summary>
-    public string SignOutText => (_retrySignOut, IsBusy) switch
+    public string SignOutText => (RetryNeeded, IsBusy) switch
     {
         (true, true) => "Signing out…",
         (true, false) => "Retry sign out",
@@ -141,7 +143,18 @@ public sealed class LoginViewModel : ObservableObject
     /// <summary>Restores the securely persisted account when the screen opens.</summary>
     public async Task RestoreAsync()
     {
-        if (IsBusy || _retrySignOut || _manager is null)
+        if (IsBusy || _manager is null)
+        {
+            return;
+        }
+        if (_manager.RequiresSignOutRetry)
+        {
+            Session = null;
+            ErrorMessage = SignOutRetryMessage;
+            RefreshAccountControls();
+            return;
+        }
+        if (_retrySignOut)
         {
             return;
         }
@@ -278,7 +291,7 @@ public sealed class LoginViewModel : ObservableObject
         catch (Exception ex)
         {
             ErrorDetail = ex.GetType().Name;
-            ErrorMessage = "Sign-out could not finish. Retry before handing over this device.";
+            ErrorMessage = SignOutRetryMessage;
         }
         finally
         {

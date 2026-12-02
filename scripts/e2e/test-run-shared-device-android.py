@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Verify the signed-out screen and the identity checks used during a worker switch."""
+from email.message import Message
 from pathlib import Path
 import runpy
 from types import SimpleNamespace
@@ -11,6 +12,18 @@ gate = runpy.run_path(str(Path(__file__).with_name("run-shared-device-android.py
 
 
 class SharedDeviceTests(unittest.TestCase):
+    def test_observer_counts_all_supported_credentials_in_signed_out_window(self):
+        pilot = gate["pilot"]
+        path = pilot["DEPLOYMENT_PREFIX"] + pilot["TASKS_ROUTE"]
+        headers = Message()
+        self.assertFalse(pilot["carries_credentials"](path, headers))
+        self.assertTrue(pilot["carries_credentials"](pilot["DEPLOYMENT_PREFIX"] + pilot["TOKEN_ROUTE"], headers))
+        for name in ("authorization", "x-api-key"):
+            with self.subTest(name=name):
+                headers[name] = "fixture"
+                self.assertTrue(pilot["carries_credentials"](path, headers))
+                del headers[name]
+
     def test_sign_out_requires_two_empty_fields_and_enabled_sign_in(self):
         package = gate["PACKAGE"]
         screen = ElementTree.fromstring(f"""

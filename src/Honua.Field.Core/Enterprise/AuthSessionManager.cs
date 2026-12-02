@@ -76,6 +76,10 @@ public sealed class AuthSessionManager
     public event EventHandler? SessionExpired;
 
     private bool _allowPersistedRestore = true;
+    private volatile bool _requiresSignOutRetry;
+
+    /// <summary>Whether the previous account still needs to be removed from secure storage.</summary>
+    public bool RequiresSignOutRetry => _requiresSignOutRetry;
 
     private DateTimeOffset Now => _clock.GetUtcNow();
 
@@ -183,11 +187,17 @@ public sealed class AuthSessionManager
             _allowPersistedRestore = false;
             if (next is null)
             {
+                _requiresSignOutRetry = true;
                 _store.Set(null);
                 await _persistence.ClearAsync(cancellationToken).ConfigureAwait(false);
+                _requiresSignOutRetry = false;
             }
             else
             {
+                if (_requiresSignOutRetry)
+                {
+                    throw new InvalidOperationException("Finish signing out before switching accounts.");
+                }
                 await _persistence.SaveAsync(next, cancellationToken).ConfigureAwait(false);
                 _store.Set(next);
             }

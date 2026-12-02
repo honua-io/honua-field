@@ -49,6 +49,10 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def carries_credentials(path, headers):
+    return path == DEPLOYMENT_PREFIX + TOKEN_ROUTE or "Authorization" in headers or "X-API-Key" in headers
+
+
 def has_assignment(body, args):
     items = body.get("items", [])
     return (
@@ -140,13 +144,13 @@ class Observer:
                 path = urlsplit(self.path)
                 with observer.lock:
                     phase = observer.phase
-                    if "Authorization" in self.headers or path.path == DEPLOYMENT_PREFIX + TOKEN_ROUTE:
+                    if carries_credentials(path.path, self.headers):
                         observer.credential_requests += 1
                 if path.path not in {DEPLOYMENT_PREFIX + route for route in (PROFILE_ROUTE, TASKS_ROUTE, TOKEN_ROUTE)}:
                     self.send_error(404)
                     return
                 upstream_route = path.path.removeprefix(DEPLOYMENT_PREFIX)
-                headers = {name: self.headers[name] for name in ("Authorization", "Content-Type")
+                headers = {name: self.headers[name] for name in ("Authorization", "X-API-Key", "Content-Type")
                            if name in self.headers}
                 try:
                     size = int(self.headers.get("Content-Length", "0"))

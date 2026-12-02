@@ -27,6 +27,13 @@ class FocusTests(unittest.TestCase):
         self.assertEqual({}, last(start, node, focus("system", package="android")))
         self.assertEqual({}, last(start, node, {"step": "Submit"}))
 
+    def test_only_a_focused_pending_record_identifies_the_submission(self):
+        record = "bf0b3605e21b4c6f82df005e2b335f45"
+        identify = driver["pending_record_id"]
+        self.assertEqual(record, identify({"eventText": f"[{record}, Pending]"}))
+        for text in (f"[{record}, Sent]", "[Pending]", "[Outbox 1]", f"[{record}, Pending, Other]"):
+            self.assertIsNone(identify({"eventText": text}))
+
     def test_reads_touchscreen_axes_without_using_mouse_range(self):
         listing = """add device 1: /dev/input/event1
   name: mouse

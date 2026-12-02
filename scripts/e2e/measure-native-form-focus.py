@@ -122,6 +122,11 @@ def focus_after(lines, step):
     return latest if latest and latest.get("package") == PACKAGE else {}
 
 
+def pending_record_id(row):
+    match = re.fullmatch(r"\[([0-9a-f]{32}), Pending\]", row.get("eventText", ""))
+    return match.group(1) if match else None
+
+
 def submit_with_talkback(device, axes, report):
     sequence = report["submissionFocus"] = []
     count = 0
@@ -181,15 +186,18 @@ def submit_with_talkback(device, axes, report):
     mark(device, step="saved Outbox")
     activate_focus(device, axes)
     time.sleep(1)
-    seek("saved Outbox", named(OUTBOX))
+    pending = seek("saved Outbox", pending_record_id)
+    report["focusedPendingRecordId"] = pending_record_id(pending)
 
 
-def verify_restart(device):
+def verify_restart(device, focused_id):
     def one_record(root):
         ids = capture["visible_outbox_ids"](root, OUTBOX)
         return next(iter(ids)) if len(ids) == 1 else None
 
     before = device.screen(one_record, "one submitted Outbox record")
+    if before != focused_id:
+        raise RuntimeError("TalkBack and the Outbox list identify different pending records")
     device.shell("am", "force-stop", PACKAGE)
     if device.shell("pidof " + PACKAGE + " || true"):
         raise RuntimeError("Field survived the process stop")
@@ -294,7 +302,7 @@ def run(device, apk, helper, directory, exercise=False):
         if exercise:
             for key, value in previous.items():
                 restore(device, key, value)
-            report["restoredRecordId"] = verify_restart(device)
+            report["restoredRecordId"] = verify_restart(device, report["focusedPendingRecordId"])
     except Exception as error:
         report["error"] = str(error)
         raise

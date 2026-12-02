@@ -100,7 +100,7 @@ def tap(device, names, *, package=PACKAGE, scroll=False, marker=None):
 
 def logcat(device):
     return device.shell("logcat", "-d", "-b", "main", "-v", "threadtime", "-v", "monotonic",
-                        "-v", "usec", "-s", APP + ":D", INPUT + ":I")
+                        "-v", "usec", "-s", APP + ":D", INPUT + ":I", "FieldCaptureRetry:I")
 
 
 def open_sample_form(device):

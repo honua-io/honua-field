@@ -87,6 +87,7 @@ public final class CaptureInput extends Instrumentation {
 
     private Screen await(String pkg, String[] names, boolean requireGeotag) {
         long deadline = SystemClock.elapsedRealtime() + 30_000;
+        long retryConfirmationAfter = SystemClock.elapsedRealtime() + 2_000;
         while (SystemClock.elapsedRealtime() < deadline) {
             AccessibilityNodeInfo root = ui.getRootInActiveWindow();
             if (root != null && pkg.equals(String.valueOf(root.getPackageName()))) {
@@ -95,6 +96,17 @@ public final class CaptureInput extends Instrumentation {
                 if (screen.target != null && (!requireGeotag || (screen.onePhoto && screen.geotag != null))) {
                     return screen;
                 }
+            } else if (requireGeotag && root != null && camera.equals(String.valueOf(root.getPackageName()))
+                    && SystemClock.elapsedRealtime() >= retryConfirmationAfter) {
+                // Camera2 can expose Done before its review transition accepts a tap.
+                // Retry only while the same enabled review button is still on screen.
+                Screen review = new Screen();
+                review.read(root, CONFIRM);
+                if (review.target != null) {
+                    Log.i("FieldCaptureRetry", token + "-confirm");
+                    tap(review.target);
+                    retryConfirmationAfter = SystemClock.elapsedRealtime() + 2_000;
+                }
             }
             SystemClock.sleep(50);
         }
@@ -102,10 +114,14 @@ public final class CaptureInput extends Instrumentation {
     }
 
     private void touch(String stage, Rect target) {
+        Log.i(TAG, token + "-" + stage);
+        tap(target);
+    }
+
+    private void tap(Rect target) {
         long down = SystemClock.uptimeMillis();
         int x = target.centerX();
         int y = target.centerY();
-        Log.i(TAG, token + "-" + stage);
         dispatch(MotionEvent.ACTION_DOWN, down, x, y);
         dispatch(MotionEvent.ACTION_UP, down, x, y);
     }

@@ -4,9 +4,9 @@ set -euo pipefail
 umask 077
 receipts="$RUNNER_TEMP/two-client-replica"
 mkdir -p "$receipts"
-jq -n --arg field "$(git rev-parse HEAD)" --arg sdk "$(git -C sdk-candidate rev-parse HEAD)" \
-    --arg server "$(git -C server-candidate rev-parse HEAD)" --arg version "$SDK_CANDIDATE" \
-    '{field:$field,sdk:$sdk,server:$server,sdkVersion:$version}' > "$receipts/provenance.json"
+jq -n --arg field "$(git rev-parse HEAD)" \
+    --arg server "$(git -C server-candidate rev-parse HEAD)" --arg version "$SDK_VERSION" \
+    '{field:$field,sdkSource:"nuget.org",server:$server,sdkVersion:$version}' > "$receipts/provenance.json"
 
 source scripts/e2e/fixtures/android-oidc-server.sh
 second=

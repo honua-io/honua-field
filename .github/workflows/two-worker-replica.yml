@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 95
     env:
-      SDK_CANDIDATE: 6.3.0-preview.664.8
+      SDK_VERSION: 6.3.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -37,12 +37,6 @@ jobs:
           persist-credentials: false
       - name: Verify worker failure handling
         run: python3 scripts/e2e/test-two-client-replicas.py
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: honua-io/honua-sdk-dotnet
-          ref: 04797041cd7c50da9d02301327c4c153a5fcafe6
-          path: sdk-candidate
-          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: honua-io/honua-server
@@ -56,34 +50,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Build the pinned SDK candidate packages
-        working-directory: sdk-candidate
-        env:
-          MSBuildEnableWorkloadResolver: 'false'
-        run: |
-          for p in Abstractions Offline; do
-            dotnet pack "src/Honua.Sdk.$p/Honua.Sdk.$p.csproj" -c Release \
-              -p:HonuaSdkVersion="$SDK_CANDIDATE" -o "$RUNNER_TEMP/candidate"
-            test -s "$RUNNER_TEMP/candidate/Honua.Sdk.$p.$SDK_CANDIDATE.nupkg"
-          done
       - name: Build the signed Android worker
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import os
-          from xml.etree import ElementTree as tree
-          temp = Path(os.environ["RUNNER_TEMP"])
-          config = tree.parse("NuGet.config")
-          tree.SubElement(config.find("packageSources"), "add", key="candidate", value=str(temp/"candidate"))
-          source = tree.SubElement(config.find("packageSourceMapping"), "packageSource", key="candidate")
-          for name in ("Abstractions", "Offline"):
-              tree.SubElement(source, "package", pattern="Honua.Sdk." + name)
-          config.write(temp/"NuGet.config")
-          PY
           project=src/Honua.Field.App/Honua.Field.App.csproj
           dotnet workload install maui-android
-          opts=(-p:FieldReplicaSdkVersion="$SDK_CANDIDATE" -p:RestoreConfigFile="$RUNNER_TEMP/NuGet.config"
-                -p:RestoreLockedMode=false -p:RuntimeIdentifier=android-x64)
+          opts=(-p:FieldReplicaSdkVersion="$SDK_VERSION" -p:RestoreLockedMode=false -p:RuntimeIdentifier=android-x64)
           dotnet build "$project" -f net11.0-android -t:InstallAndroidDependencies \
             -p:AcceptAndroidSDKLicenses=True "${opts[@]}"
           dotnet build "$project" -f net11.0-android -c Debug -t:SignAndroidPackage \

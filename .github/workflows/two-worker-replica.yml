@@ -7,6 +7,7 @@ on:
       - '.github/workflows/two-worker-replica.yml'
       - '.github/workflows/run-two-client-replica-gate.sh'
       - 'scripts/e2e/**'
+      - 'src/Honua.Field.App/MauiProgram.cs'
       - 'src/**/Replica*'
       - 'src/**/SdkReplicaSiteTransport.cs'
       - 'src/**/SyncPage*'

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Observe real TalkBack focus on the installed Field preview's two required sample inputs."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
 import re
 import runpy
+import shlex
 import time
 
 capture = runpy.run_path(str(Path(__file__).with_name("measure-native-capture.py")))
@@ -38,6 +40,64 @@ def summarize(lines):
                 labelled.add(field)
     return {"observedSwipes": swipe, "fieldFocusEvents": focused, "labelledInputs": sorted(labelled),
             "missingInputs": sorted(FIELDS.keys() - labelled)}
+
+
+def touch_axes(state):
+    for block in re.split(r"(?=add device \d+:)", state):
+        if "INPUT_PROP_DIRECT" not in block or "ABS_MT_TRACKING_ID" not in block:
+            continue
+        axes = [re.search(r"ABS_MT_POSITION_" + axis + r"\s*:\s*value -?\d+, min (-?\d+), max (-?\d+)", block)
+                for axis in ("X", "Y")]
+        if all(axes):
+            return [tuple(map(int, match.groups())) for match in axes]
+    raise RuntimeError("Cannot determine the emulator touchscreen coordinate range")
+
+
+def right_swipe(device, axes, index):
+    def send(*events):
+        output = device.adb("emu", "event", "send", *events, "0:0:0").decode().splitlines()
+        if "OK" not in output:
+            raise RuntimeError("Emulator rejected a touch frame: " + " ".join(output))
+
+    (xmin, xmax), (ymin, ymax) = axes
+    start = xmin + (xmax - xmin) // 4
+    distance = (xmax - xmin) // 2
+    y = (ymin + ymax) // 2
+    send("3:47:0", f"3:57:{index}", f"3:53:{start}", f"3:54:{y}", "3:58:80", "1:330:1")
+    try:
+        for step in range(1, 6):
+            time.sleep(0.018)
+            send(f"3:53:{start + distance * step // 5}")
+    finally:
+        send("3:57:-1", "1:330:0")
+
+
+def observe_gestures(device, directory):
+    state = device.shell("getevent", "-lp")
+    (directory / "input-devices.txt").write_text(state)
+    axes = touch_axes(state)
+    done = "/data/local/tmp/honua-form-focus-done"
+    device.shell("rm", "-f", done)
+    tag = "HonuaFormFocus"
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        observer = executor.submit(device.shell, "am", "instrument", "-w", "-e", "field", PACKAGE, INPUT + "/.FormFocus")
+        try:
+            for _ in range(35):
+                if observer.done():
+                    raise RuntimeError("Focus observer exited before setup: " + observer.result())
+                if '{"observerReady":true}' in device.shell("logcat", "-d", "-v", "raw", "-s", tag + ":I"):
+                    break
+                time.sleep(0.4)
+            else:
+                raise RuntimeError("Timed out waiting for the focus observer")
+            for index in range(1, 37):
+                marker = json.dumps({"swipe": index}, separators=(",", ":"))
+                device.shell("log", "-t", tag, shlex.quote(marker))
+                right_swipe(device, axes, index)
+                time.sleep(0.5)
+        finally:
+            device.shell("touch", done)
+        return observer.result()
 
 
 def restore(device, key, previous):
@@ -91,7 +151,7 @@ def run(device, apk, helper, directory):
         device.shell("am", "start", "--activity-reorder-to-front", "-n", launcher)
         time.sleep(2)
         (directory / "window-before.txt").write_text(device.shell("dumpsys", "window", "displays"))
-        result = device.shell("am", "instrument", "-w", "-e", "field", PACKAGE, INPUT + "/.FormFocus")
+        result = observe_gestures(device, directory)
         (directory / "instrument.txt").write_text(result)
         lines = device.shell("logcat", "-d", "-v", "raw", "-s", "HonuaFormFocus:I")
         (directory / "events.jsonl").write_text("\n".join(s for s in lines.splitlines() if s.startswith("{")) + "\n")

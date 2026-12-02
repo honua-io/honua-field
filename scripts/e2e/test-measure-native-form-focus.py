@@ -16,6 +16,21 @@ def measure(*events):
 
 
 class FocusTests(unittest.TestCase):
+    def test_reads_touchscreen_axes_without_using_mouse_range(self):
+        listing = """add device 1: /dev/input/event1
+  name: mouse
+  ABS_MT_POSITION_X : value 0, min 0, max 10
+add device 2: /dev/input/event2
+  name: virtio_input_multi_touch_1
+  ABS_MT_POSITION_X : value 0, min 0, max 32767, fuzz 0
+  ABS_MT_POSITION_Y : value 8, min 1, max 32767, fuzz 0
+  ABS_MT_TRACKING_ID : value 0, min 0, max 65535
+  input props:
+    INPUT_PROP_DIRECT"""
+        self.assertEqual([(0, 32767), (1, 32767)], driver["touch_axes"](listing))
+        with self.assertRaises(RuntimeError):
+            driver["touch_axes"](listing.replace("INPUT_PROP_DIRECT", "INPUT_PROP_POINTER"))
+
     def test_inputs_receive_native_focus_with_labels(self):
         result = measure({"swipe": 1}, focus("site_name", label="Site name"), {"swipe": 2},
                          focus("status", **{"hint": "Status (required)", "class": "android.widget.Spinner"}))

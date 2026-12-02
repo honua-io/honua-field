@@ -11,7 +11,7 @@ import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
-import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -33,24 +33,27 @@ public final class FormFocus extends Instrumentation {
             UiAutomation ui = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
             var info = ui.getServiceInfo();
             info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+            info.eventTypes = AccessibilityEvent.TYPES_ALL_MASK;
             ui.setServiceInfo(info);
             var manager = getContext().getSystemService(AccessibilityManager.class);
             if (!talkBackActive(manager)) {
                 throw new IllegalStateException("TalkBack with touch exploration is required");
             }
             ui.setOnAccessibilityEventListener(this::observe);
-            var screen = getContext().getResources().getDisplayMetrics();
-            int x = screen.widthPixels / 2;
-            int y = screen.heightPixels / 2;
-            for (int i = 1; i <= 36; i++) {
-                Log.i(TAG, "{\"swipe\":" + i + "}");
-                shell(ui, "input touchscreen swipe " + (x / 2) + " " + y + " " + (x + x / 2) + " " + y + " 180");
-                SystemClock.sleep(500);
+            Log.i(TAG, "{\"observerReady\":true}");
+            long deadline = SystemClock.elapsedRealtime() + 90_000;
+            boolean done = false;
+            while (SystemClock.elapsedRealtime() < deadline && !done) {
+                SystemClock.sleep(350);
+                try (var input = new ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(
+                    "test -f /data/local/tmp/honua-form-focus-done && echo done"))) {
+                    done = "done".equals(new String(input.readAllBytes(), StandardCharsets.UTF_8).trim());
+                }
             }
+            if (!done) throw new IllegalStateException("Host did not finish touch gestures");
             if (!talkBackActive(manager)) {
                 throw new IllegalStateException("TalkBack stopped during observation");
             }
-            result.putInt("swipes", 36);
             finish(Activity.RESULT_OK, result);
         } catch (Exception e) {
             result.putString("error", e.toString());
@@ -90,12 +93,6 @@ public final class FormFocus extends Instrumentation {
             Log.i(TAG, row.toString());
         } catch (JSONException e) {
             Log.e(TAG, "Could not encode focus event", e);
-        }
-    }
-
-    private void shell(UiAutomation ui, String command) throws IOException {
-        try (var input = new ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(command))) {
-            while (input.read() != -1) { /* Wait for input dispatch. */ }
         }
     }
 }

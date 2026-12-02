@@ -294,7 +294,11 @@ public static class MauiProgram
 			async ct => (MobileRecordStore)await sp.GetRequiredService<LazyRecordStore>().GetStoreAsync(ct).ConfigureAwait(false),
 			() => sp.GetRequiredService<IHttpClientFactory>().CreateClient(assignedWorkHttpClient),
 			settings.BaseUri,
-			settings.ServiceId));
+			settings.ServiceId)
+#if HONUA_FIELD_ASSIGNED_PHOTO
+            { MediaDirectory = Honua.Field.App.Capture.CaptureFiles.MediaDirectory }
+#endif
+        );
 
 		// Unauthenticated clients for third-party endpoints (still pooled by the factory).
 		void ConfigureTileClient(HttpClient client)

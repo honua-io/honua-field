@@ -16,6 +16,54 @@ namespace Honua.Field.App.Services;
 public sealed class PublishedInspectionPages(AppSettings settings, RecordBook book,
     IHttpClientFactory clients, IRelatedRecordStore related, IAuthSessionStore sessions)
 {
+#if HONUA_FIELD_ASSIGNED_PHOTO
+    /// <summary>Captures the published inspection into the owning worker's assigned-work queue.</summary>
+    public FormPage CreateAssigned(PublishedFormPackage package, AuthSession owner, Honua.Sdk.Field.Tasks.WorkTask task,
+        long? summaryRevision, AssignedWorkPilot pilot)
+    {
+        var commandId = Guid.NewGuid();
+        var session = package.CreateSession(commandId.ToString("N"));
+        var model = new FormPageViewModel(session);
+        var page = new FormPage(model, clients, related, book, () =>
+            ReferenceEquals(sessions.Current, owner) && settings.BaseUri == pilot.Server);
+        var saving = false;
+        var queued = false;
+        model.SubmitSucceeded += async (_, _) =>
+        {
+            if (saving)
+                return;
+
+            saving = true;
+            page.IsEnabled = false;
+            try
+            {
+                if (!ReferenceEquals(sessions.Current, owner) || settings.BaseUri != pilot.Server)
+                    throw new InvalidOperationException("Reopen the assignment in the account and deployment that supplied it.");
+
+                if (!queued)
+                {
+                    var submission = PublishedFormSubmission.Capture(package, session, pilot.Server);
+                    await AssignedInspectionCapture.QueueAsync(pilot, owner, task, summaryRevision, submission, commandId);
+                    queued = true;
+                }
+                await page.Navigation.PopAsync();
+            }
+            catch (Exception ex)
+            {
+                if (!queued)
+                    model.RestoreDraftAfterSaveFailure();
+                await page.DisplayAlert("Assigned inspection", ex.Message, "OK");
+            }
+            finally
+            {
+                saving = false;
+                page.IsEnabled = true;
+            }
+        };
+        return page;
+    }
+#endif
+
     /// <summary>Creates the inspection page using the selected published package.</summary>
     public FormPage Create(PublishedFormPackage package, FormSession session, Uri server, Action<string>? onSaved = null,
         bool isCorrection = false, string? draftPrincipal = null)

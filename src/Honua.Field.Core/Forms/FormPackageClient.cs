@@ -99,13 +99,13 @@ public sealed class FormPackageClient
     public async Task<PublishedFormPackage> DownloadPublishedAsync(
         string formId,
         string cachePath,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, int? expectedVersion = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(formId);
         ArgumentException.ThrowIfNullOrWhiteSpace(cachePath);
 
         using var response = await _httpClient
-            .GetAsync($"/api/v1/forms/{Uri.EscapeDataString(formId)}", HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .GetAsync($"api/v1/forms/{Uri.EscapeDataString(formId)}", HttpCompletionOption.ResponseHeadersRead, cancellationToken)
             .ConfigureAwait(false);
         if (response.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Gone
             or System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
@@ -116,6 +116,10 @@ public sealed class FormPackageClient
         response.EnsureSuccessStatusCode();
         var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         var package = PublishedFormPackage.Parse(formId, json);
+        if (expectedVersion is int version && version != package.Version)
+        {
+            throw new InvalidOperationException("The published form version does not match the assignment.");
+        }
         if (!package.OfflineEnabled)
         {
             RemovePublishedCache(cachePath);

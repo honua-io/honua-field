@@ -25,6 +25,9 @@
     <HonuaMobileVersion Condition="'$(FieldMapViewCapture)' == 'true'">0.1.0-alpha.3</HonuaMobileVersion>
     <GeospatialGrpcVersion>1.5.0</GeospatialGrpcVersion>
     <GeospatialGrpcVersion Condition="'$(FieldMapViewCapture)' == 'true'">1.6.0</GeospatialGrpcVersion>
+    <HonuaSdkDotNetTrainVersion Condition="'$(FieldAssignedSdkVersion)' != '' and '$(FieldAssignedMobileVersion)' != ''">5.3.0</HonuaSdkDotNetTrainVersion>
+    <HonuaMobileVersion Condition="'$(FieldAssignedSdkVersion)' != '' and '$(FieldAssignedMobileVersion)' != ''">0.1.0-alpha.3</HonuaMobileVersion>
+    <GeospatialGrpcVersion Condition="'$(FieldAssignedSdkVersion)' != '' and '$(FieldAssignedMobileVersion)' != ''">1.6.0</GeospatialGrpcVersion>
     <MauiVersion>11.0.10</MauiVersion>
   </PropertyGroup>
 
@@ -38,6 +41,9 @@
     <PackageVersion Include="Honua.Mobile.Maui.Maps" Version="$(HonuaMobileVersion)" />
     <PackageVersion Include="Honua.Mobile.Offline" Version="$(HonuaMobileVersion)" />
     <PackageVersion Include="Honua.Mobile.Offline.Tasks" Version="$(HonuaMobileVersion)" />
+    <PackageVersion Update="Honua.Sdk.Field" Version="$(FieldAssignedSdkVersion)" Condition="'$(FieldAssignedSdkVersion)' != '' and '$(FieldAssignedMobileVersion)' != ''" />
+    <PackageVersion Update="Honua.Mobile.Offline" Version="$(FieldAssignedMobileVersion)" Condition="'$(FieldAssignedSdkVersion)' != '' and '$(FieldAssignedMobileVersion)' != ''" />
+    <PackageVersion Update="Honua.Mobile.Offline.Tasks" Version="$(FieldAssignedMobileVersion)" Condition="'$(FieldAssignedSdkVersion)' != '' and '$(FieldAssignedMobileVersion)' != ''" />
     <PackageVersion Include="Geospatial.Grpc" Version="$(GeospatialGrpcVersion)" />
   </ItemGroup>
 

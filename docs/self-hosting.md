@@ -72,8 +72,9 @@ older attachments that lack a stored digest.
 For local development you can drop a gitignored `appsettings.local.json` into the
 app data directory with a `demo.apiKey`; it is overlaid at startup by
 [`AppSettings.ApplyLocalOverride`](../src/Honua.Field.App/Services/AppSettings.cs)
-and a malformed file never breaks startup. This is a dev convenience only — see
-authentication below for the real sign-in path.
+and a malformed file never breaks startup. This is a dev convenience only. It is
+compiled into Debug builds only, so Release builds never read a local override or
+`demo.apiKey` from disk. See authentication below for the real sign-in path.
 
 For a Debug build using a local server with separate cleartext listeners, set
 `server.baseUrl` to the HTTP port and `server.grpcDevelopmentBaseUrl` to the

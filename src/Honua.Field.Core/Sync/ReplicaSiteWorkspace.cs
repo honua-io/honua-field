@@ -68,6 +68,11 @@ public sealed class ReplicaSiteWorkspace(
             EnsureScope();
             return edit;
         }
+        return await DownloadAsync(objectId, null, ct).ConfigureAwait(false);
+    }
+
+    private async Task<ReplicaSiteEdit> DownloadAsync(long objectId, ReplicaSiteEdit? refresh, CancellationToken ct)
+    {
         var key = (_registrationPath, scope.StorageKey(), objectId);
         Registration registration;
         lock (Registrations)
@@ -81,9 +86,11 @@ public sealed class ReplicaSiteWorkspace(
             await registration.Gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                edit = await ReadAsync(objectId, ct).ConfigureAwait(false);
+                var edit = await ReadAsync(objectId, ct).ConfigureAwait(false);
                 EnsureScope();
-                if (edit is null or { State: ReplicaSiteState.Downloading })
+                if (refresh is not null && refresh != edit)
+                    throw new InvalidOperationException("Reopen the current site before refreshing.");
+                if (refresh is not null || edit is null or { State: ReplicaSiteState.Downloading })
                 {
                     var snapshot = await transport.DownloadSiteAsync(objectId, edit, ct).ConfigureAwait(false);
                     edit = await WriteAsync(edit, new(objectId, snapshot.ReplicaId, snapshot.Generation,
@@ -147,15 +154,12 @@ public sealed class ReplicaSiteWorkspace(
     }
 
     /// <summary>Downloads subsequent server changes to an applied or removed site.</summary>
-    public async Task<ReplicaSiteEdit> RefreshSiteAsync(ReplicaSiteEdit edit, CancellationToken ct = default)
+    public Task<ReplicaSiteEdit> RefreshSiteAsync(ReplicaSiteEdit edit, CancellationToken ct = default)
     {
         EnsureScope();
-        if (edit.State is not (ReplicaSiteState.Applied or ReplicaSiteState.Removed)
-            || await ReadAsync(edit.ObjectId, ct).ConfigureAwait(false) != edit)
+        if (edit.State is not (ReplicaSiteState.Applied or ReplicaSiteState.Removed))
             throw new InvalidOperationException("Reopen the current applied or removed site before refreshing.");
-        await WriteAsync(edit, edit with { State = ReplicaSiteState.Downloading,
-            UploadId = null, ConflictId = null }, ct).ConfigureAwait(false);
-        return await OpenSiteAsync(edit.ObjectId, ct).ConfigureAwait(false);
+        return DownloadAsync(edit.ObjectId, edit, ct);
     }
 
     private void EnsureScope()

@@ -35,11 +35,9 @@ public sealed class SdkReplicaSiteTransport(Func<HttpClient> openHttp, GeoServic
         }, ct).ConfigureAwait(false);
         try
         {
-            string? name = null;
-            if (!snapshot.ExceededTransferLimit && snapshot.FeatureJson is not null)
-                ApplyFeature(snapshot.FeatureJson, idField, objectId, ref name);
-            return new(snapshot.ReplicaId, snapshot.ServerGen, name ?? throw new InvalidOperationException(
-                "The replica must include the complete selected site and a text site_name field."), idField);
+            if (snapshot.ExceededTransferLimit || snapshot.FeatureJson is null)
+                throw new InvalidOperationException("The replica must include the complete selected site.");
+            return new(snapshot.ReplicaId, snapshot.ServerGen, ReadSiteName(snapshot.FeatureJson, idField, objectId), idField);
         }
         catch (InvalidOperationException)
         {
@@ -60,12 +58,12 @@ public sealed class SdkReplicaSiteTransport(Func<HttpClient> openHttp, GeoServic
                 throw new InvalidOperationException("The server returned an invalid replica download generation.");
             foreach (var layer in page.LayerChanges.Where(l => l.LayerId == target.LayerId))
             {
-                foreach (var added in layer.AddFeaturesJson ?? [])
-                    ApplyFeature(added, edit.ObjectIdField!, edit.ObjectId, ref name);
-                foreach (var updated in layer.UpdateFeaturesJson ?? [])
-                    ApplyFeature(updated, edit.ObjectIdField!, edit.ObjectId, ref name);
                 if (layer.DeleteIds?.Contains(edit.ObjectId) == true)
                     name = null;
+                foreach (var added in layer.AddFeaturesJson ?? [])
+                    name = ReadSiteName(added, edit.ObjectIdField!, edit.ObjectId);
+                foreach (var updated in layer.UpdateFeaturesJson ?? [])
+                    name = ReadSiteName(updated, edit.ObjectIdField!, edit.ObjectId, name);
             }
             generation = page.ServerGen;
             if (!page.ExceededTransferLimit)
@@ -73,7 +71,7 @@ public sealed class SdkReplicaSiteTransport(Func<HttpClient> openHttp, GeoServic
         }
     }
 
-    private static void ApplyFeature(string json, string idField, long objectId, ref string? name)
+    private static string ReadSiteName(string json, string idField, long objectId, string? previousName = null)
     {
         using var document = JsonDocument.Parse(json);
         var attributes = document.RootElement.GetProperty("attributes");
@@ -87,9 +85,12 @@ public sealed class SdkReplicaSiteTransport(Func<HttpClient> openHttp, GeoServic
         }
         if (id.ValueKind != JsonValueKind.Number || !id.TryGetInt64(out var actualId) || actualId != objectId)
             throw new InvalidOperationException("The replica returned an unexpected object ID.");
-        if (siteName.ValueKind != JsonValueKind.Undefined)
-            name = siteName.ValueKind is JsonValueKind.String or JsonValueKind.Null ? siteName.GetString() ?? string.Empty
-                : throw new InvalidOperationException("The layer must contain a text site_name field.");
+        return siteName.ValueKind switch
+        {
+            JsonValueKind.String or JsonValueKind.Null => siteName.GetString() ?? string.Empty,
+            JsonValueKind.Undefined when previousName is not null => previousName,
+            _ => throw new InvalidOperationException("The replica must include a text site_name field."),
+        };
     }
 
     public async Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct)
@@ -102,6 +103,7 @@ public sealed class SdkReplicaSiteTransport(Func<HttpClient> openHttp, GeoServic
                 ServiceId = target.ServiceId,
                 LayerId = target.LayerId,
                 ReplicaId = edit.ReplicaId,
+                BaseGeneration = edit.Generation,
                 ObjectIdField = edit.ObjectIdField ?? "objectid",
                 UploadId = edit.UploadId!,
                 Feature = new FeatureEditFeature

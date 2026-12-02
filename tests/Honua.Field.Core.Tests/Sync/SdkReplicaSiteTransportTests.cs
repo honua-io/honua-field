@@ -4,6 +4,7 @@
 #if HONUA_FIELD_REPLICA
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using System.Web;
 using Honua.Field.Core.Sync;
 using Honua.Sdk.Offline.Abstractions;
@@ -24,6 +25,7 @@ public sealed class SdkReplicaSiteTransportTests
         if (!matches)
         {
             await Assert.ThrowsAsync<ReplicaSyncException>(() => transport.DownloadSiteAsync(41, null, default));
+            Assert.True(connection.Unregistered);
             return;
         }
         var snapshot = await transport.DownloadSiteAsync(41, null, default);
@@ -31,9 +33,10 @@ public sealed class SdkReplicaSiteTransportTests
         Assert.Empty(connection.RequestedGenerations);
         var edit = new ReplicaSiteEdit(41, snapshot.ReplicaId, snapshot.Generation, ReplicaSiteState.Downloading,
             snapshot.SiteName, ObjectIdField: snapshot.ObjectIdField);
-        Assert.Equal(new ReplicaSiteSnapshot("r1", 12, "Pump rebuilt", "FID"), await transport.DownloadSiteAsync(41, edit, default));
+        var refreshed = await transport.DownloadSiteAsync(41, edit, default);
+        Assert.Equal(new ReplicaSiteSnapshot("r1", 12, "Pump rebuilt", "FID"), refreshed);
         Assert.Equal(new[] { "6", "9" }, connection.RequestedGenerations);
-        var upload = edit with { State = ReplicaSiteState.Uploading, UploadId = "durable-upload", SiteName = "Pump" };
+        var upload = edit with { Generation = refreshed.Generation, State = ReplicaSiteState.Uploading, UploadId = "durable-upload", SiteName = "Pump" };
         Assert.Equal("held-receipt", await transport.UploadSiteAsync(upload, default));
     }
 
@@ -48,6 +51,33 @@ public sealed class SdkReplicaSiteTransportTests
         var removed = edit with { SiteName = null, Generation = 12 };
         Assert.Equal(new ReplicaSiteSnapshot("r1", 13, "Restored", "FID"), await transport.DownloadSiteAsync(41, removed, default));
         Assert.Equal(new[] { "9", "12" }, connection.RequestedGenerations);
+    }
+
+    [Theory]
+    [InlineData("""{"attributes":{"FID":41,"site_name":"Replacement"}}""", true)]
+    [InlineData("""{"attributes":{"FID":41}}""", false)]
+    public async Task Same_page_replacement_requires_a_complete_site(string feature, bool complete)
+    {
+        var response = $$$"""{"serverGen":12,"edits":[{"id":9,"deleteIds":[41],"addFeatures":[{{{feature}}}]}]}""";
+        var connection = new WorkerHandler(41, downloadResponse: response);
+        HttpClient OpenHttp() => new(connection, disposeHandler: false) { BaseAddress = new Uri("https://field.example/") };
+        var transport = new SdkReplicaSiteTransport(OpenHttp, new("https://field.example", "water", 9));
+        var applied = new ReplicaSiteEdit(41, "r1", 9, ReplicaSiteState.Applied, "Original", ObjectIdField: "FID");
+        if (complete)
+            Assert.Equal(new ReplicaSiteSnapshot("r1", 12, "Replacement", "FID"), await transport.DownloadSiteAsync(41, applied, default));
+        else
+            await Assert.ThrowsAsync<InvalidOperationException>(() => transport.DownloadSiteAsync(41, applied, default));
+    }
+
+    [Fact]
+    public async Task A_stale_queued_generation_prevents_upload_before_any_edit_is_posted()
+    {
+        var connection = new WorkerHandler(41);
+        HttpClient OpenHttp() => new(connection, disposeHandler: false) { BaseAddress = new Uri("https://field.example/") };
+        var transport = new SdkReplicaSiteTransport(OpenHttp, new("https://field.example", "water", 9));
+        var stale = new ReplicaSiteEdit(41, "r1", 5, ReplicaSiteState.Uploading, "Frozen", "durable-upload", ObjectIdField: "FID");
+        await Assert.ThrowsAsync<ReplicaSyncException>(() => transport.UploadSiteAsync(stale, default));
+        Assert.Equal(0, connection.Uploads);
     }
 
     [Theory]
@@ -91,9 +121,12 @@ public sealed class SdkReplicaSiteTransportTests
     }
 
     private sealed class WorkerHandler(long returnedId, long firstGeneration = 9, bool firstPageIncomplete = true,
-        bool malformedSiteName = false, (HttpStatusCode Status, int Code)? uploadError = null, bool deleteSite = false) : HttpMessageHandler
+        bool malformedSiteName = false, (HttpStatusCode Status, int Code)? uploadError = null, bool deleteSite = false,
+        string? downloadResponse = null) : HttpMessageHandler
     {
+        private long _registeredGeneration = 6;
         public bool Unregistered { get; private set; }
+        public int Uploads { get; private set; }
 
         public List<string> RequestedGenerations { get; } = new();
 
@@ -116,6 +149,11 @@ public sealed class SdkReplicaSiteTransportTests
                 Unregistered = true;
                 json = "{}";
             }
+            else if (uri.AbsolutePath.EndsWith("/replicas/r1", StringComparison.Ordinal))
+            {
+                Assert.Equal(HttpMethod.Get, request.Method);
+                json = $$"""{"replicaID":"r1","syncModel":"perReplica","replicaServerGen":{{_registeredGeneration}}}""";
+            }
             else if (uri.AbsolutePath.EndsWith("/9", StringComparison.Ordinal))
                 json = """{"id":9,"name":"Sites","objectIdField":"FID","fields":[{"name":"FID","type":"esriFieldTypeOID"}]}""";
             else
@@ -124,6 +162,7 @@ public sealed class SdkReplicaSiteTransportTests
                 Assert.Equal("r1", parameters["replicaID"]);
                 if (parameters["syncDirection"] == "upload")
                 {
+                    Uploads++;
                     Assert.Equal("durable-upload", parameters["editsUploadID"]);
                     Assert.Equal("manualReview", parameters["conflictHandling"]);
                     Assert.Contains("\"FID\":41", parameters["edits"]);
@@ -137,7 +176,7 @@ public sealed class SdkReplicaSiteTransportTests
                     Assert.Equal("download", parameters["syncDirection"]);
                     var generation = parameters["replicaServerGen"]!;
                     RequestedGenerations.Add(generation);
-                    json = generation switch
+                    json = downloadResponse ?? generation switch
                     {
                         "6" => $$"""{"serverGen":{{firstGeneration}},"exceededTransferLimit":{{(firstPageIncomplete ? "true" : "false")}}}""",
                         "9" when deleteSite => """{"serverGen":12,"edits":[{"id":9,"deleteIds":[41]}]}""",
@@ -145,6 +184,8 @@ public sealed class SdkReplicaSiteTransportTests
                         "9" => """{"serverGen":12,"edits":[{"id":9,"updateFeatures":[{"attributes":{"FID":41,"site_name":"Pump rebuilt"}}]}]}""",
                         _ => throw new InvalidOperationException("Unexpected generation window."),
                     };
+                    using var page = JsonDocument.Parse(json);
+                    _registeredGeneration = page.RootElement.GetProperty("serverGen").GetInt64();
                 }
             }
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };

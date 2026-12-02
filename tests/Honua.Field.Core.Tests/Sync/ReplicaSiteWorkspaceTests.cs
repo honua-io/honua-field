@@ -63,6 +63,11 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         Assert.Equal(2, _server.Downloaded);
         await Assert.ThrowsAsync<InvalidOperationException>(() => Open().SaveAsync(removed, "Stale"));
 
+        _server.BeforeDownload = _ => throw new HttpRequestException("Offline");
+        await Assert.ThrowsAsync<HttpRequestException>(() => Open().RefreshSiteAsync(removed));
+        Assert.Equal(removed, await Open().OpenSiteAsync(17));
+        _server.BeforeDownload = null;
+
         _server.Generation = 11;
         _server.SiteName = "Restored";
         var restored = await Open().RefreshSiteAsync(removed);

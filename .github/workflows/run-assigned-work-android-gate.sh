@@ -97,10 +97,11 @@ version=$(jq -er '.version | select(type == "number" and . > 0)' "$state/draft.j
 printf "%s\n" publishing-assigned-work-form >> "$RUNNER_TEMP/assigned-work-stage.txt"
 draft_url="$base/field_runtime_inspection/versions/$version"
 printf 'If-Match: %s\n' "$(jq -er '.etag' "$state/draft.json")" > "$state/etag-header"
-jq -e '.package | .offlinePolicy.enabled = true' "$state/draft.json" > "$state/package.json"
+# This inspection uses the assigned asset's location.
+jq -e '.package | .offlinePolicy.enabled = true | .submitPolicy.requiresGeometry = false' "$state/draft.json" > "$state/package.json"
 "${api[@]}" -H @"$state/etag-header" -H 'Content-Type: application/json' -X PUT \
     --data-binary @"$state/package.json" "$draft_url" > /dev/null
-"${api[@]}" -X POST "$draft_url/publish" | jq -e '.package.offlinePolicy.enabled == true' >/dev/null
+"${api[@]}" -X POST "$draft_url/publish" | jq -e '.package | .offlinePolicy.enabled == true and .submitPolicy.requiresGeometry == false' >/dev/null
 printf "%s\n" seeding-assigned-work-task >> "$RUNNER_TEMP/assigned-work-stage.txt"
 python3 scripts/e2e/fixtures/seed-assigned-work.py "$state" > "$state/task.json"
 

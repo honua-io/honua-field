@@ -65,7 +65,7 @@ public static class AssignedInspectionCapture
         }
         if (body.TryGetProperty("geometry", out var geometry) && geometry.ValueKind != JsonValueKind.Null)
         {
-            throw new InvalidOperationException("This task completion does not support a separate inspection location.");
+            throw new InvalidOperationException("This assignment uses the asset's location. Ask the dispatcher for a form without a separate inspection location.");
         }
 
         var directory = pilot.MediaDirectory ?? throw new InvalidOperationException("Assigned evidence storage is unavailable.");
@@ -113,7 +113,7 @@ public sealed partial class AssignedWorkPilot
             var cached = PublishedFormPackage.LoadCached(form.FormId, path);
             if (cached?.Version == form.Version && cached.OfflineEnabled)
             {
-                return cached;
+                return RequireAssetLocationPolicy(cached);
             }
 
             if (!online)
@@ -128,8 +128,17 @@ public sealed partial class AssignedWorkPilot
             {
                 throw new InvalidOperationException("The assigned form does not permit offline capture or queued submissions.");
             }
-            return package;
+            return RequireAssetLocationPolicy(package);
         }, ct, owner);
+
+    private static PublishedFormPackage RequireAssetLocationPolicy(PublishedFormPackage package)
+    {
+        if (package.RequiresGeometry)
+        {
+            throw new InvalidOperationException("This form requires a separate inspection location. Ask the dispatcher for a form that uses the assigned asset's location.");
+        }
+        return package;
+    }
 
     internal Task QueueOwnedInspectionAsync(AuthSession owner, Guid taskId, WorkTaskCompletionRequest request,
         IReadOnlyList<AssignedAttachmentReference> attachments, CancellationToken ct) =>

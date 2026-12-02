@@ -14,9 +14,10 @@ namespace Honua.Field.Core.Tests.Storage;
 public sealed partial class AssignedWorkPilotTests
 {
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Only_forms_permitting_offline_capture_can_be_prepared_for_the_assigned_queue(bool offlineEnabled)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task Preparing_an_assigned_form_checks_offline_and_location_policy(bool offlineEnabled, bool requiresGeometry)
     {
         var directory = Directory.CreateTempSubdirectory();
         try
@@ -39,7 +40,8 @@ public sealed partial class AssignedWorkPilotTests
                     {
                         formId = "safety", version = 2, status = "published",
                         package = new { formId = "safety", schemaVersion = "honua.form-package.v1",
-                            offlinePolicy = new { enabled = offlineEnabled }, fields = new[] { new { fieldId = "name", type = "text" } } }
+                            offlinePolicy = new { enabled = offlineEnabled }, submitPolicy = new { requiresGeometry },
+                            fields = new[] { new { fieldId = "name", type = "text" } } }
                     });
                 return Ok(new WorkTaskPage { Items = [task] });
             }
@@ -49,7 +51,14 @@ public sealed partial class AssignedWorkPilotTests
             await manager.SignInAsync(Session("worker"));
             await pilot.SynchronizeAsync(online: true);
             var owner = sessions.Current!;
-            if (offlineEnabled)
+            if (requiresGeometry)
+            {
+                var fresh = await Assert.ThrowsAsync<InvalidOperationException>(() => pilot.PrepareInspectionAsync(owner, task, online: true));
+                var cached = await Assert.ThrowsAsync<InvalidOperationException>(() => pilot.PrepareInspectionAsync(owner, task, online: false));
+                Assert.Contains("Ask the dispatcher", fresh.Message);
+                Assert.Equal(fresh.Message, cached.Message);
+            }
+            else if (offlineEnabled)
             {
                 Assert.Equal(2, (await pilot.PrepareInspectionAsync(owner, task, online: true)).Version);
                 Assert.Equal(2, (await pilot.PrepareInspectionAsync(owner, task, online: false)).Version);

@@ -36,6 +36,7 @@ public partial class InboxPage
         var owner = _sessions.Current;
         var active = owner is not null && _pilot is not null && _inspections is not null;
         DemoAssignments.IsVisible = !active;
+        AssignedRowsScroll.IsVisible = active;
         AssignedRows.IsVisible = active;
         AssignedRows.Clear();
         Title = active ? "Today" : "Inbox";

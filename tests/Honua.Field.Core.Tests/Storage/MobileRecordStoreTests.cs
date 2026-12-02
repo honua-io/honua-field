@@ -13,6 +13,32 @@ namespace Honua.Field.Core.Tests.Storage;
 
 public sealed class MobileRecordStoreTests
 {
+    [Fact]
+    public async Task Pending_photo_capture_with_an_existing_id_obeys_saved_scope_and_photo_history()
+    {
+        using var directory = new TemporaryRecordDirectory();
+        var book = new RecordBook(await directory.ReopenAsync());
+        var target = new GeoServicesTarget("https://example.test", "inspections", 7);
+        var scope = new OrdinaryReplayScope(target, "worker-a");
+        var record = CreateRecord("inspection");
+        record.Status = RecordStatus.Submitted;
+        await book.AddSubmittedAsync(record, ordinaryReplayScope: scope);
+
+        var other = new RecordBook(await directory.ReopenAsync());
+        var photo = new OrdinaryFeaturePhoto(Guid.NewGuid(), "image.jpg", "image/jpeg",
+            "capture.jpg", new string('A', 64), target);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => other.AddSubmittedAsync(record,
+            ordinaryPhotos: [photo], ordinaryReplayScope: scope with { Principal = "worker-b" }));
+        await book.AddSubmittedAsync(record, ordinaryPhotos: [photo], ordinaryReplayScope: scope);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => other.AddSubmittedAsync(record,
+            ordinaryPhotos: [photo with { Id = Guid.NewGuid() }], ordinaryReplayScope: scope));
+
+        var saved = Assert.Single(await (await directory.ReopenAsync()).LoadAllAsync());
+        Assert.Equal(scope, saved.OrdinaryReplayScope);
+        Assert.Equal(photo, Assert.Single(saved.OrdinaryPhotos));
+        Assert.Equal(RecordBox.Outbox, saved.Box);
+    }
+
     [Theory]
     [InlineData("legacy")]
     [InlineData("mobile")]

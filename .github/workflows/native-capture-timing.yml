@@ -15,8 +15,12 @@ on:
   pull_request:
     paths:
       - .github/workflows/native-capture-timing.yml
+      - scripts/e2e/assigned-work-input/**
       - scripts/e2e/measure-native-capture.py
       - scripts/e2e/test-measure-native-capture.py
+      - scripts/e2e/measure-native-form-focus.py
+      - scripts/e2e/test-measure-native-form-focus.py
+      - scripts/e2e/run-native-field-measurement.sh
       - src/Honua.Field.App/Capture/CaptureTiming.cs
       - src/Honua.Field.App/App.xaml
       - src/Honua.Field.App/Views/FormPage.xaml
@@ -62,10 +66,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/capture-timing"
           git rev-parse HEAD > "$RUNNER_TEMP/capture-timing/source-revision.txt"
+          bash scripts/e2e/assigned-work-input/build.sh "$RUNNER_TEMP/capture-input"
           sudo chmod a+rw /dev/kvm
-      - name: Build gesture observer
-        if: startsWith(inputs.measurement, 'talkback')
-        run: bash scripts/e2e/assigned-work-input/build.sh "$RUNNER_TEMP/focus-input"
       - name: Exercise installed Field on a fresh emulator
         env:
           MEASUREMENT: ${{ inputs.measurement || 'camera' }}

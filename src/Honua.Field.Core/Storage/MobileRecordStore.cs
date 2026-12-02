@@ -46,6 +46,24 @@ public sealed class MobileRecordStore : IRecordStore
         var expectedPhotos = entry.PersistedOrdinaryPhotos;
         var photos = entry.OrdinaryPhotos;
         var document = ToDocument(entry, photos);
+        // A new photo capture normally has no prior document. The SDK checks absence and pending
+        // operations in the same transaction as the insert, using one encrypted connection.
+        var newPhotoCapture = entry.IsOrdinaryAdd && entry.SyncState == RecordSyncState.Pending
+            && entry.PublishedDraft is null && photos.Count > 0 && expectedPhotos.Count == 0
+            && entry.OrdinaryAddCheckpointId is null && !entry.IsRestoringOrdinaryAddCheckpoint;
+        var inserted = newPhotoCapture
+            && await _store.CompareExchangeDocumentAsync(Collection, document, expectedJson: null, ct).ConfigureAwait(false);
+        if (!inserted && !await SaveWithPriorStateAsync(entry, document, expectedPhotos, ct).ConfigureAwait(false))
+        {
+            throw new InvalidOperationException("This record changed before it could be saved. Reopen it and try again.");
+        }
+        entry.AcceptPersistedOrdinaryPhotos(photos);
+        entry.AcceptPersistedOrdinaryAddState();
+    }
+
+    private async Task<bool> SaveWithPriorStateAsync(FieldRecordEntry entry, OfflineDocument document,
+        IReadOnlyList<OrdinaryFeaturePhoto> expectedPhotos, CancellationToken ct)
+    {
         var previous = await _store.LoadDocumentAsync(Collection, document.Id, ct).ConfigureAwait(false);
         var previousData = previous is null ? null : ReadDocumentData(previous);
         var previousEntry = previousData is null ? null : ReadDocument(previous!, previousData);
@@ -53,7 +71,6 @@ public sealed class MobileRecordStore : IRecordStore
         FieldRecordEntry.ValidateOrdinaryPhotos(expectedPhotos, previousEntry?.OrdinaryPhotos ?? []);
         SqliteRecordStore.ValidateOrdinaryWrite(entry, previousEntry?.SyncState, previousEntry?.RemoteId is not null,
             previousEntry?.PublishedSubmission is not null, previousData?.OrdinaryAddCheckpointId);
-        bool committed;
         if (entry.PublishedSubmission is { } submission)
         {
             if (!CanReplay(entry) || (previousEntry is not null && !previousEntry.CanOpenPublishedEditor
@@ -68,7 +85,7 @@ public sealed class MobileRecordStore : IRecordStore
                 throw new InvalidOperationException("A corrected submission needs a new request identifier.");
             }
 
-            committed = await _store.EnqueueOperationAsync(Collection, operationId, document, payload, previous?.Json, ct)
+            var committed = await _store.EnqueueOperationAsync(Collection, operationId, document, payload, previous?.Json, ct)
                 .ConfigureAwait(false);
             if (committed)
             {
@@ -76,25 +93,16 @@ public sealed class MobileRecordStore : IRecordStore
                 var current = await _store.LoadDocumentAsync(Collection, document.Id, ct).ConfigureAwait(false);
                 committed = current?.Json == document.Json;
             }
-        }
-        else
-        {
-            if (previousEntry?.PublishedSubmission is not null
-                && (!previousEntry.CanOpenPublishedEditor || entry.PublishedDraft?.ReplacesRejectedSubmission != true))
-            {
-                throw new InvalidOperationException("A queued published submission cannot be overwritten.");
-            }
-
-            committed = await _store.CompareExchangeDocumentAsync(Collection, document, previous?.Json, ct)
-                .ConfigureAwait(false);
+            return committed;
         }
 
-        if (!committed)
+        if (previousEntry?.PublishedSubmission is not null
+            && (!previousEntry.CanOpenPublishedEditor || entry.PublishedDraft?.ReplacesRejectedSubmission != true))
         {
-            throw new InvalidOperationException("This record changed before it could be saved. Reopen it and try again.");
+            throw new InvalidOperationException("A queued published submission cannot be overwritten.");
         }
-        entry.AcceptPersistedOrdinaryPhotos(photos);
-        entry.AcceptPersistedOrdinaryAddState();
+
+        return await _store.CompareExchangeDocumentAsync(Collection, document, previous?.Json, ct).ConfigureAwait(false);
     }
 
     /// <summary>Claims and replays one durable published-form request through the shared Mobile outbox.</summary>

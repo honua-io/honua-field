@@ -3,4 +3,5 @@
   <application android:debuggable="true" android:label="Disposable Fixture Input"/>
   <instrumentation android:name=".FixtureInput" android:targetPackage="io.honua.fixtureinput"/>
   <instrumentation android:name=".FormFocus" android:targetPackage="io.honua.fixtureinput"/>
+  <instrumentation android:name=".CaptureInput" android:targetPackage="io.honua.fixtureinput"/>
 </manifest>

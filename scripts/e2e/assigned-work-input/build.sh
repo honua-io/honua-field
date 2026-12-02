@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the disposable emulator's credential-entry helper, independent of Field.
+# Build the disposable emulator's UI input helper, independent of Field.
 set -euo pipefail
 umask 077
 source_dir=$(cd "$(dirname "$0")" && pwd)

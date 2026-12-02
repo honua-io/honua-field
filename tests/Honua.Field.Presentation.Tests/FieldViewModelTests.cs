@@ -106,6 +106,7 @@ public class FieldViewModelTests
         Assert.Equal("Name", name.Label);
         Assert.Equal("Your full name", name.HelpText);
         Assert.True(name.IsRequired);
+        Assert.Equal("Name (required). Your full name", name.InputPrompt);
         Assert.Equal(CaptureWidgetKind.Text, name.Widget);
     }
 

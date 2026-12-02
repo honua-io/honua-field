@@ -138,10 +138,13 @@ public class InspectionWorkflowViewModelTests
         leakNotes.PropertyChanged += (_, e) => changedProps.Add(e.PropertyName);
 
         Assert.False(leakNotes.IsRequired);
+        Assert.Equal("Leak Notes", leakNotes.InputPrompt);
 
         vm.CurrentStepFields.Single(f => f.FieldId == "leaking").Value = true;
 
         Assert.True(leakNotes.IsRequired);
+        Assert.Equal("Leak Notes (required)", leakNotes.InputPrompt);
+        Assert.Contains(nameof(FieldViewModel.InputPrompt), changedProps);
         Assert.Contains(nameof(FieldViewModel.IsRequired), changedProps);
         Assert.False(vm.CanComplete);
 

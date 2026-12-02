@@ -116,24 +116,21 @@ class ReceiptProxy:
         require(event.wait(120), self.error or f"Did not observe {name}")
 
 
-def control(device, *, label=None, identifier=None, scroll=False, toward_top=False, tap=False):
+def control(device, *, label=None, identifier=None, kind=None, scroll=False, toward_top=False, tap=False):
     def find(root):
         for node in root.iter("node"):
             labels = (node.get("text"), node.get("content-desc"))
             identity = node.get("resource-id", "").split("/")[-1]
-            if ((label is None or label in labels) and
+            if ((kind is None or node.get("class", "").rsplit(".", 1)[-1] == kind)
+                    and (label is None or label in labels) and
                     (identifier is None or any(re.fullmatch(identifier, value or "")
-                                               for value in (identity, *labels)))):
+                                               for value in (identity, node.get("content-desc"))))):
                 return node
         return None
 
     for attempt in range(5 if scroll else 1):
         try:
             node = device.screen(find, label or identifier, timeout=4 if scroll else 60)
-            if tap:
-                x, y, r, b = device.bounds(node)
-                device.shell("input", "tap", str((x + r) // 2), str((y + b) // 2))
-            return node
         except RuntimeError:
             if not scroll or attempt == 4:
                 raise
@@ -141,6 +138,22 @@ def control(device, *, label=None, identifier=None, scroll=False, toward_top=Fal
             top, bottom = height // 3, height * 3 // 4
             start, end = (top, bottom) if toward_top else (bottom, top)
             device.shell("input", "swipe", str(width // 2), str(start), str(width // 2), str(end), "400")
+            continue
+        if tap:
+            require(node.get("enabled") == "true", f"{label or identifier} is disabled")
+            x, y, r, b = device.bounds(node)
+            device.shell("input", "tap", str((x + r) // 2), str((y + b) // 2))
+        return node
+
+
+def capture_inspection_screen(device, directory):
+    root = device.screen(lambda tree: tree, "inspection diagnostics", timeout=15)
+    fields = ("class", "text", "content-desc", "resource-id", "enabled", "bounds")
+    nodes = [{key: node.get(key) for key in fields} for node in root.iter("node")
+             if node.get("package") in {PACKAGE, "android"} and node.get("password") != "true"
+             and any(node.get(key) for key in ("text", "content-desc", "resource-id"))]
+    (directory / "assigned-inspection-screen.json").write_text(json.dumps(nodes, indent=2))
+    (directory / "assigned-inspection-screen.png").write_bytes(device.adb("exec-out", "screencap", "-p"))
 
 
 def offline(device, enabled):
@@ -213,7 +226,7 @@ def run(state, serial, report):
 
     def inspector():
         control(device, identifier="AssignedInspect-" + task_key, tap=True, scroll=True)
-        control(device, identifier="name")
+        control(device, identifier="name", kind="EditText")
 
     media = "/data/user/0/" + PACKAGE + "/files/media"
 
@@ -225,6 +238,7 @@ def run(state, serial, report):
     def stage(name):
         print("Assigned inspection " + name, flush=True)
 
+    in_inspection = False
     try:
         reverse()
         picture = "/sdcard/Pictures/assigned-inspection.png"
@@ -240,10 +254,12 @@ def run(state, serial, report):
         control(device, identifier="AssignedInspect-" + task_key, scroll=True)
         offline(device, True)
         disconnect()
+        in_inspection = True
         stage("capturing the form and photo offline")
         inspector()
-        control(device, identifier="name", tap=True)
+        control(device, identifier="name", kind="EditText", tap=True)
         device.shell("input", "text", marker)
+        control(device, identifier="name", kind="EditText", label=marker)
         device.shell("input", "keyevent", "KEYCODE_BACK")
         before = files()
         control(device, label="Add photo", tap=True, scroll=True)
@@ -254,12 +270,14 @@ def run(state, serial, report):
         [path] = files() - before
         captured = device.adb("exec-out", "cat", path)
         require(captured, "No captured photo bytes")
-        control(device, label="Submit", tap=True, scroll=True)
+        stage("submitting the populated inspection")
+        control(device, label="Submit", kind="Button", tap=True, scroll=True)
         pending = control(device, label=task_id + ": Pending", identifier="AssignedCommand-[a-f0-9]{32}", scroll=True)
         key = next(re.search(r"AssignedCommand-([a-f0-9]{32})", value).group(1)
                    for value in (pending.get("resource-id", ""), pending.get("content-desc", ""))
                    if re.search(r"AssignedCommand-([a-f0-9]{32})", value))
         command_id = "AssignedCommand-" + key
+        in_inspection = False
         stage("checking the persisted command and photo after an offline cold launch")
         device.shell("am", "force-stop", PACKAGE)
         device.launch()
@@ -287,6 +305,13 @@ def run(state, serial, report):
         require(UUID(command["commandId"]).hex == key, "Readback command differs from the installed outbox")
         receipt = public_readback(state, task, command, proxy.last, marker, captured)
         report.write_text(json.dumps(receipt, indent=2) + "\n")
+    except Exception:
+        if in_inspection:
+            try:
+                capture_inspection_screen(device, report.parent)
+            except Exception as exc:
+                print(f"Could not collect inspection screen: {exc}", flush=True)
+        raise
     finally:
         try:
             offline(device, False)

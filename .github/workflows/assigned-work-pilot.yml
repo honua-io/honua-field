@@ -139,7 +139,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: honua-field-assigned-work-diagnostics
-          path: ${{ runner.temp }}/assigned-work-stage.txt
+          path: |
+            ${{ runner.temp }}/assigned-work-stage.txt
+            ${{ runner.temp }}/assigned-inspection-screen.*
           if-no-files-found: ignore
       - name: Upload authenticated assignment readback
         if: ${{ !cancelled() }}

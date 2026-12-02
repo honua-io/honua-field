@@ -19,7 +19,7 @@ INPUT, APP = "FieldCaptureInput", "FieldCapturePerf"
 SHUTTER = ["shutter_button", "photo_capture", "Take photo", "Take picture", "Shutter"]
 STAGES = (
     (INPUT, "shutter"), (INPUT, "confirm"), (APP, "camera-returned"), (APP, "geotag-finished"),
-    (APP, "jpeg-ready"), (APP, "photo-attached"), (INPUT, "submit"),
+    (APP, "jpeg-started"), (APP, "jpeg-ready"), (APP, "photo-attached"), (INPUT, "submit"),
     (APP, "submission-started"), (APP, "outbox-saved"), (INPUT, "end"),
 )
 INTERVALS = {
@@ -27,7 +27,7 @@ INTERVALS = {
     "shutterToConfirmationMs": ("shutter", "confirm"),
     "confirmationToAppMs": ("confirm", "camera-returned"),
     "geotagMs": ("camera-returned", "geotag-finished"),
-    "importAndCompressMs": ("geotag-finished", "jpeg-ready"),
+    "importAndCompressMs": ("jpeg-started", "jpeg-ready"),
     "jpegReadyToPhotoAttachedMs": ("jpeg-ready", "photo-attached"),
     "attachedToSubmitMs": ("photo-attached", "submit"),
     "submitToDurableOutboxMs": ("submit", "outbox-saved"),
@@ -36,7 +36,7 @@ INTERVALS = {
 LINE = re.compile(r"^\s*(\d+)\.(\d{6})\s+(\d+)\s+\d+\s+[VDIWEF]\s+(\w+)\s*:\s*(\S+)\s*$")
 
 
-def measurements(trace, token, app_pid):
+def measurements(trace, token, app_pid, *, allow_serial_trace=False):
     events = []
     recording = False
     for line in trace.splitlines():
@@ -55,10 +55,27 @@ def measurements(trace, token, app_pid):
         events.append((tag, stage, int(seconds) * 1_000_000 + int(micros)))
         if stage == "end":
             recording = False
-    if [(tag, stage) for tag, stage, stamp in events] != list(STAGES):
-        raise ValueError(f"Capture stages missing, duplicated or out of order: {[e[1] for e in events]}")
+    sequence = [(tag, stage) for tag, stage, stamp in events]
     stamps = {stage: stamp for tag, stage, stamp in events}
-    if list(stamps.values()) != sorted(stamps.values()):
+    expected = list(STAGES)
+    geotag = (APP, "geotag-finished")
+    if (APP, "jpeg-started") in sequence:
+        # GPS can finish before, during or after encoding. Both results must be
+        # ready between camera return and attachment.
+        expected.remove(geotag)
+        first = expected.index((APP, "jpeg-started"))
+        last = expected.index((APP, "photo-attached"))
+        valid = any(sequence == expected[:i] + [geotag] + expected[i:]
+                    for i in range(first, last + 1))
+    else:
+        # Earlier preview APKs performed these stages serially.
+        expected.remove((APP, "jpeg-started"))
+        valid = allow_serial_trace and sequence == expected
+        stamps["jpeg-started"] = stamps.get("geotag-finished")
+    if not valid:
+        raise ValueError(f"Capture stages missing, duplicated or out of order: {[e[1] for e in events]}")
+    recorded_times = [stamp for tag, stage, stamp in events]
+    if recorded_times != sorted(recorded_times):
         raise ValueError("Device clock moved backwards")
     return {metric: (stamps[after] - stamps[before]) / 1000
             for metric, (before, after) in INTERVALS.items()}

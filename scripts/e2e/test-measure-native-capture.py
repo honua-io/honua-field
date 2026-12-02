@@ -154,14 +154,42 @@ class CaptureTimingTests(unittest.TestCase):
         lines[2:2] = [line(2, timing["APP"], "outbox-saved", "8123"),
                        line(2, timing["INPUT"], "another-trial-submit", "991")]
         result = measurements("\n".join(lines), token, pid)
-        self.assertEqual(8, result["shutterToDurableOutboxMs"])
+        self.assertEqual(9, result["shutterToDurableOutboxMs"])
         self.assertEqual(1, result["jpegReadyToPhotoAttachedMs"])
         self.assertEqual(2, result["submitToDurableOutboxMs"])
         self.assertEqual(1, result["submissionPersistenceMs"])
 
+    def test_location_and_compression_can_finish_in_either_order(self):
+        for location_index in (3, 4, 5):
+            observed = list(stages)
+            observed.remove((timing["APP"], "geotag-finished"))
+            observed.insert(location_index, (timing["APP"], "geotag-finished"))
+            with patch.dict(trace.__globals__, stages=observed):
+                metrics = measurements("\n".join(trace()), token, pid)
+            self.assertEqual(location_index - 2, metrics["geotagMs"])
+            self.assertEqual(2 if location_index == 4 else 1, metrics["importAndCompressMs"])
+
+    def test_rejects_location_before_return_or_after_attachment(self):
+        for location_index in (2, 6):
+            observed = list(stages)
+            observed.remove((timing["APP"], "geotag-finished"))
+            observed.insert(location_index, (timing["APP"], "geotag-finished"))
+            with patch.dict(trace.__globals__, stages=observed), self.assertRaisesRegex(ValueError, "stages"):
+                measurements("\n".join(trace()), token, pid)
+
+    def test_serial_apk_traces_still_measure_compression_from_finished_geotag(self):
+        serial = [stage for stage in stages if stage != (timing["APP"], "jpeg-started")]
+        with patch.dict(trace.__globals__, stages=serial):
+            old_trace = "\n".join(trace())
+        with self.assertRaisesRegex(ValueError, "stages"):
+            measurements(old_trace, token, pid)
+        metrics = measurements(old_trace, token, pid, allow_serial_trace=True)
+        self.assertEqual(1, metrics["importAndCompressMs"])
+        self.assertEqual(8, metrics["shutterToDurableOutboxMs"])
+
     def test_requires_one_complete_ordered_sequence(self):
         lines = trace()
-        for invalid in [lines[:-2] + lines[-1:], lines[:4] + lines[3:],
+        for invalid in [lines[:-2] + lines[-1:], lines[:2] + [lines[1]] + lines[2:],
                         lines[:1] + lines[2:3] + lines[1:2] + lines[3:]]:
             with self.subTest(trace=invalid), self.assertRaisesRegex(ValueError, "stages"):
                 measurements("\n".join(invalid), token, pid)

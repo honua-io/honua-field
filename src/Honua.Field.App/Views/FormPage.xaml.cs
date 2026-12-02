@@ -418,14 +418,22 @@ public partial class FormPage : ContentPage
             }
         }
 
-        var (geotag, geoMeta) = capturedNow ? await TryCaptureGeotagAsync(field, cameraFix) : (null, null);
-        CaptureTiming.Mark("geotag-finished");
-
-        // Land the original, downscale + re-encode (C8), and keep only the small copy.
+        // The JPEG and location are independent until the attachment is added.
+        var pendingGeotag = ReadPhotoGeotagAsync();
+        CaptureTiming.Mark("jpeg-started");
         var imported = await CaptureFiles.ImportAsync(photo);
-        var compressed = await ImageCompressor.CompressAsync(imported);
-        TryDelete(imported);
+        string compressed;
+        try
+        {
+            compressed = await ImageCompressor.CompressAsync(imported);
+        }
+        finally
+        {
+            TryDelete(imported);
+        }
+
         CaptureTiming.Mark("jpeg-ready");
+        var (geotag, geoMeta) = await pendingGeotag;
 
         var finalPath = compressed;
         var contentType = "image/jpeg";
@@ -456,6 +464,13 @@ public partial class FormPage : ContentPage
             finalPath,
             compressed);
         CaptureTiming.Mark("photo-attached");
+
+        async Task<(FieldGeoPoint? Location, MediaCaptureMetadata? Metadata)> ReadPhotoGeotagAsync()
+        {
+            var fix = capturedNow ? await TryCaptureGeotagAsync(field, cameraFix) : (null, null);
+            CaptureTiming.Mark("geotag-finished");
+            return fix;
+        }
     }
 
     private async Task CaptureVideoAsync(FieldViewModel field)

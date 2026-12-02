@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the installed signed-in Field app against the disposable assigned-work fixture."""
 import argparse
+import gzip
 import hashlib
 import http.client
 import json
@@ -45,8 +46,17 @@ def read_body(handler):
     return handler.rfile.read(length)
 
 
+def receipt_json(data, encoding):
+    encoding = (encoding or "identity").strip().lower()
+    if encoding == "gzip":
+        data = gzip.decompress(data)
+    else:
+        require(encoding == "identity", f"Unsupported receipt content encoding {encoding}")
+    return json.loads(data)
+
+
 class ReceiptProxy:
-    def __init__(self, state, task_id):
+    def __init__(self, state, task_id, upstream_port=5191):
         upstream = ssl.create_default_context(cafile=state / "tls.crt")
         self.replay = threading.Event()
         self.accepted = threading.Event()
@@ -66,10 +76,15 @@ class ReceiptProxy:
                     return
                 path = url.path[len(PREFIX):]
                 target = urlunsplit(("", "", path, url.query, ""))
-                conn = http.client.HTTPSConnection("127.0.0.1", 5191, context=upstream, timeout=45)
+                completion = self.command == "POST" and path == f"/api/v1/tasks/{task_id}/completion"
+                conn = http.client.HTTPSConnection("127.0.0.1", upstream_port, context=upstream, timeout=45)
                 try:
                     body = read_body(self)
                     headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP_HEADERS}
+                    if completion:
+                        # Observe JSON regardless of which codecs the installed HTTP client supports.
+                        headers = {k: v for k, v in headers.items() if k.lower() != "accept-encoding"}
+                        headers["Accept-Encoding"] = "identity"
                     conn.request(self.command, target, body or None, headers)
                     response = conn.getresponse()
                     content = response.read()
@@ -77,8 +92,9 @@ class ReceiptProxy:
                         for operation in ("attachments", "completion", "transitions"):
                             if path == f"/api/v1/tasks/{task_id}/{operation}":
                                 print(f"Assigned inspection {operation} HTTP {response.status}", flush=True)
-                    if self.command == "POST" and path == f"/api/v1/tasks/{task_id}/completion" and 200 <= response.status < 300:
-                        command, receipt = json.loads(body), json.loads(content)
+                    if completion and 200 <= response.status < 300:
+                        command = receipt_json(body, self.headers.get("Content-Encoding"))
+                        receipt = receipt_json(content, response.getheader("Content-Encoding"))
                         require(command["commandId"] == receipt["commandId"], "Unexpected completion identity")
                         if not proxy.replay.is_set():
                             if not proxy.first:

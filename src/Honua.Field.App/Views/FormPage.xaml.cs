@@ -293,7 +293,7 @@ public partial class FormPage : ContentPage
 
             var path = await CaptureFiles.ImportAsync(image);
             var code = await BarcodeDecoder.DecodeAsync(path);
-            TryDelete(path);
+            CaptureFiles.TryDelete(path);
 
             if (code is null)
             {
@@ -359,7 +359,7 @@ public partial class FormPage : ContentPage
             var path = await CaptureFiles.ImportAsync(photo);
             var provider = new AnthropicPhotoToFieldsProvider(_aiHttp, new AnthropicPhotoToFieldsOptions { ApiKey = apiKey });
             var result = await provider.ExtractAsync(path, vm.Session.Form);
-            TryDelete(path);
+            CaptureFiles.TryDelete(path);
 
             var outcome = new AiCaptureService().Apply(vm.Session, result);
             vm.RefreshFields();
@@ -421,10 +421,11 @@ public partial class FormPage : ContentPage
         var (geotag, geoMeta) = capturedNow ? await TryCaptureGeotagAsync(field, cameraFix) : (null, null);
         CaptureTiming.Mark("geotag-finished");
 
-        // Land the original, downscale + re-encode (C8), and keep only the small copy.
-        var imported = await CaptureFiles.ImportAsync(photo);
-        var compressed = await ImageCompressor.CompressAsync(imported);
-        TryDelete(imported);
+        string compressed;
+        using (var source = await photo.OpenReadAsync())
+        {
+            compressed = await ImageCompressor.CompressAsync(source);
+        }
         CaptureTiming.Mark("jpeg-ready");
 
         var finalPath = compressed;
@@ -580,7 +581,7 @@ public partial class FormPage : ContentPage
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException or IOException)
         {
-            TryDelete(result.ImagePath);
+            CaptureFiles.TryDelete(result.ImagePath);
             await DisplayAlert(field.Label, ex.Message, "OK");
         }
     }
@@ -790,7 +791,7 @@ public partial class FormPage : ContentPage
             // metadata); the files made for it would otherwise stay on the device.
             foreach (var path in producedFiles.Distinct(StringComparer.Ordinal))
             {
-                TryDelete(path);
+                CaptureFiles.TryDelete(path);
             }
 
             throw;
@@ -815,22 +816,8 @@ public partial class FormPage : ContentPage
         // by the editor. Cleanup needs to account for all persisted references.
         if (BindingContext is FormPageViewModel { CanDeleteRemovedEvidence: true })
         {
-            TryDelete(path);
+            CaptureFiles.TryDelete(path);
         }
     }
 
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch (IOException)
-        {
-            // Best-effort cleanup of the pre-compression original.
-        }
-    }
 }

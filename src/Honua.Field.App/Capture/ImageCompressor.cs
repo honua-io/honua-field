@@ -37,27 +37,31 @@ public static class ImageCompressor
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
 
         using var input = File.OpenRead(sourcePath);
-        // PlatformImage.FromStream and Downsize both wrap native bitmaps (IImage is
-        // IDisposable); leaving them to the GC finalizer leaks native memory on every
-        // capture on the offline hot path. Dispose the decoded image, and dispose the
-        // downsized intermediate separately — guarding against double-dispose when no
-        // resize was needed and output is the same instance as image.
-        using var image = PlatformImage.FromStream(input);
+        return await CompressAsync(input, maxEdge, quality);
+    }
 
+    internal static async Task<string> CompressAsync(
+        Stream input, int maxEdge = DefaultMaxEdge, float quality = DefaultQuality)
+    {
+        using var image = PlatformImage.FromStream(input);
         var plan = ImageResizePlan.For((int)image.Width, (int)image.Height, maxEdge);
         var resized = plan.ResizeNeeded ? image.Downsize(maxEdge) : null;
-        var output = resized ?? image;
-
+        using var intermediate = ReferenceEquals(resized, image) ? null : resized;
+        var destination = CaptureFiles.NewPath(".jpg");
+        var file = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         try
         {
-            var destination = CaptureFiles.NewPath(".jpg");
-            using var stream = File.Create(destination);
-            await output.SaveAsync(stream, ImageFormat.Jpeg, quality);
+            using (file)
+            {
+                await (intermediate ?? image).SaveAsync(file, ImageFormat.Jpeg, quality);
+            }
+
             return destination;
         }
-        finally
+        catch
         {
-            resized?.Dispose();
+            CaptureFiles.TryDelete(destination);
+            throw;
         }
     }
 }

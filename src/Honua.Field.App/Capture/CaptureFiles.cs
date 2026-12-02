@@ -27,6 +27,18 @@ public static class CaptureFiles
     public static string NewPath(string extension)
         => Path.Combine(MediaDirectory, $"{Guid.NewGuid():n}{extension}");
 
+    internal static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort cleanup of a discarded capture.
+        }
+    }
+
     /// <summary>Copies a picker/camera result into <see cref="MediaDirectory"/>.</summary>
     /// <param name="file">The captured or picked file.</param>
     /// <returns>The stable local path of the imported copy.</returns>

@@ -48,10 +48,10 @@ internal sealed class CompatibilityRasterMap(CompatibilityRasterTiles tiles, Cap
                 var screenX = (float)(tx * tile - originX);
                 var screenY = (float)(ty * tile - originY);
 
-                var image = tiles.Get(overlay.Zoom, tx, ty);
-                if (image is not null)
+                using var lease = tiles.Acquire(overlay.Zoom, tx, ty);
+                if (lease is not null)
                 {
-                    canvas.DrawImage(image, screenX, screenY, tile, tile);
+                    canvas.DrawImage(lease.Image, screenX, screenY, tile, tile);
                 }
             }
         }

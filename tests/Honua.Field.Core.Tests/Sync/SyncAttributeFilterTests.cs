@@ -99,11 +99,24 @@ public class SyncAttributeFilterTests
         Assert.Equal("priority >= 5", SyncAttributeFilter.Parse("  priority >= 5  ").Where);
     }
 
+    [Fact]
+    public void Like_collapses_repeated_percent_wildcards_without_backtracking()
+    {
+        var filter = SyncAttributeFilter.Parse("name LIKE 'a%%%%%%%%%%%%%%%%%%%%%%z'");
+        var input = new string('a', 5000);
+
+        Assert.False(filter.Matches(Record(("name", input))));
+        Assert.True(filter.Matches(Record(("name", input + "z"))));
+    }
+
     [Theory]
     [InlineData("priority >=")]
     [InlineData("= 5")]
     [InlineData("kind IN ()")]
     [InlineData("status LIKE")]
+    [InlineData("status = 'open")]
+    [InlineData("note = 'O''Brien")]
+    [InlineData("status = '")]
     public void Malformed_clause_fails_fast(string where)
     {
         Assert.Throws<FormatException>(() => SyncAttributeFilter.Parse(where));

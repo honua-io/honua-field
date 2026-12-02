@@ -18,7 +18,11 @@ namespace Honua.Field.App.Views;
 /// </summary>
 public partial class ExportPage : ContentPage
 {
+    private const string ExportSubdirectory = "exports";
+    private static readonly TimeSpan StaleExportMaxAge = TimeSpan.FromMinutes(15);
+
     private readonly RecordBook _book;
+    private string? _lastExportPath;
 
     public ExportPage(RecordBook book)
     {
@@ -29,20 +33,47 @@ public partial class ExportPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
-        await _book.InitializeAsync();
-        BindingContext = new ExportViewModel(
-            SampleForms.FieldSite(),
-            _book.All.Select(e => e.Record));
+        CleanupStaleExports();
+        try
+        {
+            await _book.InitializeAsync();
+            BindingContext = new ExportViewModel(
+                SampleForms.FieldSite(),
+                _book.All.Select(e => e.Record));
+        }
+        catch (Exception ex)
+        {
+            StatusLabel.Text = $"Could not load records for export: {ex.Message}";
+        }
     }
 
-    private async void OnExportCsv(object? sender, EventArgs e) =>
-        await ShareTextAsync(vm => vm.ExportCsv(), "csv", "text/csv", "CSV export");
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        CleanupStaleExports();
+    }
 
-    private async void OnExportGeoJson(object? sender, EventArgs e) =>
-        await ShareTextAsync(vm => vm.ExportGeoJson(), "geojson", "application/geo+json", "GeoJSON export");
+    private async void OnExportCsv(object? sender, EventArgs e)
+        => await RunShareSafelyAsync(vm => vm.ExportCsv(), "csv", "text/csv", "CSV export");
 
-    private async void OnReportLatest(object? sender, EventArgs e) =>
-        await ShareTextAsync(vm => vm.RenderLatestReport(), "md", "text/markdown", "Record report");
+    private async void OnExportGeoJson(object? sender, EventArgs e)
+        => await RunShareSafelyAsync(vm => vm.ExportGeoJson(), "geojson", "application/geo+json", "GeoJSON export");
+
+    private async void OnReportLatest(object? sender, EventArgs e)
+        => await RunShareSafelyAsync(vm => vm.RenderLatestReport(), "md", "text/markdown", "Record report");
+
+    private async Task RunShareSafelyAsync(
+        Func<ExportViewModel, string> produce, string extension, string contentType, string title)
+    {
+        try
+        {
+            await ShareTextAsync(produce, extension, contentType, title);
+        }
+        catch (Exception ex)
+        {
+            StatusLabel.Text = $"{title} failed: {ex.Message}";
+        }
+    }
 
     private async Task ShareTextAsync(Func<ExportViewModel, string> produce, string extension, string contentType, string title)
     {
@@ -57,10 +88,18 @@ public partial class ExportPage : ContentPage
             return;
         }
 
+        string? path = null;
         try
         {
+            // Remove any prior export created on this page and expired leftovers before writing a new file.
+            DeleteFileQuietly(_lastExportPath);
+            _lastExportPath = null;
+            CleanupStaleExports();
+
             var text = produce(vm);
-            var path = Path.Combine(FileSystem.CacheDirectory, $"{vm.FileBaseName}.{extension}");
+            var exportDir = Path.Combine(FileSystem.CacheDirectory, ExportSubdirectory);
+            Directory.CreateDirectory(exportDir);
+            path = Path.Combine(exportDir, $"{vm.FileBaseName}-{Guid.NewGuid():N}.{extension}");
             await File.WriteAllTextAsync(path, text);
 
             await Share.Default.RequestAsync(new ShareFileRequest
@@ -69,11 +108,78 @@ public partial class ExportPage : ContentPage
                 File = new ShareFile(path, contentType),
             });
 
+            // Retain only the active shared file briefly while the OS share target reads it;
+            // the next export or page reappear cleans it up.
+            _lastExportPath = path;
             StatusLabel.Text = $"{title} ready — {text.Length} characters shared.";
         }
         catch (Exception ex)
         {
+            DeleteFileQuietly(path);
             StatusLabel.Text = $"{title} failed: {ex.Message}";
+        }
+    }
+
+    private void CleanupStaleExports()
+    {
+        try
+        {
+            var exportDir = Path.Combine(FileSystem.CacheDirectory, ExportSubdirectory);
+            if (!Directory.Exists(exportDir))
+            {
+                return;
+            }
+
+            var cutoff = DateTime.UtcNow - StaleExportMaxAge;
+            foreach (var file in Directory.EnumerateFiles(exportDir))
+            {
+                if (string.Equals(file, _lastExportPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(file) < cutoff)
+                    {
+                        File.Delete(file);
+                    }
+                }
+                catch (IOException)
+                {
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private static void DeleteFileQuietly(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
         }
     }
 }

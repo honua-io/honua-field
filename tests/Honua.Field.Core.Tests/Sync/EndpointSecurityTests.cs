@@ -10,13 +10,30 @@ public class EndpointSecurityTests
     [Theory]
     [InlineData("https://collect.honua.io", true)]   // https anywhere
     [InlineData("https://10.0.2.2:18080", true)]
-    [InlineData("http://10.0.2.2:18080", true)]       // emulator host loopback, cleartext ok
     [InlineData("http://localhost:18080", true)]
     [InlineData("http://127.0.0.1:5000", true)]
     [InlineData("http://collect.honua.io", false)]    // cleartext to a real host
     [InlineData("http://192.168.1.50:8080", false)]   // cleartext to a LAN host
     public void IsTransportSecure_allows_https_or_loopback_cleartext_only(string url, bool expected)
         => Assert.Equal(expected, EndpointSecurity.IsTransportSecure(new Uri(url)));
+
+    [Fact]
+    public void IsTransportSecure_gates_emulator_host_alias_by_configuration()
+    {
+        var emulatorUri = new Uri("http://10.0.2.2:18080");
+#if DEBUG
+        Assert.True(EndpointSecurity.IsDevelopmentLoopback(emulatorUri));
+        Assert.True(EndpointSecurity.IsTransportSecure(emulatorUri));
+#else
+        Assert.False(EndpointSecurity.IsDevelopmentLoopback(emulatorUri));
+        Assert.False(EndpointSecurity.IsTransportSecure(emulatorUri));
+        Assert.Throws<InvalidOperationException>(() => EndpointSecurity.EnsureSecureTransport(emulatorUri));
+#endif
+        Assert.True(EndpointSecurity.IsDevelopmentLoopback(emulatorUri, allowEmulatorHostAlias: true));
+        Assert.True(EndpointSecurity.IsTransportSecure(emulatorUri, allowEmulatorHostAlias: true));
+        Assert.False(EndpointSecurity.IsDevelopmentLoopback(emulatorUri, allowEmulatorHostAlias: false));
+        Assert.False(EndpointSecurity.IsTransportSecure(emulatorUri, allowEmulatorHostAlias: false));
+    }
 
     [Fact]
     public void EnsureSecureTransport_throws_for_cleartext_to_a_real_host()
@@ -30,7 +47,8 @@ public class EndpointSecurityTests
     public void EnsureSecureTransport_passes_for_https_and_loopback()
     {
         EndpointSecurity.EnsureSecureTransport(new Uri("https://collect.honua.io"));
-        EndpointSecurity.EnsureSecureTransport(new Uri("http://10.0.2.2:18080"));
+        EndpointSecurity.EnsureSecureTransport(new Uri("http://127.0.0.1:18080"));
+        EndpointSecurity.EnsureSecureTransport(new Uri("https://10.0.2.2:18080"));
         // no throw
     }
 }

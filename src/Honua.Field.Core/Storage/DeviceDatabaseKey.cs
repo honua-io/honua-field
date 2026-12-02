@@ -9,16 +9,29 @@ namespace Honua.Field.Core.Storage;
 public sealed class DeviceDatabaseKey(Func<Task<string?>> readKey, Func<string, Task> storeKey, params string[] databasePaths)
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private string? _cachedKey;
 
     /// <summary>Returns the installed key, or creates one on a fresh installation.</summary>
     public async Task<string> GetOrCreateAsync()
     {
+        var cached = Volatile.Read(ref _cachedKey);
+        if (!string.IsNullOrEmpty(cached))
+        {
+            return cached;
+        }
+
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
+            if (!string.IsNullOrEmpty(_cachedKey))
+            {
+                return _cachedKey;
+            }
+
             var existing = await readKey().ConfigureAwait(false);
             if (!string.IsNullOrEmpty(existing))
             {
+                Volatile.Write(ref _cachedKey, existing);
                 return existing;
             }
 
@@ -34,6 +47,7 @@ public sealed class DeviceDatabaseKey(Func<Task<string?>> readKey, Func<string, 
 
             var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
             await storeKey(key).ConfigureAwait(false);
+            Volatile.Write(ref _cachedKey, key);
             return key;
         }
         finally

@@ -9,6 +9,7 @@ on:
       - '.github/workflows/run-assigned-work-android-gate.sh'
       - 'scripts/e2e/run-assigned-work-android.py'
       - 'scripts/e2e/check-assigned-inspection.py'
+      - 'scripts/e2e/test-check-assigned-inspection.py'
       - '.github/workflows/build-assigned-pilot-packages.sh'
       - 'scripts/e2e/assigned-work-input/**'
       - 'scripts/e2e/fixtures/**'
@@ -31,7 +32,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Check the optional installed smoke harness
-        run: python3 -m py_compile scripts/e2e/run-assigned-work-android.py scripts/e2e/check-assigned-inspection.py
+        run: |
+          python3 -m py_compile scripts/e2e/run-assigned-work-android.py scripts/e2e/check-assigned-inspection.py
+          python3 scripts/e2e/test-check-assigned-inspection.py
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json

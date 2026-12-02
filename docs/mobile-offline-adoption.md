@@ -230,8 +230,8 @@ Use the founder’s iPhone and a fresh installation of Honua Field
 
 A fresh install also supports a serverless Outbox check. With Airplane Mode
 on and Wi-Fi off, choose **Capture → Sample Inspection Demo**. Enter a
-recognizable **Site name**, leave **Status** and **Priority** at their
-defaults, and tap **Submit**. Note the ID under **Records → Outbox**. Close
+recognizable **Site name**, select **New** for **Status**, leave **Priority**
+at **Normal**, and tap **Submit**. Note the ID under **Records → Outbox**. Close
 and relaunch Field while still offline and verify the same ID is listed.
 Record this as an Outbox result separately from the published-form draft.
 

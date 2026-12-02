@@ -84,6 +84,18 @@ so the elapsed times do not establish a relative speedup for either shell.
 
 ## Reproduction
 
+For the native cold-start measurement, use a dedicated Android emulator with
+Field and its fixture helper uninstalled. Build the helper with
+`bash scripts/e2e/assigned-work-input/build.sh /tmp/field-startup-helper`.
+Then run `python3 scripts/e2e/measure-native-startup.py --apk field-preview.apk --helper /tmp/field-startup-helper/input.apk --serial emulator-5554 --output startup`.
+The driver saves one Sample Inspection in airplane mode, force-stops Field
+before each of five trials, and checks the same saved ID and pending count on
+each launch. It records installed APK and signer digests, device monotonic
+timestamps and the main activity's HWUI frame statistics. The driver restores
+airplane mode and uninstalls its two packages on exit. The [Android timing
+workflow](../../.github/workflows/native-capture-timing.yml) archives
+`startup/startup.json` and the raw probe and frame logs.
+
 To measure the shipping MAUI capture flow, install its signed Release APK on a
 fresh Android emulator with a working camera through the [native camera timing
 driver](../../scripts/e2e/measure-native-capture.py). For example, run

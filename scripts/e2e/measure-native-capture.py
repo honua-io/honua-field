@@ -118,12 +118,38 @@ def mark_up_warmup_photo(device):
     device.screen(has_saved_overlay, "photo with one saved markup")
 
 
+def record_footer(device, directory, name, *, enabled):
+    def footer_matches(root):
+        nodes = [node for node in root.iter("node") if node.get("package") == PACKAGE]
+        submit = next((node for node in nodes if node.get("class") == "android.widget.Button"
+                       and node.get("text", "").casefold() == "submit"), None)
+        if submit is None or submit.get("enabled") != str(enabled).lower():
+            return None
+        left, top, right, bottom = device.bounds(submit)
+        if right <= left or bottom <= top:
+            return None
+        summaries = [n for n in nodes if n.get("text", "").endswith("field(s) need attention.")]
+        if bool(summaries) == enabled:
+            return None
+        if any(submit in n.iter("node") for n in nodes if n.get("scrollable") == "true"):
+            raise RuntimeError("Submit is inside the scrolling form")
+        return True
+
+    device.screen(footer_matches, f"visible {name} footer")
+    (directory / f"footer-{name}.xml").write_bytes(device.adb("exec-out", "cat", device.xml_path))
+    (directory / f"footer-{name}.png").write_bytes(device.adb("exec-out", "screencap", "-p"))
+
+
 def trial(device, directory, index, camera):
     token = uuid.uuid4().hex
     tap(device, ["Sample Inspection Demo"], scroll=True)
+    if index == 1:
+        record_footer(device, directory, "empty", enabled=False)
     tap(device, ["site_name"])
     device.shell("input", "text", "Timing" + token[:8])
     device.element("Timing" + token[:8])
+    if index == 1:
+        record_footer(device, directory, "editing", enabled=False)
     device.shell("input", "keyevent", "4")
     tap(device, ["status"])
     tap(device, ["New"])
@@ -139,7 +165,8 @@ def trial(device, directory, index, camera):
     control(device, ["1 attached"], PACKAGE)
     if index == 1:
         mark_up_warmup_photo(device)
-    tap(device, ["Submit"], scroll=True, marker=token + "-submit")
+        record_footer(device, directory, "ready", enabled=True)
+    tap(device, ["Submit"], marker=token + "-submit")
     tap(device, ["Sync"])
     header = f"Outbox {index} · Conflicts 0 · Sent 0 · Failed 0"
     device.element(header)

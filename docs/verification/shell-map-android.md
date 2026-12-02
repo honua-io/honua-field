@@ -51,6 +51,18 @@ worker or rendering cause remains undetermined.
 
 ## Reproduction
 
+To measure the shipping MAUI capture flow, install its signed Release APK on a
+fresh Android emulator with a working camera through the [native camera timing
+driver](../../scripts/e2e/measure-native-capture.py). For example, run
+`python3 scripts/e2e/measure-native-capture.py --apk field-preview.apk --serial emulator-5554 --output timing`.
+The driver submits a Sample Inspection in airplane mode, force-stops Field and
+checks the Outbox count after each restart. `timing.json` contains the APK hash,
+emulator fingerprint, one warm-up, five measured trials and medians. The total
+includes camera confirmation, skipping optional markup and tapping Submit. The
+individual intervals separate those actions from geotagging, JPEG processing
+and the encrypted Outbox write. The [Android timing workflow](../../.github/workflows/native-capture-timing.yml)
+archives the report and device timing logs.
+
 The Android 13 / API 33 `sdk_gphone64_x86_64` emulator used KVM on an Intel Core
 Ultra 7 165H running WSL2 (`6.18.58.1-microsoft-standard-WSL2`). Its screen
 was 1440 × 3040 at 640 dpi. It used stock WebView 109.0.5414.123 and

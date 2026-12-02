@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Measure offline camera-to-Outbox latency on a fresh Android emulator with a signed APK."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import runpy
+import shlex
+import statistics
+import uuid
+
+here = Path(__file__).resolve().parent
+base = runpy.run_path(str(here / "run-installed-android-upgrade.py"))
+Android, PACKAGE = base["Android"], base["PACKAGE"]
+set_airplane_mode = runpy.run_path(str(here / "run-ordinary-photo-android.py"))["set_airplane_mode"]
+INPUT, APP = "FieldCaptureInput", "FieldCapturePerf"
+STAGES = (
+    (INPUT, "shutter"), (INPUT, "confirm"), (APP, "camera-returned"), (APP, "geotag-finished"),
+    (APP, "jpeg-ready"), (INPUT, "skip"), (APP, "photo-attached"), (INPUT, "submit"),
+    (APP, "submission-started"), (APP, "outbox-saved"), (INPUT, "end"),
+)
+INTERVALS = {
+    "shutterToDurableOutboxMs": ("shutter", "outbox-saved"),
+    "shutterToConfirmationMs": ("shutter", "confirm"),
+    "confirmationToAppMs": ("confirm", "camera-returned"),
+    "geotagMs": ("camera-returned", "geotag-finished"),
+    "importAndCompressMs": ("geotag-finished", "jpeg-ready"),
+    "markupPromptToSkipMs": ("jpeg-ready", "skip"),
+    "skipToPhotoAttachedMs": ("skip", "photo-attached"),
+    "attachedToSubmitMs": ("photo-attached", "submit"),
+    "submitToDurableOutboxMs": ("submit", "outbox-saved"),
+    "submissionPersistenceMs": ("submission-started", "outbox-saved"),
+}
+LINE = re.compile(r"^\s*(\d+)\.(\d{6})\s+(\d+)\s+\d+\s+[VDIWEF]\s+(\w+)\s*:\s*(\S+)\s*$")
+
+
+def measurements(trace, token, app_pid):
+    events = []
+    recording = False
+    for line in trace.splitlines():
+        match = LINE.fullmatch(line)
+        if not match:
+            continue
+        seconds, micros, pid, tag, message = match.groups()
+        if tag == INPUT and message.startswith(token + "-"):
+            stage = message[len(token) + 1:]
+            if stage == "shutter":
+                recording = True
+        elif recording and tag == APP and pid == app_pid:
+            stage = message
+        else:
+            continue
+        events.append((tag, stage, int(seconds) * 1_000_000 + int(micros)))
+        if stage == "end":
+            recording = False
+    if [(tag, stage) for tag, stage, stamp in events] != list(STAGES):
+        raise ValueError(f"Capture stages missing, duplicated or out of order: {[e[1] for e in events]}")
+    stamps = {stage: stamp for tag, stage, stamp in events}
+    if list(stamps.values()) != sorted(stamps.values()):
+        raise ValueError("Device clock moved backwards")
+    return {metric: (stamps[after] - stamps[before]) / 1000
+            for metric, (before, after) in INTERVALS.items()}
+
+
+def control(device, names, package, scroll=False):
+    wanted = {name.casefold() for name in names}
+
+    def locate(root):
+        nodes = [node for node in root.iter("node") if node.get("package") == package]
+        # Android pickers can share their visible field label's text. Prefer the
+        # MAUI AutomationId over accessibility text and translated captions.
+        for attribute in ("resource-id", "content-desc", "text"):
+            for node in nodes:
+                value = node.get(attribute, "")
+                if attribute == "resource-id":
+                    value = value.rsplit("/", 1)[-1]
+                if value.casefold() in wanted:
+                    return node
+        if scroll:
+            area = next((node for node in nodes if node.get("scrollable") == "true"), None)
+            if area is not None:
+                l, t, r, b = device.bounds(area)
+                x = (l + r) // 2
+                device.shell("input", "swipe", str(x), str((3*b+t)//4), str(x), str((b+3*t)//4), "320")
+        return None
+
+    return device.screen(locate, " or ".join(names), timeout=75)
+
+
+def tap(device, names, *, package=PACKAGE, scroll=False, marker=None):
+    left, top, right, bottom = device.bounds(control(device, names, package, scroll))
+    # One device shell invocation timestamps the action immediately before dispatch.
+    command = f"input tap {(left + right)//2} {(top + bottom)//2}"
+    if marker:
+        command = f"log -t {INPUT} {marker} && " + command
+    device.shell(command)
+
+
+def logcat(device):
+    return device.shell("logcat", "-d", "-b", "main", "-v", "threadtime", "-v", "monotonic",
+                        "-v", "usec", "-s", APP + ":D", INPUT + ":I")
+
+
+def trial(device, directory, index, camera):
+    token = uuid.uuid4().hex
+    tap(device, ["Sample Inspection Demo"], scroll=True)
+    tap(device, ["site_name"])
+    device.shell("input", "text", "Timing" + token[:8])
+    device.element("Timing" + token[:8])
+    device.shell("input", "keyevent", "4")
+    tap(device, ["status"])
+    tap(device, ["New"])
+    tap(device, ["Add photo"], scroll=True)
+    tap(device, ["Take photo"])
+    pid = device.shell("pidof", PACKAGE)
+    if not pid.isdigit():
+        raise RuntimeError("Cannot identify the active Field process")
+    tap(device, ["shutter_button", "photo_capture", "Take photo", "Take picture", "Shutter"],
+        package=camera, marker=token + "-shutter")
+    tap(device, ["done_button", "btn_done", "review_done", "done", "Use photo", "Confirm"],
+        package=camera, marker=token + "-confirm")
+    tap(device, ["Skip"], marker=token + "-skip")
+    control(device, ["1 attached"], PACKAGE)
+    tap(device, ["Submit"], scroll=True, marker=token + "-submit")
+    tap(device, ["Sync"])
+    header = f"Outbox {index} · Conflicts 0 · Sent 0 · Failed 0"
+    device.element(header)
+    device.shell("log", "-t", INPUT, token + "-end")
+    trace = logcat(device)
+    (directory / f"trial-{index}.log").write_text(trace)
+    metrics = measurements(trace, token, pid)
+    device.shell("am", "force-stop", PACKAGE)
+    device.launch()
+    tap(device, ["Sync"])
+    device.element(header)
+    tap(device, ["Capture"])
+    return {"trial": index, "warmup": index == 1, "restoredOutboxCount": index, "metrics": metrics}
+
+
+def run(device, apk, directory, count):
+    if device.shell("getprop", "ro.kernel.qemu") != "1":
+        raise RuntimeError("A dedicated emulator is required")
+    if f"package:{PACKAGE}" in device.shell("pm", "list", "packages", "-u", PACKAGE).splitlines():
+        raise RuntimeError("Field is already installed. Select a fresh emulator.")
+    resolved = device.shell("cmd", "package", "resolve-activity", "--brief", "-a",
+                            "android.media.action.IMAGE_CAPTURE").splitlines()
+    component = resolved[-1] if resolved else ""
+    if not re.fullmatch(r"[\w.]+/[\w.$]+", component) or component.startswith(("android/", PACKAGE + "/")):
+        raise RuntimeError(f"No single external camera handles image capture: {component}")
+    camera = component.split("/")[0]
+    level = device.shell("getprop", "log.tag." + APP)
+    airplane = device.shell("settings", "get", "global", "airplane_mode_on")
+    directory.mkdir(parents=True, exist_ok=True)
+    with apk.open("rb") as data:
+        digest = hashlib.file_digest(data, "sha256").hexdigest()
+    report = {"apkSha256": digest, "device": device.shell("getprop", "ro.build.fingerprint"),
+              "camera": camera, "clock": "Android logcat monotonic microseconds",
+              "includesAutomatedUiInteraction": True, "trials": []}
+    def persist():
+        (directory / "timing.json").write_text(json.dumps(report, indent=2) + "\n")
+    persist()
+    try:
+        device.install(apk, verify_run_as=False)
+        for permission in ["CAMERA", "ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"]:
+            device.shell("pm", "grant", PACKAGE, "android.permission." + permission)
+        set_airplane_mode(device, True)
+        device.shell("setprop", "log.tag." + APP, "DEBUG")
+        device.launch()
+        for index in range(1, count + 2):
+            print(f"Native capture {index}/{count + 1}", flush=True)
+            report["trials"].append(trial(device, directory, index, camera))
+            persist()
+        report["medianMs"] = {key: statistics.median(t["metrics"][key] for t in report["trials"][1:])
+                              for key in INTERVALS}
+        persist()
+    except Exception as error:
+        report["error"] = str(error)
+        persist()
+        (directory / "failure.log").write_text(logcat(device))
+        (directory / "failure.png").write_bytes(device.adb("exec-out", "screencap", "-p"))
+        raise
+    finally:
+        device.shell("setprop log.tag." + APP + " " + shlex.quote(level))
+        set_airplane_mode(device, airplane == "1")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apk", type=Path, required=True)
+    parser.add_argument("--serial", required=True)
+    parser.add_argument("--adb", default="adb")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--trials", type=int, default=5)
+    args = parser.parse_args()
+    if args.trials < 1:
+        parser.error("--trials must be positive")
+    run(Android(args.adb, args.serial), args.apk, args.output, args.trials)

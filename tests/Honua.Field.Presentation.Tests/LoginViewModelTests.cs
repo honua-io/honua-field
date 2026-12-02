@@ -233,6 +233,34 @@ public class LoginViewModelTests
     }
 
     [Fact]
+    public async Task ReopenedAccountScreen_RetainsSignOutRetryAndProtectsPersistedAccount()
+    {
+        var storage = new TestSessionPersistence { FailClear = true };
+        var live = new AuthSessionStore();
+        var manager = new AuthSessionManager(live, storage);
+        var first = AccountScreen(manager);
+        await first.LoginAsync();
+        await first.SignOutAsync();
+
+        var reopened = AccountScreen(manager);
+        await reopened.RestoreAsync();
+        Assert.Equal("Retry sign out", reopened.SignOutText);
+        Assert.False(reopened.LoginCommand.CanExecute(null));
+        Assert.NotNull(reopened.ErrorMessage);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.SignInAsync(SampleSession()));
+        Assert.Equal("operator-a", storage.Saved?.UserId);
+        Assert.Null(live.Current);
+
+        storage.FailClear = false;
+        await reopened.SignOutAsync();
+        Assert.True(reopened.LoginCommand.CanExecute(null));
+        reopened.Username = "operator-b";
+        reopened.Password = "second";
+        await reopened.LoginAsync();
+        Assert.Equal("operator-b", storage.Saved?.UserId);
+    }
+
+    [Fact]
     public async Task FailedSignInPersistence_DoesNotExposeTokenToTransportOrReportSuccess()
     {
         var live = new AuthSessionStore();
@@ -245,8 +273,11 @@ public class LoginViewModelTests
     }
 
     private static LoginViewModel AccountScreen(AuthSessionStore live, ISessionPersistence storage) =>
+        AccountScreen(new AuthSessionManager(live, storage));
+
+    private static LoginViewModel AccountScreen(AuthSessionManager manager) =>
         new((name, _, _) => Task.FromResult<AuthSession?>(SampleSession() with { UserId = name, DisplayName = name }),
-            new AuthSessionManager(live, storage)) { Username = "operator-a", Password = "first" };
+            manager) { Username = "operator-a", Password = "first" };
 
     private sealed class TestSessionPersistence : ISessionPersistence
     {

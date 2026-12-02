@@ -173,129 +173,159 @@ def route(device, ports, online):
             raise RuntimeError(f"{error}; settings={radios}, default={active[1] if active else 'unreported'}") from error
 
 
-def sign_in_device(device, url, input_apk, credentials):
-    override = gate["ordinary"]["OVERRIDE"]
-    subprocess.run([*device.command, "shell", f"run-as {PACKAGE} sh -c 'mkdir -p files && cat > {override}'"],
-                   input=json.dumps({"server": {"baseUrl": url}}), text=True, check=True, timeout=30)
-    auth_gate["launch_and_check"](device, "sign-in")
-    device.tap("More", kind="FrameLayout")
-    device.tap("Account")
-    auth_gate["enter"](device, input_apk, credentials["username"], credentials["password"])
-    device.tap("Sign in", kind="Button")
-    device.screen(lambda root: any(n.get("package") == PACKAGE and n.get("text", "").startswith("Signed in as ")
-                                   for n in root.iter("node")) or None, "authenticated worker")
-    device.shell("am", "force-stop", PACKAGE)
+class TwoWorkerGate:
+    def __init__(self, args):
+        self.args = args
+        self.devices = [Android(os.environ.get("ADB", "adb"), serial) for serial in (args.client_a, args.client_b)]
+        self.ports = (args.port,)
+        self.names = [f"Worker{letter}{uuid.uuid4().hex[:8]}" for letter in ("A", "B")]
+        self.owned = []
+        self.report = {"passed": False, "service": SERVICE, "layer": LAYER, "objectId": SITE,
+                       "apkSha256": hashlib.sha256(args.apk.read_bytes()).hexdigest()}
 
+    def authenticate(self):
+        paths = [self.args.worker_a_credentials, self.args.worker_b_credentials, self.args.operator_key]
+        check(all(path.stat().st_mode & 0o077 == 0 for path in paths), "Use private credential files")
+        self.credentials = [json.loads(p.read_text()) for p in paths[:2]]
+        self.operator = self.args.operator_key.read_text().strip()
+        self.fixture = Fixture(self.args.port, self.args.ca)
+        self.sessions = [self.fixture.sign_in(worker) for worker in self.credentials]
+        for key in ("actorId", "personalActorId"):
+            ids = [profile[key] for _, profile in self.sessions]
+            check(len(set(ids)) == 2, "Use different authenticated workers")
+            self.report[key] = ids
 
-def adjudicate(fixture, operator, replica, conflict, names):
-    path = f"/api/v1/admin/services/{SERVICE}/replicas/{replica}/conflicts/{conflict}"
-    headers = {"X-API-Key": operator, "Content-Type": "application/json"}
-    detail = fixture.call(path, headers)["data"]
-    check(detail["status"] == "pending" and detail["objectId"] == SITE and detail["layerId"] == LAYER
-          and detail["conflictId"] == conflict and detail["replicaId"] == replica, "Operator read a different conflict")
-    check(detail["clientState"]["attributes"]["site_name"] == names[1]
-          and detail["serverState"]["attributes"]["site_name"] == names[0], "Conflict omitted the competing states")
-    resolved = fixture.call(path + "/resolve", headers, json.dumps({"action": "acceptClient"}).encode())["data"]
-    check(resolved["committedNewServerState"] is True and resolved["conflict"]["status"] == "resolved",
-          "Resolution did not commit the held edit")
-    stored = fixture.call(path, headers)["data"]
-    check(stored["conflictId"] == conflict and stored["replicaId"] == replica
-          and stored["status"] == "resolved" and stored["resolutionAction"] == "acceptClient",
-          "Operator could not read back the saved resolution for the held conflict")
-    return {"before": detail["status"], "after": stored["status"], "action": stored["resolutionAction"],
-            "clientName": names[1], "serverName": names[0], "committed": True, "effect": resolved["effect"]}
+    def verify_starting_state(self):
+        boot_ids = []
+        for device in self.devices:
+            check(device.shell("getprop", "ro.kernel.qemu") == "1", "Use two disposable Android emulators")
+            boot_ids.append(str(uuid.UUID(device.shell("cat", "/proc/sys/kernel/random/boot_id"))))
+            check(not device.shell("pm", "list", "packages", PACKAGE), "A clean install is required")
+            check(not device.adb("reverse", "--list").strip(), "Use emulators without existing reverse routes")
+        check(len(set(boot_ids)) == 2, "Select independently booted Android devices")
+        self.report["bootIds"] = boot_ids
+        initial = read_site(self.fixture, self.sessions[0][0])
+        check(initial == SEED_NAME, "The fixture did not start with the seeded value")
+        self.report["initial"] = initial
 
+    def sign_in(self, device, credentials):
+        override = gate["ordinary"]["OVERRIDE"]
+        subprocess.run([*device.command, "shell", f"run-as {PACKAGE} sh -c 'mkdir -p files && cat > {override}'"],
+                       input=json.dumps({"server": {"baseUrl": self.fixture.url}}), text=True, check=True, timeout=30)
+        auth_gate["launch_and_check"](device, "sign-in")
+        device.tap("More", kind="FrameLayout")
+        device.tap("Account")
+        auth_gate["enter"](device, self.args.input_apk, credentials["username"], credentials["password"])
+        device.tap("Sign in", kind="Button")
+        device.screen(lambda root: any(n.get("package") == PACKAGE and n.get("text", "").startswith("Signed in as ")
+                                       for n in root.iter("node")) or None, "authenticated worker")
+        device.shell("am", "force-stop", PACKAGE)
 
-def run(args, report):
-    devices = [Android(os.environ.get("ADB", "adb"), serial) for serial in (args.client_a, args.client_b)]
-    paths = [args.worker_a_credentials, args.worker_b_credentials, args.operator_key]
-    check(all(path.stat().st_mode & 0o077 == 0 for path in paths), "Use private credential files")
-    credentials = [json.loads(p.read_text()) for p in paths[:2]]
-    operator = args.operator_key.read_text().strip()
-    fixture = Fixture(args.port, args.ca)
-    sessions = [fixture.sign_in(c) for c in credentials]
-    workers = [headers for headers, _ in sessions]
-    for key in ("actorId", "personalActorId"):
-        ids = [profile[key] for _, profile in sessions]
-        check(len(set(ids)) == 2, "Use different authenticated workers")
-        report[key] = ids
-    boot_ids = []
-    for device in devices:
-        check(device.shell("getprop", "ro.kernel.qemu") == "1", "Use two disposable Android emulators")
-        boot_ids.append(str(uuid.UUID(device.shell("cat", "/proc/sys/kernel/random/boot_id"))))
-        check(not device.shell("pm", "list", "packages", PACKAGE), "A clean install is required")
-        check(not device.adb("reverse", "--list").strip(), "Use emulators without existing reverse routes")
-    check(len(set(boot_ids)) == 2, "Select independently booted Android devices")
-    report["bootIds"] = boot_ids
-    initial = read_site(fixture, workers[0])
-    check(initial == SEED_NAME, "The fixture did not start with the seeded value")
-    report["initial"] = initial
-    names = [f"Worker{letter}{uuid.uuid4().hex[:8]}" for letter in ("A", "B")]
-    ports = (args.port,)
-    owned = []
-    try:
-        baselines = report["baselines"] = []
-        for device, worker in zip(devices, credentials):
-            print(f"Installing client {len(owned)+1}", flush=True)
-            owned.append(device)
-            device.install(args.apk)
-            route(device, ports, True)
+    def adjudicate(self, replica, conflict):
+        path = f"/api/v1/admin/services/{SERVICE}/replicas/{replica}/conflicts/{conflict}"
+        headers = {"X-API-Key": self.operator, "Content-Type": "application/json"}
+        detail = self.fixture.call(path, headers)["data"]
+        check(detail["status"] == "pending" and detail["objectId"] == SITE and detail["layerId"] == LAYER
+              and detail["conflictId"] == conflict and detail["replicaId"] == replica, "Operator read a different conflict")
+        check(detail["clientState"]["attributes"]["site_name"] == self.names[1]
+              and detail["serverState"]["attributes"]["site_name"] == self.names[0], "Conflict omitted the competing states")
+        resolved = self.fixture.call(path + "/resolve", headers, json.dumps({"action": "acceptClient"}).encode())["data"]
+        check(resolved["committedNewServerState"] is True and resolved["conflict"]["status"] == "resolved",
+              "Resolution did not commit the held edit")
+        stored = self.fixture.call(path, headers)["data"]
+        check(stored["conflictId"] == conflict and stored["replicaId"] == replica
+              and stored["status"] == "resolved" and stored["resolutionAction"] == "acceptClient",
+              "Operator could not read back the saved resolution for the held conflict")
+        return {"before": detail["status"], "after": stored["status"], "action": stored["resolutionAction"],
+                "clientName": self.names[1], "serverName": self.names[0], "committed": True, "effect": resolved["effect"]}
+
+    def install_workers(self):
+        self.baselines = self.report["baselines"] = []
+        for device, worker in zip(self.devices, self.credentials, strict=True):
+            print(f"Installing client {len(self.owned) + 1}", flush=True)
+            self.owned.append(device)
+            device.install(self.args.apk)
+            route(device, self.ports, online=True)
             digest = gate["ordinary"]["photo_gate"]["helpers"]["installed_digest"](device)
-            check(digest == report["apkSha256"], "Installed APK digest differs")
-            report.setdefault("installedApkSha256", []).append(digest)
-            sign_in_device(device, fixture.url, args.input_apk, worker)
-            print(f"Client {len(owned)} signed in; opening replica", flush=True)
-            baselines.append(open_record(device, "Ready", initial))
-        check(baselines[0]["replica"] != baselines[1]["replica"] and baselines[0]["generation"] == baselines[1]["generation"],
-              f"Expected distinct replicas at the same generation: {baselines}")
-        report["replicaOwnership"] = verify_replica_ownership(fixture, sessions, baselines)
+            check(digest == self.report["apkSha256"], "Installed APK digest differs")
+            self.report.setdefault("installedApkSha256", []).append(digest)
+            self.sign_in(device, worker)
+            print(f"Client {len(self.owned)} signed in; opening replica", flush=True)
+            self.baselines.append(open_record(device, "Ready", SEED_NAME))
+        first, second = self.baselines
+        check(first["replica"] != second["replica"] and first["generation"] == second["generation"],
+              f"Expected distinct replicas at the same generation: {self.baselines}")
+        self.report["replicaOwnership"] = verify_replica_ownership(self.fixture, self.sessions, self.baselines)
         print("Two independent replicas opened at the same generation", flush=True)
-        report["offlineRadios"] = [route(device, ports, False) for device in devices]
-        for i, device in enumerate(devices):
-            enter(device, "ReplicaSiteNameEntry", names[i])
+
+    def edit_offline(self):
+        self.report["offlineRadios"] = [route(device, self.ports, online=False) for device in self.devices]
+        for i, device in enumerate(self.devices):
+            enter(device, "ReplicaSiteNameEntry", self.names[i])
             gate["tap_id"](device, "ReplicaSaveButton")
             value(device, "ReplicaStatus", "Saved")
             device.shell("am", "force-stop", PACKAGE)
-            check(open_record(device, "Saved", names[i]) == baselines[i], "Offline edit lost its baseline after restart")
-            gate["snapshot"](device, args.artifacts, f"worker-{i+1}-offline-restart")
-        report["offlineRestartNames"] = names
-        check(read_site(fixture, workers[1]) == initial, "Offline save changed the server")
-        for i, state in enumerate(("Applied", "Held for operator review")):
-            device = devices[i]
-            route(device, ports, True)
+            check(open_record(device, "Saved", self.names[i]) == self.baselines[i], "Offline edit lost its baseline after restart")
+            gate["snapshot"](device, self.args.artifacts, f"worker-{i+1}-offline-restart")
+        self.report["offlineRestartNames"] = self.names
+        check(read_site(self.fixture, self.sessions[1][0]) == SEED_NAME, "Offline save changed the server")
+
+    def upload_edits(self):
+        states = ("Applied", "Held for operator review")
+        uploads = zip(self.devices, states, reversed(self.sessions), strict=True)
+        for index, (device, state, (reader_headers, _)) in enumerate(uploads, 1):
+            route(device, self.ports, online=True)
             gate["tap_id"](device, "ReplicaUploadButton")
             value(device, "ReplicaStatus", state)
-            gate["snapshot"](device, args.artifacts, f"worker-{i+1}-upload")
-            name = read_site(fixture, workers[1-i])
-            check(name == names[0], f"Unexpected active server state after upload {i+1}")
-            report[f"upload{i+1}"] = {"status": state, "independentRead": name}
-            print(f"Worker {i+1}: {state}", flush=True)
-        held = value(devices[1], "ReplicaConflictId")
+            gate["snapshot"](device, self.args.artifacts, f"worker-{index}-upload")
+            name = read_site(self.fixture, reader_headers)
+            check(name == self.names[0], f"Unexpected active server state after upload {index}")
+            self.report[f"upload{index}"] = {"status": state, "independentRead": name}
+            print(f"Worker {index}: {state}", flush=True)
+
+    def resolve_held_edit(self):
+        device = self.devices[1]
+        held = value(device, "ReplicaConflictId")
         uuid.UUID(held)
-        devices[1].shell("am", "force-stop", PACKAGE)
-        open_record(devices[1], "Held for operator review", names[1])
-        value(devices[1], "ReplicaConflictId", held)
-        report["conflictIdAfterRestart"] = held
-        report["operator"] = adjudicate(fixture, operator, baselines[1]["replica"], held, names)
-        final = read_site(fixture, workers[0])
-        check(final == names[1], "Ordinary query did not return the adjudicated value")
-        report["independentResolvedRead"] = final
-    except Exception:
-        for index, device in enumerate(owned, 1):
+        device.shell("am", "force-stop", PACKAGE)
+        open_record(device, "Held for operator review", self.names[1])
+        value(device, "ReplicaConflictId", held)
+        self.report["conflictIdAfterRestart"] = held
+        self.report["operator"] = self.adjudicate(self.baselines[1]["replica"], held)
+        final = read_site(self.fixture, self.sessions[0][0])
+        check(final == self.names[1], "Ordinary query did not return the adjudicated value")
+        self.report["independentResolvedRead"] = final
+
+    def record_errors(self):
+        for index, device in enumerate(self.owned, 1):
             log = device.adb("logcat", "-d", "-v", "raw", "-s", "FieldReplica:W", "*:S").decode(errors="replace")
-            report[f"worker{index}Errors"] = [
+            self.report[f"worker{index}Errors"] = [
                 line for line in log.splitlines()
                 if re.fullmatch(r"operation-error [\w.`+<>= ]{1,1200}", line)
             ][-5:]
-        raise
-    finally:
-        for device in owned:
-            for port in ports:
+
+    def clean_up(self):
+        for device in self.owned:
+            for port in self.ports:
                 if f"tcp:{port}".encode() in device.adb("reverse", "--list").split():
                     device.adb("reverse", "--remove", f"tcp:{port}")
             restore_network(device)
             if device.shell("pm", "list", "packages", PACKAGE):
                 device.adb("uninstall", PACKAGE)
+
+    def run(self):
+        self.authenticate()
+        self.verify_starting_state()
+        try:
+            self.install_workers()
+            self.edit_offline()
+            self.upload_edits()
+            self.resolve_held_edit()
+        except Exception:
+            self.record_errors()
+            raise
+        finally:
+            self.clean_up()
 
 
 def main():
@@ -308,11 +338,11 @@ def main():
         parser.add_argument(f"--{name}", type=Path, required=True)
     parser.add_argument("--port", type=int, required=True)
     args = parser.parse_args()
-    report = {"passed": False, "service": SERVICE, "layer": LAYER, "objectId": SITE,
-              "apkSha256": hashlib.sha256(args.apk.read_bytes()).hexdigest()}
+    acceptance = TwoWorkerGate(args)
+    report = acceptance.report
     args.artifacts.mkdir(parents=True, exist_ok=True)
     try:
-        run(args, report)
+        acceptance.run()
         report["passed"] = True
     except Exception as error:
         report["error"] = str(error)

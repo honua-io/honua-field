@@ -85,6 +85,31 @@ def uninstall(device, package):
         device.adb("uninstall", package)
 
 
+def resolve_launcher(device):
+    launcher = device.shell("cmd", "package", "resolve-activity", "--brief", "-a", "android.intent.action.MAIN",
+                            "-c", "android.intent.category.LAUNCHER", PACKAGE).splitlines()[-1]
+    if not re.fullmatch(r"io\.honua\.collect/[A-Za-z0-9_.$]+", launcher):
+        raise ValueError("Could not resolve the Field launcher")
+    return launcher
+
+
+def cold_launches(device, output, report):
+    record = report["recordId"]
+    launcher = report["launcher"]
+    for trial in range(1, 6):
+        print(f"Process-cold offline launch {trial}/5", flush=True)
+        device.shell("input", "keyevent", "KEYCODE_HOME")
+        device.shell("am", "force-stop", PACKAGE)
+        if device.shell("pidof " + PACKAGE + " || true"):
+            raise RuntimeError("Field continued running after force-stop")
+        result = device.shell("am", "instrument", "-w", "-e", "record", record, "-e", "launcher", launcher,
+                              HELPER + "/.StartupProbe")
+        (output / f"probe-{trial}.txt").write_text(result)
+        frames = device.shell("dumpsys", "gfxinfo", PACKAGE, "framestats")
+        (output / f"frames-{trial}.txt").write_text(frames)
+        yield observe(result, frames, launcher)
+
+
 def run(args):
     device = Android(args.adb, args.serial)
     if device.shell("getprop", "ro.kernel.qemu") != "1" or any(is_installed(device, p) for p in (PACKAGE, HELPER)):
@@ -108,29 +133,15 @@ def run(args):
             cleanup.callback(uninstall, device, package)
             device.install(path, verify_run_as=False)
         report["installedApp"] = installed(device, args.apk)
-        launcher = device.shell("cmd", "package", "resolve-activity", "--brief", "-a", "android.intent.action.MAIN",
-                                "-c", "android.intent.category.LAUNCHER", PACKAGE).splitlines()[-1]
-        if not re.fullmatch(r"io\.honua\.collect/[A-Za-z0-9_.$]+", launcher):
-            raise ValueError("Could not resolve the Field launcher")
-        report["launcher"] = launcher
+        report["launcher"] = resolve_launcher(device)
         capture["set_airplane_mode"](device, True)
         persist()
         try:
-            record = report["recordId"] = seed(device)
-            for trial in range(1, 6):
-                print(f"Process-cold offline launch {trial}/5", flush=True)
-                device.shell("input", "keyevent", "KEYCODE_HOME")
-                device.shell("am", "force-stop", PACKAGE)
-                if device.shell("pidof " + PACKAGE + " || true"):
-                    raise RuntimeError("Field continued running after force-stop")
-                result = device.shell("am", "instrument", "-w", "-e", "record", record, "-e", "launcher", launcher,
-                                      HELPER + "/.StartupProbe")
-                (args.output / f"probe-{trial}.txt").write_text(result)
-                frames = device.shell("dumpsys", "gfxinfo", PACKAGE, "framestats")
-                (args.output / f"frames-{trial}.txt").write_text(frames)
-                report["trials"].append(observe(result, frames, launcher))
+            report["recordId"] = seed(device)
+            for trial in cold_launches(device, args.output, report):
+                report["trials"].append(trial)
                 persist()
-            report["medianMs"] = {k: statistics.median(t[k] for t in report["trials"])
+            report["medianMs"] = {k: statistics.median(trial[k] for trial in report["trials"])
                                   for k in report["trials"][0] if k.endswith("Ms")}
             persist()
         except Exception:

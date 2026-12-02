@@ -20,13 +20,11 @@ public sealed partial class AssignedWorkPilot(
 {
     private readonly SemaphoreSlim _syncGate = new(1, 1);
 
-#if HONUA_FIELD_ASSIGNED_PHOTO
     /// <summary>Private installation directory containing the captured evidence.</summary>
     public string? MediaDirectory { get; init; }
 
     /// <summary>Deployment to which this assigned work belongs.</summary>
     public Uri Server => server;
-#endif
 
     /// <summary>Reads cached work for the specified active user without accessing the network.</summary>
     public async Task<AssignedWorkSnapshot> ReadAsync(string accountSubject, CancellationToken ct = default)
@@ -114,13 +112,11 @@ public sealed partial class AssignedWorkPilot(
 
             await UseAsync<object?>(session.UserId, async (work, client, token) =>
             {
-#if HONUA_FIELD_ASSIGNED_PHOTO
                 if (MediaDirectory is { } directory)
                 {
                     await work.ReplayWithAttachmentsAsync(new AssignedInspectionEvidence(client, directory), token).ConfigureAwait(false);
                 }
                 else
-#endif
                 {
                     await work.ReplayAsync(token).ConfigureAwait(false);
                 }

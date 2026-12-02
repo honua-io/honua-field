@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-#if HONUA_FIELD_ASSIGNED_PHOTO
 using Honua.Field.App.Services;
 using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Storage;
@@ -126,4 +125,3 @@ public partial class InboxPage
         AssignedRows.Add(button);
     }
 }
-#endif

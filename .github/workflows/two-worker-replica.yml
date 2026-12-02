@@ -8,6 +8,8 @@ on:
       - '.github/workflows/run-two-client-replica-gate.sh'
       - 'scripts/e2e/**'
       - 'src/Honua.Field.App/MauiProgram.cs'
+      - 'src/Honua.Field.Core/Enterprise/AuthHeaderHandler.cs'
+      - 'src/Honua.Field.Core/Enterprise/OrdinaryReplayRequest.cs'
       - 'src/**/Replica*'
       - 'src/**/SdkReplicaSiteTransport.cs'
       - 'src/**/SyncPage*'
@@ -30,6 +32,8 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Verify worker failure handling
+        run: python3 scripts/e2e/test-two-client-replicas.py
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: honua-io/honua-sdk-dotnet

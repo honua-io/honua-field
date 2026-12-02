@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+from functools import partial
 from pathlib import Path
 import re
 import runpy
@@ -296,22 +297,43 @@ class TwoWorkerGate:
         check(final == self.names[1], "Ordinary query did not return the adjudicated value")
         self.report["independentResolvedRead"] = final
 
-    def record_errors(self):
-        for index, device in enumerate(self.owned, 1):
-            log = device.adb("logcat", "-d", "-v", "raw", "-s", "FieldReplica:W", "*:S").decode(errors="replace")
-            self.report[f"worker{index}Errors"] = [
-                line for line in log.splitlines()
-                if re.fullmatch(r"operation-error [\w.`+<>= ]{1,1200}", line)
-            ][-5:]
+    def record_errors(self, device, index):
+        log = device.adb("logcat", "-d", "-v", "raw", "-s", "FieldReplica:W", "*:S").decode(errors="replace")
+        self.report[f"worker{index}Errors"] = [
+            line for line in log.splitlines()
+            if re.fullmatch(r"operation-error [\w.`+<>= ]{1,1200}", line)
+        ][-5:]
 
-    def clean_up(self):
-        for device in self.owned:
-            for port in self.ports:
-                if f"tcp:{port}".encode() in device.adb("reverse", "--list").split():
-                    device.adb("reverse", "--remove", f"tcp:{port}")
-            restore_network(device)
-            if device.shell("pm", "list", "packages", PACKAGE):
-                device.adb("uninstall", PACKAGE)
+    def remove_routes(self, device):
+        routes = device.adb("reverse", "--list").split()
+        for port in self.ports:
+            if f"tcp:{port}".encode() in routes:
+                device.adb("reverse", "--remove", f"tcp:{port}")
+
+    @staticmethod
+    def uninstall(device):
+        if device.shell("pm", "list", "packages", PACKAGE):
+            device.adb("uninstall", PACKAGE)
+
+    def finish_workers(self, *, failed):
+        secondary = []
+        for index, device in enumerate(self.owned, 1):
+            steps = [
+                ("remove routes", self.remove_routes),
+                ("restore network", restore_network),
+                ("uninstall", self.uninstall),
+            ]
+            if failed:
+                steps.insert(0, ("record errors", partial(self.record_errors, index=index)))
+            for phase, operation in steps:
+                try:
+                    operation(device)
+                except Exception as error:
+                    secondary.append({"worker": index, "phase": phase, "errorType": type(error).__name__})
+        if secondary:
+            self.report["secondaryErrors"] = secondary
+            if not failed:
+                raise RuntimeError("Worker cleanup failed. See secondaryErrors in the receipt.")
 
     def run(self):
         self.authenticate()
@@ -322,10 +344,9 @@ class TwoWorkerGate:
             self.upload_edits()
             self.resolve_held_edit()
         except Exception:
-            self.record_errors()
+            self.finish_workers(failed=True)
             raise
-        finally:
-            self.clean_up()
+        self.finish_workers(failed=False)
 
 
 def main():

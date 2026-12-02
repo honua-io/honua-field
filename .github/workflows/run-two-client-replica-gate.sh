@@ -9,8 +9,17 @@ jq -n --arg field "$(git rev-parse HEAD)" --arg sdk "$(git -C sdk-candidate rev-
     '{field:$field,sdk:$sdk,server:$server,sdkVersion:$version}' > "$receipts/provenance.json"
 
 source scripts/e2e/fixtures/android-oidc-server.sh
-offline_sync='Capabilities__Experimental__sync.offline__Enabled=true'
-start_server "$offline_sync"
+start_replica_fixture() {
+    local stage=$1 http
+    if start_server 'Capabilities__Experimental__sync.offline__Enabled=true'; then
+        return 0
+    fi
+    http=$(curl -s -o /dev/null -w '%{http_code}' --cacert "$state/tls.crt" --max-time 5 \
+        https://127.0.0.1:5191/healthz/ready || true)
+    jq -n --arg stage "$stage" --arg http "$http" '{stage:$stage,readyHttpStatus:$http}' > "$receipts/startup.json"
+    return 1
+}
+start_replica_fixture server-before-seeding
 db=(docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d honua)
 "${db[@]}" < scripts/e2e/fixtures/field-runtime-inspection.sql >/dev/null
 bash scripts/e2e/seed-feature-sync.sh server-candidate "$container" postgres honua >/dev/null
@@ -25,7 +34,7 @@ SQL
 kill "$server_pid"
 wait "$server_pid" || true
 server_pid=
-start_server "$offline_sync"
+start_replica_fixture server-after-seeding
 
 # Verify both ordinary workers can register a replica for the selected site before booting device B.
 PYTHONPATH=scripts/e2e python3 - "$state" "$receipts" <<'PY'
@@ -65,7 +74,7 @@ second=$!
 trap 'kill "$second" 2>/dev/null || true; cleanup' EXIT
 ready=false
 for ((i=0; i<180; i++)); do
-    kill -0 "$second"
+    if ! kill -0 "$second" 2>/dev/null; then break; fi
     if [[ $(timeout 6 adb -s emulator-5556 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]]; then
         ready=true
         break
@@ -73,7 +82,17 @@ for ((i=0; i<180; i++)); do
     sleep 2
 done
 if [[ $ready != true ]]; then
-    echo "Second Android device failed to boot" >&2
+    process=running
+    if ! kill -0 "$second" 2>/dev/null; then
+        code=0
+        wait "$second" || code=$?
+        process="exited-$code"
+    fi
+    transport=$(timeout 5 adb -s emulator-5556 get-state 2>/dev/null || true)
+    case "$transport" in device|offline|unauthorized) ;; *) transport=unavailable ;; esac
+    jq -n --arg process "$process" --arg transport "$transport" \
+        '{stage:"worker-b-boot",process:$process,adb:$transport}' > "$receipts/startup.json"
+    echo "Second Android device failed to boot ($process, adb $transport)" >&2
     exit 1
 fi
 for setting in window_animation_scale transition_animation_scale animator_duration_scale; do

@@ -15,6 +15,7 @@ capture = runpy.run_path(str(Path(__file__).with_name("measure-native-capture.py
 Android, PACKAGE, tap = (capture[key] for key in ("Android", "PACKAGE", "tap"))
 TALKBACK = "com.google.android.marvin.talkback"
 SERVICE = TALKBACK + "/.TalkBackService"
+NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
 INPUT = "io.honua.fixtureinput"
 TAG = "HonuaFormFocus"
 REQUEST = "/data/local/tmp/honua-form-focus-request"
@@ -330,8 +331,30 @@ def submit_with_talkback(device, axes, report):
     report["focusedPendingRecordId"] = pending_record_id(pending)
 
 
-def launch_from_home(device, component, *flags):
-    device.shell("am", "start", "-W", *flags, "-a", MAIN, "-c", LAUNCHER, "-n", component)
+def launch_from_home(device, component):
+    device.shell("am", "start", "-W", "-a", MAIN, "-c", LAUNCHER, "-n", component)
+
+
+def needs_notification_grant(package):
+    return bool(re.search(r"^\s*" + re.escape(NOTIFICATIONS) + r": granted=false(?:,|$)", package, re.M))
+
+
+def focus_prepared_form(device, launcher, receipt):
+    consecutive = 0
+    for index in range(20):
+        state = device.shell("dumpsys", "window", "displays")
+        receipt.write_text(state)
+        current = re.search(r"^\s*mCurrentFocus=([^\n]*)", state, re.M)
+        if current and re.search(r"\s" + re.escape(PACKAGE) + r"/", current[1]):
+            consecutive += 1
+            if consecutive == 2:
+                return
+        else:
+            consecutive = 0
+            if index % 4 == 0:
+                device.shell("am", "start", "--activity-reorder-to-front", "-n", launcher)
+        time.sleep(0.5)
+    raise RuntimeError("The Field form did not regain window focus after enabling TalkBack")
 
 
 def verify_restart(device, focused_id, launcher):
@@ -404,6 +427,7 @@ def run(device, apk, helper, directory, exercise=None):
         digest = hashlib.file_digest(data, "sha256").hexdigest()
     report = {"apkSha256": digest, "device": device.shell("getprop", "ro.build.fingerprint"),
               "expectedInputs": FIELDS}
+    granted_notifications = False
     try:
         package = device.shell("dumpsys", "package", TALKBACK)
         version = re.search(r"^\s*versionName=(\S+)", package, re.M)
@@ -423,6 +447,9 @@ def run(device, apk, helper, directory, exercise=None):
         if not re.fullmatch(re.escape(PACKAGE) + r"/[\w.$]+", launcher):
             raise RuntimeError("Cannot resolve the installed Field launcher")
         device.shell("logcat", "-c")
+        if needs_notification_grant(package):
+            device.shell("pm", "grant", TALKBACK, NOTIFICATIONS)
+            granted_notifications = True
         enabled = previous["enabled_accessibility_services"]
         services = [value for value in enabled.split(":") if value not in ("null", "", SERVICE)]
         device.shell("settings", "put", "secure", "enabled_accessibility_services", ":".join([*services, SERVICE]))
@@ -433,10 +460,10 @@ def run(device, apk, helper, directory, exercise=None):
                 break
             time.sleep(1)
         (directory / "services.txt").write_text(state)
+        if not re.search(r"touchExplorationEnabled\s*=\s*true", state, re.I):
+            raise RuntimeError("TalkBack touch exploration did not become active")
         report["launcherIntent"] = {"action": MAIN, "category": LAUNCHER, "component": launcher}
-        launch_from_home(device, launcher, "--activity-reorder-to-front")
-        time.sleep(2)
-        (directory / "window-before.txt").write_text(device.shell("dumpsys", "window", "displays"))
+        focus_prepared_form(device, launcher, directory / "window-before.txt")
         result = observe_gestures(device, directory, exercise, report)
         (directory / "instrument.txt").write_text(result)
         report.update(summarize(events(device)))
@@ -470,6 +497,8 @@ def run(device, apk, helper, directory, exercise=None):
         finally:
             for key, value in previous.items():
                 restore(device, key, value)
+            if granted_notifications:
+                device.shell("pm", "revoke", TALKBACK, NOTIFICATIONS)
 
 
 if __name__ == "__main__":

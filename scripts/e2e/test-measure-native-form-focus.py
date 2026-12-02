@@ -87,6 +87,26 @@ class FocusTests(unittest.TestCase):
         self.assertFalse(matches(corrected | {"requiredError": True}, "resolved-status"))
         self.assertFalse(matches(corrected | {"statusValue": ""}, "resolved-status"))
 
+    def test_notification_grant_only_for_reported_ungranted_runtime_permission(self):
+        needs = driver["needs_notification_grant"]
+        permission = driver["NOTIFICATIONS"]
+        self.assertTrue(needs("    " + permission + ": granted=false, flags=[ ]"))
+        for other in (permission, permission + ": granted=true, flags=[]", ""):
+            self.assertFalse(needs(other))
+
+    def test_first_run_requires_field_window_to_hold_actual_input_focus(self):
+        device, receipt = Mock(), Mock()
+        app = driver["PACKAGE"] + "/.Main"
+        other = "mCurrentFocus=Window{abc u0 com.android.permissioncontroller/.Prompt}"
+        field = f"mCurrentFocus=Window{{abc u0 {app}}}"
+        states = iter([other + "\nmFocusedApp=" + app, field, other, field, field])
+        device.shell.side_effect = lambda *args: next(states) if args[0] == "dumpsys" else ""
+        with patch("time.sleep"):
+            driver["focus_prepared_form"](device, app, receipt)
+        self.assertEqual(5, receipt.write_text.call_count)
+        self.assertIn(("am", "start", "--activity-reorder-to-front", "-n", app),
+                      [c.args for c in device.shell.call_args_list])
+
     def test_restart_uses_android_launcher_intent(self):
         device = Mock()
         driver["launch_from_home"](device, "app/.Main")

@@ -26,6 +26,11 @@ public sealed class PublishedInspectionPages(AppSettings settings, RecordBook bo
         var model = new FormPageViewModel(session);
         var page = new FormPage(model, clients, related, book, () =>
             ReferenceEquals(sessions.Current, owner) && settings.BaseUri == pilot.Server);
+        if (task.Type == "inspection")
+        {
+            page.ConditionPicker.ItemsSource = new[] { "1", "2", "3", "4", "5" };
+            page.InspectionRating.IsVisible = true;
+        }
         var saving = false;
         var queued = false;
         model.SubmitSucceeded += async (_, _) =>
@@ -43,7 +48,8 @@ public sealed class PublishedInspectionPages(AppSettings settings, RecordBook bo
                 if (!queued)
                 {
                     var submission = PublishedFormSubmission.Capture(package, session, pilot.Server);
-                    await AssignedInspectionCapture.QueueAsync(pilot, owner, task, summaryRevision, submission, commandId);
+                    int? condition = page.ConditionPicker.SelectedIndex >= 0 ? page.ConditionPicker.SelectedIndex + 1 : null;
+                    await AssignedInspectionCapture.QueueAsync(pilot, owner, task, summaryRevision, condition, submission, commandId);
                     queued = true;
                 }
                 await page.Navigation.PopAsync();

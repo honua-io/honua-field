@@ -145,7 +145,16 @@ public sealed partial class AssignedWorkPilotTests
             var (pilot, manager, sessions) = await OpenAsync();
             await manager.SignInAsync(Session("worker"));
             await pilot.SynchronizeAsync(online: true);
-            await AssignedInspectionCapture.QueueAsync(pilot, sessions.Current!, task, 17, submission, command);
+            foreach (var invalid in new int?[] { null, 0, 6 })
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    AssignedInspectionCapture.QueueAsync(pilot, sessions.Current!, task, 17, invalid, submission, command));
+            }
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                AssignedInspectionCapture.QueueAsync(pilot, sessions.Current!, task with { Type = "service" },
+                    17, 4, submission, command));
+            Assert.Empty((await pilot.ReadAsync("worker")).Commands);
+            await AssignedInspectionCapture.QueueAsync(pilot, sessions.Current!, task, 17, 4, submission, command);
             await pilot.SynchronizeAsync(online: false);
             Assert.Empty(completions);
             Assert.Equal(0, uploads);
@@ -165,6 +174,7 @@ public sealed partial class AssignedWorkPilotTests
             Assert.Equal(attachmentId, payload.RootElement.GetProperty("attachments")[0].GetGuid());
             Assert.Equal(command, payload.RootElement.GetProperty("commandId").GetGuid());
             Assert.Equal("Hydrant 42", payload.RootElement.GetProperty("answers").GetProperty("name").GetString());
+            Assert.Equal(4, payload.RootElement.GetProperty("condition").GetInt32());
             Assert.Equal(17, payload.RootElement.GetProperty("summaryRevision").GetInt64());
         }
         finally

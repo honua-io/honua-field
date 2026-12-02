@@ -132,7 +132,7 @@ jobs:
           profile: pixel_2
           disable-animations: true
           disable-spellchecker: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics -camera-back none
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics -camera-back emulated -camera-front none
           script: bash .github/workflows/run-assigned-work-android-gate.sh
       - name: Upload installed assignment diagnostics
         if: failure()
@@ -155,7 +155,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: honua-field-assigned-work-native-inspection
-          path: ${{ runner.temp }}/assigned-work-native-inspection.json
+          path: |
+            ${{ runner.temp }}/assigned-work-native-inspection.json
+            ${{ runner.temp }}/assigned-work-native-camera-inspection.json
           if-no-files-found: warn
       - name: Upload host inspection and asset request receipts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

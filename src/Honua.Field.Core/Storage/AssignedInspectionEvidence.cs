@@ -49,8 +49,17 @@ internal sealed class AssignedInspectionEvidence(WorkTaskClient client, string d
 public static class AssignedInspectionCapture
 {
     public static Task QueueAsync(AssignedWorkPilot pilot, AuthSession owner, WorkTask task, long? summaryRevision,
-        FieldSubmission submission, Guid commandId, CancellationToken ct = default)
+        int? condition, FieldSubmission submission, Guid commandId, CancellationToken ct = default)
     {
+        if (task.Type == "inspection" && condition is not (>= 1 and <= 5))
+        {
+            throw new InvalidOperationException("Select the observed asset condition from 1 through 5.");
+        }
+        if (task.Type != "inspection" && condition.HasValue)
+        {
+            throw new InvalidOperationException("An asset condition can only be recorded on an inspection.");
+        }
+
         if (task.Form is null || !string.Equals(task.Form.FormId, submission.FormId, StringComparison.Ordinal))
         {
             throw new InvalidOperationException("The captured form does not match the assigned form.");
@@ -89,6 +98,7 @@ public static class AssignedInspectionCapture
             CommandId = commandId,
             ExpectedVersion = task.Version,
             SummaryRevision = summaryRevision,
+            Condition = condition,
             Form = task.Form,
             ObservedAt = body.GetProperty("submittedAt").GetDateTimeOffset(),
             Answers = body.GetProperty("values").Clone()

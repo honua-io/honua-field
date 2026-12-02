@@ -120,15 +120,16 @@ class ReceiptProxy:
         require(event.wait(120), self.error or f"Did not observe {name}")
 
 
-def control(device, *, label=None, identifier=None, kind=None, scroll=False, toward_top=False, tap=False):
+def control(device, *, label=None, identifier=None, kind=None, package=None, scroll=False, toward_top=False, tap=False):
     def find(root):
         for node in root.iter("node"):
             labels = (node.get("text"), node.get("content-desc"))
             identity = node.get("resource-id", "").split("/")[-1]
             if ((kind is None or node.get("class", "").rsplit(".", 1)[-1] == kind)
+                    and (package is None or node.get("package") == package)
                     and (label is None or label in labels) and
                     (identifier is None or any(re.fullmatch(identifier, value or "")
-                                               for value in (identity, node.get("content-desc"))))):
+                                               for value in (identity, *labels)))):
                 return node
         return None
 
@@ -183,8 +184,8 @@ def public_readback(state, task, command, receipt, marker, captured):
     require(not history.get("nextCursor") and completed == [command["commandId"]],
             "Public task history did not contain exactly one completion for this command")
     require(command["answers"]["name"] == marker, "Offline form answer did not reach the completion")
+    require(command["condition"] == 4, "Worker-selected asset condition differs")
     if "signCode" in task:
-        require(command["condition"] == 4, "Observed sign condition differs from completion")
         query = urlencode({"f": "json", "returnGeometry": "false", "outFields": "objectid,name,status",
                            "objectIds": ",".join(sign["assetId"] for sign in task["signs"].values())})
         rows = json.loads(get("/rest/services/field_inspections/FeatureServer/68950/query?" + query))["features"]
@@ -200,13 +201,13 @@ def public_readback(state, task, command, receipt, marker, captured):
     photo = get(route + "/attachments/" + str(UUID(attachment)))
     require(photo == captured and len(photo) > 0, "Public attachment differs from the captured photo")
     return {**task, "commandId": command["commandId"], "inspectionId": str(UUID(receipt["inspectionId"])),
-            "attachmentId": attachment, "photoSha256": hashlib.sha256(photo).hexdigest(),
+            "condition": command["condition"], "attachmentId": attachment, "photoSha256": hashlib.sha256(photo).hexdigest(),
             "photoBytes": len(photo), "inspectionName": marker, "firstOutcome": "accepted",
             "coldReplayOutcome": receipt["outcome"]}
 
 
-def run(state, serial, report, diagnostics_dir):
-    task = json.loads((state / "native-task.json").read_text())
+def run(state, serial, task_file, photo_source, report, diagnostics_dir):
+    task = json.loads(task_file.read_text())
     task_id = task["taskId"]
     task_key = UUID(task_id).hex
     marker = "Inspection" + task_key[:12]
@@ -248,14 +249,28 @@ def run(state, serial, report, diagnostics_dir):
                 if re.fullmatch(re.escape(media) + "/[A-Za-z0-9_.-]+", line)}
 
     def stage(name):
-        print("Assigned inspection " + name, flush=True)
+        print(f"Assigned {photo_source} inspection {name}", flush=True)
 
     try:
         reverse()
-        picture = "/sdcard/Pictures/assigned-inspection.png"
-        device.adb("push", str(HERE / "maestro/inspection.png"), picture)
-        device.shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
-                     "-d", "file://" + picture)
+        camera = None
+        if photo_source == "gallery":
+            picture = "/sdcard/Pictures/assigned-inspection.png"
+            device.adb("push", str(HERE / "maestro/inspection.png"), picture)
+            device.shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+                         "-d", "file://" + picture)
+        else:
+            components = device.shell("cmd", "package", "resolve-activity", "--brief", "-a",
+                                      "android.media.action.IMAGE_CAPTURE").splitlines()
+            component = components[-1] if components else ""
+            require(re.fullmatch(r"[\w.]+/[\w.$]+", component)
+                    and not component.startswith(("android/", PACKAGE + "/")),
+                    "No single external Android camera handles capture")
+            camera = component.split("/")[0]
+            for permission in ("CAMERA", "ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"):
+                device.shell("pm", "grant", PACKAGE, "android.permission." + permission)
+        device.shell("am", "force-stop", PACKAGE)
+        device.launch()
         stage("starting the selected asset and caching the published form")
         inbox()
         refresh()
@@ -273,14 +288,24 @@ def run(state, serial, report, diagnostics_dir):
         device.shell("input", "keyevent", "KEYCODE_BACK")
         before = files()
         control(device, label="Add photo", tap=True, scroll=True)
-        control(device, label="Choose from gallery", tap=True)
-        control(device, identifier="(?:icon_)?thumbnail", tap=True)
-        control(device, label="Skip", tap=True)
+        if camera:
+            control(device, label="Take photo", tap=True)
+            control(device, package=camera, identifier=r"(?i:shutter_button|photo_capture|take photo|take picture|shutter)", tap=True)
+            control(device, package=camera, identifier=r"(?i:done_button|btn_done|review_done|done|use photo|confirm)", tap=True)
+        else:
+            control(device, label="Choose from gallery", tap=True)
+            control(device, identifier="(?:icon_)?thumbnail", tap=True)
+            control(device, label="Skip", tap=True)
         control(device, label="1 attached", scroll=True)
         [path] = files() - before
         captured = device.adb("exec-out", "cat", path)
         require(captured, "No captured photo bytes")
-        stage("submitting the populated inspection")
+        if camera:
+            require(captured.startswith(b"\xff\xd8") and captured.endswith(b"\xff\xd9"),
+                    "The saved Field camera file is not a JPEG")
+        stage("rating the observed condition and submitting the populated inspection")
+        control(device, identifier="AssignedInspectionCondition", tap=True, scroll=True)
+        control(device, label="4", tap=True)
         control(device, label="Submit", kind="Button", tap=True, scroll=True)
         pending = control(device, label=task_id + ": Pending", identifier="AssignedCommand-[a-f0-9]{32}", scroll=True)
         key = next(re.search(r"AssignedCommand-([a-f0-9]{32})", value).group(1)
@@ -292,7 +317,8 @@ def run(state, serial, report, diagnostics_dir):
         device.launch()
         inbox()
         control(device, label=task_id + ": Pending", identifier=command_id, scroll=True)
-        require(device.adb("exec-out", "cat", path) == captured, "Cold launch changed photo bytes")
+        offline_photo = device.adb("exec-out", "cat", path)
+        require(offline_photo == captured, "Offline cold launch changed photo bytes")
         stage("reconnecting and dropping the successful completion response")
         reverse()
         offline(device, False)
@@ -306,6 +332,8 @@ def run(state, serial, report, diagnostics_dir):
         proxy.replay.set()
         stage("waiting for the cold replay of the identical completion")
         device.launch()
+        replay_photo = device.adb("exec-out", "cat", path)
+        require(replay_photo == captured, "Cold replay launch changed photo bytes")
         inbox()
         refresh()
         proxy.wait(proxy.duplicate, "duplicate receipt")
@@ -313,6 +341,10 @@ def run(state, serial, report, diagnostics_dir):
         command, _ = proxy.first
         require(UUID(command["commandId"]).hex == key, "Readback command differs from the installed outbox")
         receipt = public_readback(state, task, command, proxy.last, marker, captured)
+        receipt.update(photoSource=photo_source, cameraPackage=camera,
+                       capturedSha256=hashlib.sha256(captured).hexdigest(),
+                       offlineColdLaunchSha256=hashlib.sha256(offline_photo).hexdigest(),
+                       replayColdLaunchSha256=hashlib.sha256(replay_photo).hexdigest())
         report.write_text(json.dumps(receipt, indent=2) + "\n")
     except Exception:
         try:
@@ -335,7 +367,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--serial", required=True)
+    parser.add_argument("--task", required=True, type=Path)
+    parser.add_argument("--photo-source", required=True, choices=("camera", "gallery"))
     parser.add_argument("--report", required=True, type=Path)
     parser.add_argument("--diagnostics-dir", required=True, type=Path)
     args = parser.parse_args()
-    run(args.state, args.serial, args.report, args.diagnostics_dir)
+    run(args.state, args.serial, args.task, args.photo_source, args.report, args.diagnostics_dir)

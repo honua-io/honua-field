@@ -4,7 +4,7 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from xml.etree import ElementTree
 
 timing = runpy.run_path(str(Path(__file__).with_name("measure-native-capture.py")))
@@ -27,6 +27,29 @@ def trace():
 
 
 class CaptureTimingTests(unittest.TestCase):
+    def test_missed_home_tap_retries_only_at_the_live_demo_button(self):
+        package = timing["PACKAGE"]
+        home = ElementTree.fromstring(f'<hierarchy><node package="{package}" class="android.widget.Button" '
+                                      'enabled="true" text="Sample Inspection Demo" bounds="[0,0][100,60]"/></hierarchy>')
+        editor = ElementTree.fromstring(f'<hierarchy><node package="{package}" resource-id="{package}:id/site_name"/></hierarchy>')
+        other = ElementTree.fromstring('<hierarchy><node package="camera" text="Sample Inspection Demo"/></hierarchy>')
+        device = Mock()
+        device.bounds.side_effect = timing["Android"].bounds
+
+        def screen(locate, description, **kwargs):
+            if description == "Sample Inspection Demo":
+                return locate(home)
+            for tree in (other, home, home, home, editor):
+                if locate(tree) is True:
+                    return True
+            self.fail("The form was not recognized")
+
+        device.screen.side_effect = screen
+        with patch("time.monotonic", side_effect=[0, 1, 6, 6, 7]):
+            timing["open_sample_form"](device)
+        self.assertEqual([("input tap 50 30",), ("input", "tap", "50", "30")],
+                         [call.args for call in device.shell.call_args_list])
+
     def test_native_input_requires_one_seeded_geotag_and_a_successful_run(self):
         device = Mock()
         point = "GPS 45.52000, -122.67000 (±5.0m, 0m alt)"

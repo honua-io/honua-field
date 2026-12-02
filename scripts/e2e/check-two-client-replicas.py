@@ -146,17 +146,31 @@ def open_record(device, state, name):
     return {"replica": baseline[1], "generation": int(baseline[2])}
 
 
+def restore_network(device):
+    device.shell("cmd", "connectivity", "airplane-mode", "disable")
+    device.shell("svc", "wifi", "enable")
+    device.shell("svc", "data", "enable")
+    gate["airplane"](device, False)  # Wait for an active default network.
+
+
 def route(device, ports, online):
     if online:
-        gate["airplane"](device, False)
+        restore_network(device)
         for port in ports:
             device.adb("reverse", f"tcp:{port}", f"tcp:{port}")
     else:
         for port in ports:
             device.adb("reverse", "--remove", f"tcp:{port}")
         check(not device.adb("reverse", "--list").strip(), "Unexpected remaining reverse route")
-        gate["airplane"](device, True)
-        return gate["ui"]["wait_offline"](device)
+        device.shell("cmd", "connectivity", "airplane-mode", "enable")
+        device.shell("svc", "wifi", "disable")
+        device.shell("svc", "data", "disable")
+        try:
+            return gate["ui"]["wait_offline"](device)
+        except RuntimeError as error:
+            radios = gate["ui"]["radio_settings"](device)
+            active = re.search(r"Active default network:\s*(none|\d+)", device.shell("dumpsys", "connectivity"), re.I)
+            raise RuntimeError(f"{error}; settings={radios}, default={active[1] if active else 'unreported'}") from error
 
 
 def sign_in_device(device, url, input_apk, credentials):
@@ -279,7 +293,7 @@ def run(args, report):
             for port in ports:
                 if f"tcp:{port}".encode() in device.adb("reverse", "--list").split():
                     device.adb("reverse", "--remove", f"tcp:{port}")
-            gate["airplane"](device, False)
+            restore_network(device)
             if device.shell("pm", "list", "packages", PACKAGE):
                 device.adb("uninstall", PACKAGE)
 

@@ -50,6 +50,7 @@ add device 2: /dev/input/event2
         result = measure({"swipe": 1}, focus("site_name", label="Site name"), {"swipe": 2},
                          focus("status", **{"hint": "Status (required)", "class": "android.widget.Spinner"}))
         self.assertEqual([], result["missingInputs"])
+        self.assertEqual(["site_name"], result["missingRequirement"])
         self.assertEqual([1, 2], [e["afterSwipe"] for e in result["fieldFocusEvents"]])
 
     def test_static_labels_and_user_values_do_not_prove_labelled_editor_focus(self):

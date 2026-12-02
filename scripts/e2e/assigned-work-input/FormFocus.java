@@ -42,12 +42,13 @@ public final class FormFocus extends Instrumentation {
             ui.setOnAccessibilityEventListener(this::observe);
             Log.i(TAG, "{\"observerReady\":true}");
             long deadline = SystemClock.elapsedRealtime() + 90_000;
+            String completionFile = "/data/local/tmp/honua-form-focus-done";
             boolean done = false;
             while (SystemClock.elapsedRealtime() < deadline && !done) {
                 SystemClock.sleep(350);
                 try (var input = new ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(
-                    "test -f /data/local/tmp/honua-form-focus-done && echo done"))) {
-                    done = "done".equals(new String(input.readAllBytes(), StandardCharsets.UTF_8).trim());
+                    "ls " + completionFile))) {
+                    done = completionFile.equals(new String(input.readAllBytes(), StandardCharsets.UTF_8).trim());
                 }
             }
             if (!done) throw new IllegalStateException("Host did not finish touch gestures");

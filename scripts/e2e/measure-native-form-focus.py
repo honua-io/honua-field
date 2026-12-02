@@ -22,6 +22,7 @@ def summarize(lines):
     swipe = 0
     focused = []
     labelled = set()
+    required = set()
     for line in lines.splitlines():
         if not line.startswith("{"):
             continue
@@ -35,11 +36,14 @@ def summarize(lines):
         field = event.get("id", "").rsplit("/", 1)[-1]
         if field in FIELDS and event.get("class") in ("android.widget.EditText", "android.widget.Spinner"):
             label = FIELDS[field].casefold()
-            if any(re.search(r"\b" + re.escape(label) + r"\b", str(event.get(key, "")).casefold())
-                   for key in ("hint", "label", "description")):
+            prompts = " ".join(str(event.get(key, "")) for key in ("hint", "label", "description")).casefold()
+            if re.search(r"\b" + re.escape(label) + r"\b", prompts):
                 labelled.add(field)
+                if re.search(r"\brequired\b", prompts):
+                    required.add(field)
     return {"observedSwipes": swipe, "fieldFocusEvents": focused, "labelledInputs": sorted(labelled),
-            "missingInputs": sorted(FIELDS.keys() - labelled)}
+            "missingInputs": sorted(FIELDS.keys() - labelled),
+            "missingRequirement": sorted(FIELDS.keys() - required)}
 
 
 def touch_axes(state):
@@ -168,6 +172,8 @@ def run(device, apk, helper, directory):
             raise RuntimeError("TalkBack focus observation did not complete: " + result)
         if report["missingInputs"]:
             raise RuntimeError("No labelled TalkBack input focus for " + ", ".join(report["missingInputs"]))
+        if report["missingRequirement"]:
+            raise RuntimeError("Required state is missing from TalkBack focus for " + ", ".join(report["missingRequirement"]))
     except Exception as error:
         report["error"] = str(error)
         raise

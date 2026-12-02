@@ -10,7 +10,8 @@ namespace Honua.Field.Core.Enterprise;
 /// <summary>Resolves the durable actor for a Field bearer session on the configured deployment.</summary>
 /// <param name="ActorId">Canonical actor ID.</param>
 /// <param name="PersonalActorId">The server-verified individual account for personal storage and push, when available.</param>
-public sealed record FieldServerActorProfile(string ActorId, string? PersonalActorId)
+/// <param name="Roles">Optional role claims returned by the session profile endpoint.</param>
+public sealed record FieldServerActorProfile(string ActorId, string? PersonalActorId, IReadOnlySet<string>? Roles = null)
 {
     /// <summary>Returns the canonical actor ID when the deployment can verify the bearer.</summary>
     public static async Task<FieldServerActorProfile?> ResolveAsync(HttpClient http, string accessToken, CancellationToken cancellationToken)
@@ -43,7 +44,10 @@ public sealed record FieldServerActorProfile(string ActorId, string? PersonalAct
                 !string.IsNullOrWhiteSpace(personal.GetString())
                 ? personal.GetString()
                 : null;
-            return new FieldServerActorProfile(actor.GetString()!, personalActorId);
+            var roles = RoleClaimParser.TryExtractRoles(profile.RootElement, accessToken: null, out var parsedRoles)
+                ? parsedRoles
+                : null;
+            return new FieldServerActorProfile(actor.GetString()!, personalActorId, roles);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException ||
             ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)

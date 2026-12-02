@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using Honua.Field.App.Services;
+using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Storage;
 using Honua.Field.Presentation.Export;
 using Microsoft.Maui.ApplicationModel.DataTransfer;
@@ -22,11 +23,21 @@ public partial class ExportPage : ContentPage
     private static readonly TimeSpan StaleExportMaxAge = TimeSpan.FromMinutes(15);
 
     private readonly RecordBook _book;
+    private readonly IDeviceAuthorization _authorization;
+    private readonly IAuthSessionStore _sessionStore;
+    private readonly IAuditSink _audit;
     private string? _lastExportPath;
 
-    public ExportPage(RecordBook book)
+    public ExportPage(
+        RecordBook book,
+        IDeviceAuthorization authorization,
+        IAuthSessionStore sessionStore,
+        IAuditSink audit)
     {
         _book = book ?? throw new ArgumentNullException(nameof(book));
+        _authorization = authorization ?? throw new ArgumentNullException(nameof(authorization));
+        _sessionStore = sessionStore ?? throw new ArgumentNullException(nameof(sessionStore));
+        _audit = audit ?? throw new ArgumentNullException(nameof(audit));
         InitializeComponent();
     }
 
@@ -54,20 +65,24 @@ public partial class ExportPage : ContentPage
     }
 
     private async void OnExportCsv(object? sender, EventArgs e)
-        => await RunShareSafelyAsync(vm => vm.ExportCsv(), "csv", "text/csv", "CSV export");
+        => await RunShareSafelyAsync(vm => vm.ExportCsv(), "csv", "text/csv", "CSV export", FieldPermission.ExportData);
 
     private async void OnExportGeoJson(object? sender, EventArgs e)
-        => await RunShareSafelyAsync(vm => vm.ExportGeoJson(), "geojson", "application/geo+json", "GeoJSON export");
+        => await RunShareSafelyAsync(vm => vm.ExportGeoJson(), "geojson", "application/geo+json", "GeoJSON export", FieldPermission.ExportData);
 
     private async void OnReportLatest(object? sender, EventArgs e)
-        => await RunShareSafelyAsync(vm => vm.RenderLatestReport(), "md", "text/markdown", "Record report");
+        => await RunShareSafelyAsync(vm => vm.RenderLatestReport(), "md", "text/markdown", "Record report", FieldPermission.GenerateReports);
 
     private async Task RunShareSafelyAsync(
-        Func<ExportViewModel, string> produce, string extension, string contentType, string title)
+        Func<ExportViewModel, string> produce,
+        string extension,
+        string contentType,
+        string title,
+        FieldPermission requiredPermission)
     {
         try
         {
-            await ShareTextAsync(produce, extension, contentType, title);
+            await ShareTextAsync(produce, extension, contentType, title, requiredPermission);
         }
         catch (Exception ex)
         {
@@ -75,10 +90,29 @@ public partial class ExportPage : ContentPage
         }
     }
 
-    private async Task ShareTextAsync(Func<ExportViewModel, string> produce, string extension, string contentType, string title)
+    private async Task ShareTextAsync(
+        Func<ExportViewModel, string> produce,
+        string extension,
+        string contentType,
+        string title,
+        FieldPermission requiredPermission)
     {
         if (BindingContext is not ExportViewModel vm)
         {
+            return;
+        }
+
+        var resource = requiredPermission == FieldPermission.GenerateReports
+            ? vm.LatestRecord?.RecordId ?? vm.FileBaseName
+            : vm.FileBaseName;
+
+        try
+        {
+            await _authorization.RequireAsync(requiredPermission, resource);
+        }
+        catch (PermissionDeniedException)
+        {
+            StatusLabel.Text = $"Permission denied — {requiredPermission} is required for {title}.";
             return;
         }
 
@@ -108,6 +142,12 @@ public partial class ExportPage : ContentPage
                 File = new ShareFile(path, contentType),
             });
 
+            var recordCount = requiredPermission == FieldPermission.GenerateReports ? 1 : vm.RecordCount;
+            await RecordAuditBestEffortAsync(() => _audit.DataExportedAsync(
+                CurrentAuditUserId(),
+                resource,
+                $"format={extension};records={recordCount}"));
+
             // Retain only the active shared file briefly while the OS share target reads it;
             // the next export or page reappear cleans it up.
             _lastExportPath = path;
@@ -117,6 +157,20 @@ public partial class ExportPage : ContentPage
         {
             DeleteFileQuietly(path);
             StatusLabel.Text = $"{title} failed: {ex.Message}";
+        }
+    }
+
+    private string CurrentAuditUserId() => _sessionStore.Current?.UserId ?? "(anonymous)";
+
+    private static async Task RecordAuditBestEffortAsync(Func<Task> write)
+    {
+        try
+        {
+            await write();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            System.Diagnostics.Debug.WriteLine($"[ExportPage audit] {ex.GetType().Name}");
         }
     }
 

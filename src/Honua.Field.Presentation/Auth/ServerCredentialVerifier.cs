@@ -71,8 +71,17 @@ public sealed class ServerCredentialVerifier
 
         var profile = await FieldServerActorProfile.ResolveAsync(_http, session.AccessToken, cancellationToken)
             .ConfigureAwait(false);
+        var roles = session.Roles;
+        if (profile?.Roles is { Count: > 0 } profileRoles)
+        {
+            var merged = new HashSet<string>(roles, StringComparer.Ordinal);
+            merged.UnionWith(profileRoles);
+            roles = merged;
+        }
+
         return session with
         {
+            Roles = roles,
             VerifiedAccountId = profile?.PersonalActorId,
             VerifiedReplicaActorId = profile?.ActorId,
             VerifiedReplicaDeployment = profile is null ? null : EndpointSecurity.DeploymentBaseAddress(_http.BaseAddress!).AbsoluteUri,
@@ -110,6 +119,8 @@ public sealed class ServerCredentialVerifier
                 ? DateTimeOffset.FromUnixTimeMilliseconds(ms)
                 : DateTimeOffset.UtcNow.AddHours(1);
 
+            var roles = RoleClaimParser.ExtractRoles(root, token);
+
             return new AuthSession
             {
                 UserId = username,
@@ -117,6 +128,7 @@ public sealed class ServerCredentialVerifier
                 AccessToken = token,
                 ExpiresAtUtc = expiresUtc,
                 Scopes = new HashSet<string>(StringComparer.Ordinal) { "collect.sync" },
+                Roles = roles,
             };
         }
         catch (JsonException)

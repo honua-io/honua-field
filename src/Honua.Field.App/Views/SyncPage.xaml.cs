@@ -24,7 +24,9 @@ public partial class SyncPage : ContentPage
     private readonly OrdinaryRecordReplay _ordinaryReplay;
     private readonly ILogger<SyncCenterViewModel>? _logger;
     private readonly IAuthSessionStore _sessions;
+    private readonly IAuditSink _audit;
     private bool _syncRequested;
+    private bool _pullRequested;
     private readonly Func<OrdinaryReplayScope, Task<ReplicaSiteWorkspace>>? _openReplica;
 
     public SyncPage(
@@ -32,13 +34,15 @@ public partial class SyncPage : ContentPage
         PublishedOutboxReplay publishedReplay,
         OrdinaryRecordReplay ordinaryReplay,
         IAuthSessionStore sessions,
+        IAuditSink audit,
         ILogger<SyncCenterViewModel>? logger = null,
         Func<OrdinaryReplayScope, Task<ReplicaSiteWorkspace>>? openReplica = null)
     {
         _publishedReplay = publishedReplay;
         _book = book ?? throw new ArgumentNullException(nameof(book));
         _ordinaryReplay = ordinaryReplay;
-        _sessions = sessions;
+        _sessions = sessions ?? throw new ArgumentNullException(nameof(sessions));
+        _audit = audit ?? throw new ArgumentNullException(nameof(audit));
         _logger = logger;
         _openReplica = openReplica;
         InitializeComponent();
@@ -48,20 +52,31 @@ public partial class SyncPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
-        await _book.InitializeAsync();
-        await ForegroundSyncGate.Instance.WaitAsync();
+        var gateAcquired = false;
         try
         {
+            await _book.InitializeAsync();
+            await ForegroundSyncGate.Instance.WaitAsync();
+            gateAcquired = true;
             if (!_syncRequested)
             {
                 BindViewModel();
             }
         }
+        catch (Exception ex)
+        {
+            ResultLabel.Text = $"Could not load sync center: {ex.Message}";
+        }
         finally
         {
-            ForegroundSyncGate.Instance.Release();
+            if (gateAcquired)
+            {
+                ForegroundSyncGate.Instance.Release();
+            }
         }
     }
+
+    private string CurrentAuditUserId() => _sessions.Current?.UserId ?? "(anonymous)";
 
     private SyncCenterViewModel BindViewModel()
     {
@@ -84,7 +99,9 @@ public partial class SyncPage : ContentPage
                 ? _ordinaryReplay.ReplayPhotosAsync(entry) : Task.FromResult(false),
             canDispatchOrdinaryRecord: _ordinaryReplay.CanReplay,
             checkpointOrdinaryAddsAtDispatch: true,
-            pulledScope: () => pullScope is { } scope && _ordinaryReplay.MatchesPullScope(scope) ? scope : null);
+            pulledScope: () => pullScope is { } scope && _ordinaryReplay.MatchesPullScope(scope) ? scope : null,
+            audit: _audit,
+            auditUserId: CurrentAuditUserId);
         BindingContext = vm;
         var command = new Command(
             async () => await RunSyncAsync(),
@@ -106,9 +123,11 @@ public partial class SyncPage : ContentPage
 
         _syncRequested = true;
         (SyncButton.Command as Command)?.ChangeCanExecute();
-        await ForegroundSyncGate.Instance.WaitAsync();
+        var gateAcquired = false;
         try
         {
+            await ForegroundSyncGate.Instance.WaitAsync();
+            gateAcquired = true;
             // The record book may have changed while another screen uploaded.
             var vm = BindViewModel();
             if (vm.SyncCommand.CanExecute(null))
@@ -116,23 +135,59 @@ public partial class SyncPage : ContentPage
                 await vm.SyncAsync();
             }
         }
+        catch (Exception ex)
+        {
+            ResultLabel.Text = $"Sync failed: {ex.Message}";
+        }
         finally
         {
             _syncRequested = false;
             (SyncButton.Command as Command)?.ChangeCanExecute();
-            ForegroundSyncGate.Instance.Release();
+            if (gateAcquired)
+            {
+                ForegroundSyncGate.Instance.Release();
+            }
         }
     }
 
     private async void OnPull(object? sender, EventArgs e)
     {
-        if (BindingContext is not SyncCenterViewModel vm)
+        if (BindingContext is not SyncCenterViewModel || _syncRequested || _pullRequested)
         {
             return;
         }
 
-        ResultLabel.Text = "Pulling from server…";
-        var result = await vm.PullAsync();
+        _pullRequested = true;
+        PullMergeResult? result;
+        var hasUnsavedPullConflicts = false;
+        var gateAcquired = false;
+        try
+        {
+            ResultLabel.Text = "Pulling from server…";
+            await ForegroundSyncGate.Instance.WaitAsync();
+            gateAcquired = true;
+            if (BindingContext is not SyncCenterViewModel currentVm || _syncRequested || currentVm.IsPulling)
+            {
+                return;
+            }
+
+            result = await currentVm.PullAsync();
+            hasUnsavedPullConflicts = currentVm.HasUnsavedPullConflicts;
+        }
+        catch (Exception ex)
+        {
+            ResultLabel.Text = $"Pull failed: {ex.Message}";
+            return;
+        }
+        finally
+        {
+            _pullRequested = false;
+            if (gateAcquired)
+            {
+                ForegroundSyncGate.Instance.Release();
+            }
+        }
+
         if (result is null)
         {
             ResultLabel.Text = "Pull failed (server unreachable?).";
@@ -142,7 +197,7 @@ public partial class SyncPage : ContentPage
         ResultLabel.Text =
             $"Pulled: {result.NewRecords.Count} new · {result.Conflicts.Count} conflict(s) · {result.Unchanged.Count} unchanged.";
 
-        if (vm.HasUnsavedPullConflicts)
+        if (hasUnsavedPullConflicts)
         {
             ResultLabel.Text = "Some conflicts could not be saved on this device. Pull again before restarting to keep the review available offline.";
             return;
@@ -150,11 +205,28 @@ public partial class SyncPage : ContentPage
 
         if (result.Conflicts.Count > 0)
         {
-            await OpenConflictReviewAsync();
+            try
+            {
+                await OpenConflictReviewAsync();
+            }
+            catch (Exception ex)
+            {
+                ResultLabel.Text = $"Could not open conflict review: {ex.Message}";
+            }
         }
     }
 
-    private async void OnReviewConflicts(object? sender, EventArgs e) => await OpenConflictReviewAsync();
+    private async void OnReviewConflicts(object? sender, EventArgs e)
+    {
+        try
+        {
+            await OpenConflictReviewAsync();
+        }
+        catch (Exception ex)
+        {
+            ResultLabel.Text = $"Could not open conflict review: {ex.Message}";
+        }
+    }
 
     private async Task OpenConflictReviewAsync()
     {
@@ -191,7 +263,14 @@ public partial class SyncPage : ContentPage
             return;
         }
 
-        await Navigation.PushAsync(new DownloadScopePage(_ordinaryReplay, scope));
+        try
+        {
+            await Navigation.PushAsync(new DownloadScopePage(_ordinaryReplay, scope));
+        }
+        catch (Exception ex)
+        {
+            ResultLabel.Text = $"Could not open download scope: {ex.Message}";
+        }
     }
 
     private async void OnOpenPagedInboxPull(object? sender, EventArgs e)

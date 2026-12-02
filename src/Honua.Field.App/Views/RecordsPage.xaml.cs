@@ -24,6 +24,7 @@ public partial class RecordsPage : ContentPage
     private readonly RecordRevertService _revertService;
     private readonly IAuthSessionStore _sessionStore;
     private readonly IDeviceAuthorization _authorization;
+    private readonly IAuditSink _audit;
 
     public RecordsPage(
         RecordBook book,
@@ -31,6 +32,7 @@ public partial class RecordsPage : ContentPage
         RecordRevertService revertService,
         IAuthSessionStore sessionStore,
         IDeviceAuthorization authorization,
+        IAuditSink audit,
         PublishedInspectionPages inspections,
         AppSettings settings,
         PublishedOutboxReplay publishedReplay,
@@ -41,6 +43,7 @@ public partial class RecordsPage : ContentPage
         _revertService = revertService ?? throw new ArgumentNullException(nameof(revertService));
         _sessionStore = sessionStore ?? throw new ArgumentNullException(nameof(sessionStore));
         _authorization = authorization ?? throw new ArgumentNullException(nameof(authorization));
+        _audit = audit ?? throw new ArgumentNullException(nameof(audit));
         _inspections = inspections;
         _settings = settings;
         _publishedReplay = publishedReplay;
@@ -51,8 +54,15 @@ public partial class RecordsPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
-        await _book.InitializeAsync();
-        BindingContext = new RecordBoxViewModel(_book.All, _ordinaryReplay.CanReplay);
+        try
+        {
+            await _book.InitializeAsync();
+            BindingContext = new RecordBoxViewModel(_book.All, _ordinaryReplay.CanReplay);
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert("Records", $"Could not load records: {ex.Message}", "OK");
+        }
     }
 
     private Task<bool> ConfirmLegacyOwnerAsync(string title, string action)
@@ -95,6 +105,11 @@ public partial class RecordsPage : ContentPage
                 }
 
                 var replayed = await _publishedReplay.ReplayAsync(row.Entry, CancellationToken.None, principal);
+                if (replayed)
+                {
+                    await RecordAuditBestEffortAsync(() => _audit.SyncPushedAsync(CurrentAuditUserId(), 1));
+                }
+
                 BindingContext = new RecordBoxViewModel(_book.All, _ordinaryReplay.CanReplay);
                 await DisplayAlert("Recover saved inspection",
                     replayed ? "The server confirmed this inspection." : row.Entry.LastError ?? "This inspection remains saved on this device.", "OK");
@@ -133,14 +148,35 @@ public partial class RecordsPage : ContentPage
             return;
         }
 
-        var editorId = _sessionStore.Current?.UserId;
-        var canEdit = row.Entry.PublishedSubmission is null && !string.IsNullOrWhiteSpace(editorId)
-            && _authorization.Can(FieldPermission.EditRecords, row.RecordId);
+        try
+        {
+            var editorId = _sessionStore.Current?.UserId;
+            var canEdit = row.Entry.PublishedSubmission is null && !string.IsNullOrWhiteSpace(editorId)
+                && _authorization.Can(FieldPermission.EditRecords, row.RecordId);
 
-        var historyVm = canEdit
-            ? new RecordHistoryViewModel(_historyStore, row.Entry, _revertService, editorId!)
-            : new RecordHistoryViewModel(_historyStore, row.RecordId);
+            var historyVm = canEdit
+                ? new RecordHistoryViewModel(_historyStore, row.Entry, _revertService, editorId!, _audit)
+                : new RecordHistoryViewModel(_historyStore, row.RecordId);
 
-        await Navigation.PushAsync(new RecordHistoryPage(historyVm));
+            await Navigation.PushAsync(new RecordHistoryPage(historyVm));
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert("Records", $"Could not open record history: {ex.Message}", "OK");
+        }
+    }
+
+    private string CurrentAuditUserId() => _sessionStore.Current?.UserId ?? "(anonymous)";
+
+    private static async Task RecordAuditBestEffortAsync(Func<Task> write)
+    {
+        try
+        {
+            await write();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            System.Diagnostics.Debug.WriteLine($"[RecordsPage audit] {ex.GetType().Name}");
+        }
     }
 }

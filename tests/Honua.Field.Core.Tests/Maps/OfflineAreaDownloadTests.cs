@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using Honua.Field.Core.Maps;
+using Honua.Sdk.Geometry;
 
 namespace Honua.Field.Core.Tests.Maps;
 
@@ -13,7 +14,7 @@ public sealed class OfflineAreaDownloadTests
         var root = Directory.CreateTempSubdirectory();
         try
         {
-            var plan = OfflineAreaPlanner.Plan(new GeoBoundingBox(-10, -10, 10, 10), 2, 2);
+            var plan = OfflineAreaPlanner.Plan(new GeographicBoundingBox(-10, -10, 10, 10), 2, 2);
             var cache = new TileCache(root.FullName);
             var retained = plan.Tiles[0];
 
@@ -56,7 +57,7 @@ public sealed class OfflineAreaDownloadTests
     [Fact]
     public async Task Cap_refuses_area_without_attempting_any_tiles()
     {
-        var plan = OfflineAreaPlanner.Plan(new GeoBoundingBox(-10, -10, 10, 10), 2, 2, maxTiles: 1);
+        var plan = OfflineAreaPlanner.Plan(new GeographicBoundingBox(-10, -10, 10, 10), 2, 2, maxTiles: 1);
 
         var result = await OfflineAreaDownload.RunAsync(plan,
             (_, _) => throw new InvalidOperationException("Oversized plan attempted a tile."));
@@ -70,7 +71,7 @@ public sealed class OfflineAreaDownloadTests
     public async Task Cancelled_area_does_not_return_ready_even_if_a_tile_finishes()
     {
         using var cancellation = new CancellationTokenSource();
-        var plan = OfflineAreaPlanner.Plan(new GeoBoundingBox(-10, -10, 10, 10), 2, 2);
+        var plan = OfflineAreaPlanner.Plan(new GeographicBoundingBox(-10, -10, 10, 10), 2, 2);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             OfflineAreaDownload.RunAsync(plan, (_, _) =>

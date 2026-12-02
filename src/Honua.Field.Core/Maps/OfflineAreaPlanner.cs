@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using Honua.Sdk.Geometry;
+
 namespace Honua.Field.Core.Maps;
 
 /// <summary>
@@ -28,7 +30,7 @@ public static class OfflineAreaPlanner
     /// <paramref name="maxTiles"/>, <see cref="OfflineAreaPlan.ExceedsCap"/> is
     /// <see langword="true"/> so the caller can refuse or narrow the area.
     /// </returns>
-    public static OfflineAreaPlan Plan(GeoBoundingBox bbox, int minZoom, int maxZoom, int maxTiles = DefaultMaxTiles)
+    public static OfflineAreaPlan Plan(GeographicBoundingBox bbox, int minZoom, int maxZoom, int maxTiles = DefaultMaxTiles)
     {
         ArgumentNullException.ThrowIfNull(bbox);
         if (maxTiles <= 0)

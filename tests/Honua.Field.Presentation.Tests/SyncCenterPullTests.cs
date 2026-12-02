@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using Honua.Field.Core.Forms;
+using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Records;
 using Honua.Field.Core.Sync;
 using Honua.Field.Core.Storage;
@@ -416,5 +417,77 @@ public class SyncCenterPullTests
         Assert.Equal(0, second);
         gate.SetResult(FeatureSyncResult.Ok(1));
         Assert.Equal(1, await first);
+    }
+
+    [Fact]
+    public async Task PullAsync_notifies_HasUnsavedPullConflicts_and_audits_pull()
+    {
+        var entry = SyncedEntry("rec-conflict", "77", "local-value");
+        entry.MarkEditedAfterSync();
+
+        var failPersist = true;
+        var audit = new AuditTrail(new InMemoryAuditStore());
+        var vm = new SyncCenterViewModel(
+            [entry],
+            (_, _) => Task.FromResult(FeatureSyncResult.Ok(77)),
+            Puller(Server(77, "server-value")),
+            Form(),
+            persist: _ => failPersist ? throw new IOException("disk full") : Task.CompletedTask,
+            audit: audit,
+            auditUserId: () => "crew-7");
+
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+
+        var first = await vm.PullAsync();
+        Assert.NotNull(first);
+        Assert.True(vm.HasUnsavedPullConflicts);
+        Assert.Contains(nameof(SyncCenterViewModel.HasUnsavedPullConflicts), changed);
+
+        changed.Clear();
+        failPersist = false;
+        var second = await vm.PullAsync();
+        Assert.NotNull(second);
+        Assert.False(vm.HasUnsavedPullConflicts);
+        Assert.Contains(nameof(SyncCenterViewModel.HasUnsavedPullConflicts), changed);
+
+        var auditEntries = await audit.QueryAsync();
+        Assert.Equal(2, auditEntries.Count);
+        Assert.All(auditEntries, e =>
+        {
+            Assert.Equal(AuditAction.SyncPull, e.Event.Action);
+            Assert.Equal("crew-7", e.Event.UserId);
+            Assert.Equal("count=1", e.Event.Details);
+        });
+    }
+
+    [Fact]
+    public async Task SyncAsync_audits_sync_push_and_record_deletion()
+    {
+        var deleted = SyncedEntry("rec-del", "88", "old");
+        deleted.Record.Status = RecordStatus.Deleted;
+        deleted.MarkEditedAfterSync();
+
+        var audit = new AuditTrail(new InMemoryAuditStore());
+        var vm = new SyncCenterViewModel(
+            [PendingEntry("rec-add", "new"), deleted],
+            (_, _) => Task.FromResult(FeatureSyncResult.Ok(88)),
+            puller: null,
+            form: null,
+            audit: audit,
+            auditUserId: () => "supervisor-1");
+
+        var synced = await vm.SyncAsync();
+
+        Assert.Equal(2, synced);
+        var entries = await audit.QueryAsync();
+        Assert.Contains(entries, e =>
+            e.Event.Action == AuditAction.RecordDeleted
+            && e.Event.UserId == "supervisor-1"
+            && e.Event.RecordId == "rec-del");
+        Assert.Contains(entries, e =>
+            e.Event.Action == AuditAction.SyncPush
+            && e.Event.UserId == "supervisor-1"
+            && e.Event.Details == "count=2");
     }
 }

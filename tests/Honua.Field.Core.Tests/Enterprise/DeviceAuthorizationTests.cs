@@ -161,4 +161,62 @@ public class DeviceAuthorizationTests
         Assert.Contains(FieldPermission.ExportData, effective);
         Assert.DoesNotContain(FieldPermission.ConfigureForms, effective);
     }
+
+    [Fact]
+    public void Can_denies_when_session_is_at_or_past_expiry()
+    {
+        var now = new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero);
+        var clock = new MutableClock(now);
+        var store = new AuthSessionStore();
+        store.Set(new AuthSession
+        {
+            UserId = "u1",
+            AccessToken = "at",
+            ExpiresAtUtc = now.AddMinutes(5),
+            Roles = new HashSet<string>(StringComparer.Ordinal) { "supervisor" },
+        });
+
+        var authz = new DeviceAuthorization(store, StandardMap(), clock: clock);
+        Assert.True(authz.Can(FieldPermission.ExportData));
+
+        // Exact expiry boundary fails closed.
+        clock.UtcNow = now.AddMinutes(5);
+        Assert.False(authz.Can(FieldPermission.ExportData));
+
+        // Past expiry also fails closed.
+        clock.UtcNow = now.AddMinutes(10);
+        Assert.False(authz.Can(FieldPermission.ExportData));
+    }
+
+    [Fact]
+    public async Task RequireAsync_denies_and_audits_when_session_is_expired()
+    {
+        var now = new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero);
+        var clock = new MutableClock(now);
+        var store = new AuthSessionStore();
+        store.Set(new AuthSession
+        {
+            UserId = "u-expired",
+            AccessToken = "at",
+            ExpiresAtUtc = now.AddMinutes(-1),
+            Roles = new HashSet<string>(StringComparer.Ordinal) { "supervisor" },
+        });
+        var audit = new AuditTrail(new InMemoryAuditStore(), clock);
+        var authz = new DeviceAuthorization(store, StandardMap(), audit, clock);
+
+        await Assert.ThrowsAsync<PermissionDeniedException>(() => authz.RequireAsync(FieldPermission.ExportData, "field-site"));
+
+        var denial = Assert.Single(await audit.QueryAsync());
+        Assert.Equal(AuditAction.PermissionDenied, denial.Event.Action);
+        Assert.Equal("u-expired", denial.Event.UserId);
+        Assert.Equal("field-site", denial.Event.RecordId);
+        Assert.Equal(nameof(FieldPermission.ExportData), denial.Event.Details);
+    }
+
+    private sealed class MutableClock(DateTimeOffset utcNow) : TimeProvider
+    {
+        public DateTimeOffset UtcNow { get; set; } = utcNow;
+
+        public override DateTimeOffset GetUtcNow() => UtcNow;
+    }
 }

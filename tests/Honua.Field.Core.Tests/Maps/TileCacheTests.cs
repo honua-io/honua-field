@@ -4,6 +4,7 @@
 using Honua.Field.Core.Field.Geometry;
 using Honua.Field.Core.Maps;
 using Honua.Sdk.Field.Records;
+using Honua.Sdk.Geometry;
 
 namespace Honua.Field.Core.Tests.Maps;
 
@@ -149,14 +150,14 @@ public class TileCacheTests
     [Fact]
     public void TilesForArea_covers_the_corner_tiles_for_each_zoom()
     {
-        var bbox = new GeoBoundingBox(south: 21.20, west: -157.95, north: 21.40, east: -157.65);
+        var bbox = new GeographicBoundingBox(minLongitude: -157.95, minLatitude: 21.20, maxLongitude: -157.65, maxLatitude: 21.40);
 
         for (var z = 10; z <= 14; z++)
         {
             var tiles = TileCache.TilesForArea(bbox, z, z);
 
-            var nw = WebMercator.ToTile(new FieldGeoPoint(bbox.North, bbox.West), z);
-            var se = WebMercator.ToTile(new FieldGeoPoint(bbox.South, bbox.East), z);
+            var nw = WebMercator.ToTile(new FieldGeoPoint(bbox.MaxLatitude, bbox.MinLongitude), z);
+            var se = WebMercator.ToTile(new FieldGeoPoint(bbox.MinLatitude, bbox.MaxLongitude), z);
 
             Assert.Contains(new TileCoordinate(z, nw.X, nw.Y), tiles);
             Assert.Contains(new TileCoordinate(z, se.X, se.Y), tiles);
@@ -175,7 +176,7 @@ public class TileCacheTests
     [Fact]
     public void TilesForArea_spans_the_whole_zoom_range()
     {
-        var bbox = new GeoBoundingBox(0.0, 0.0, 1.0, 1.0);
+        var bbox = new GeographicBoundingBox(0.0, 0.0, 1.0, 1.0);
         var tiles = TileCache.TilesForArea(bbox, 5, 8);
 
         var zooms = tiles.Select(t => t.Zoom).Distinct().OrderBy(z => z).ToArray();
@@ -183,9 +184,26 @@ public class TileCacheTests
     }
 
     [Fact]
+    public void TilesForArea_handles_antimeridian_crossing_boxes()
+    {
+        var bbox = new GeographicBoundingBox(minLongitude: 170.0, minLatitude: -10.0, maxLongitude: -170.0, maxLatitude: 10.0);
+
+        var tilesZ2 = TileCache.TilesForArea(bbox, 2, 2);
+        var west = WebMercator.ToTile(new FieldGeoPoint(bbox.MaxLatitude, bbox.MinLongitude), 2);
+        var east = WebMercator.ToTile(new FieldGeoPoint(bbox.MinLatitude, bbox.MaxLongitude), 2);
+        Assert.Contains(new TileCoordinate(2, west.X, west.Y), tilesZ2);
+        Assert.Contains(new TileCoordinate(2, east.X, east.Y), tilesZ2);
+        Assert.Equal(tilesZ2.Count, tilesZ2.Distinct().Count());
+
+        var tilesZ0 = TileCache.TilesForArea(bbox, 0, 0);
+        Assert.Single(tilesZ0);
+        Assert.Equal(new TileCoordinate(0, 0, 0), tilesZ0[0]);
+    }
+
+    [Fact]
     public void TilesForArea_rejects_inverted_zoom_range()
     {
-        var bbox = new GeoBoundingBox(0.0, 0.0, 1.0, 1.0);
+        var bbox = new GeographicBoundingBox(0.0, 0.0, 1.0, 1.0);
         Assert.Throws<ArgumentOutOfRangeException>(() => TileCache.TilesForArea(bbox, 8, 5));
     }
 }

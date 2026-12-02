@@ -153,4 +153,26 @@ public class ServerTokenRefresherTests
     public async Task Refresh_null_session_throws()
         => await Assert.ThrowsAsync<ArgumentNullException>(
             () => Build(HttpStatusCode.OK, "{}").Item1.RefreshAsync(null!, CancellationToken.None));
+
+    [Fact]
+    public void ParseRefreshResponse_preserves_or_updates_roles_from_server_response()
+    {
+        var original = Expiring() with
+        {
+            Roles = new HashSet<string>(StringComparer.Ordinal) { "field-worker" },
+        };
+
+        var preserved = ServerTokenRefresher.ParseRefreshResponse(original, """{"token":"t1"}""");
+        Assert.NotNull(preserved);
+        Assert.Contains("field-worker", preserved!.Roles);
+
+        var promoted = ServerTokenRefresher.ParseRefreshResponse(original, """{"token":"t2","roles":["supervisor"]}""");
+        Assert.NotNull(promoted);
+        Assert.DoesNotContain("field-worker", promoted!.Roles);
+        Assert.Contains("supervisor", promoted.Roles);
+
+        var revoked = ServerTokenRefresher.ParseRefreshResponse(original, """{"token":"t3","roles":[]}""");
+        Assert.NotNull(revoked);
+        Assert.Empty(revoked!.Roles);
+    }
 }

@@ -127,11 +127,16 @@ public sealed class ServerTokenRefresher
                     ? rt.GetString()
                     : expiring.RefreshToken;
 
+            var roles = RoleClaimParser.TryExtractRoles(root, token, out var refreshedRoles)
+                ? refreshedRoles
+                : expiring.Roles;
+
             return expiring with
             {
                 AccessToken = token,
                 RefreshToken = refreshToken,
                 ExpiresAtUtc = expiresUtc,
+                Roles = roles,
             };
         }
         catch (JsonException)

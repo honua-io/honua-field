@@ -105,4 +105,37 @@ public static class AuthSessionSerializer
             Roles = new HashSet<string>(dto.Roles ?? Array.Empty<string>(), StringComparer.Ordinal),
         };
     }
+
+    /// <summary>
+    /// Serializes a session prefixed with its configured server <see cref="Uri.AbsoluteUri"/>
+    /// so persisted sessions are bound to the server they were issued for on all platforms.
+    /// </summary>
+    /// <param name="session">The session to serialize.</param>
+    /// <param name="serverBaseUri">The configured Field server base URI.</param>
+    /// <returns>A server-scoped payload suitable for secure-storage persistence.</returns>
+    public static string SerializeScoped(AuthSession session, Uri serverBaseUri)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(serverBaseUri);
+        return serverBaseUri.AbsoluteUri + "\n" + Serialize(session);
+    }
+
+    /// <summary>
+    /// Parses a server-scoped session payload, returning null when the payload is absent,
+    /// unprefixed, signed-out, or bound to a different server URI.
+    /// </summary>
+    /// <param name="payload">The stored server-scoped payload, or null.</param>
+    /// <param name="serverBaseUri">The configured Field server base URI.</param>
+    /// <returns>The parsed session when scoped to <paramref name="serverBaseUri"/>; otherwise null.</returns>
+    public static AuthSession? TryDeserializeScoped(string? payload, Uri serverBaseUri)
+    {
+        ArgumentNullException.ThrowIfNull(serverBaseUri);
+        var prefix = serverBaseUri.AbsoluteUri + "\n";
+        if (payload is null || !payload.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return TryDeserialize(payload[prefix.Length..]);
+    }
 }

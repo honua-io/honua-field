@@ -108,4 +108,40 @@ public class AuthSessionSerializerTests
     {
         Assert.Null(AuthSessionSerializer.TryDeserialize(json));
     }
+
+    [Fact]
+    public void Scoped_round_trips_for_matching_server_uri()
+    {
+        var original = Sample();
+        var server = new Uri("https://field.example/deployment/");
+
+        var payload = AuthSessionSerializer.SerializeScoped(original, server);
+        var restored = AuthSessionSerializer.TryDeserializeScoped(payload, server);
+
+        Assert.NotNull(restored);
+        Assert.Equal(original.UserId, restored!.UserId);
+        Assert.Equal(original.AccessToken, restored.AccessToken);
+    }
+
+    [Theory]
+    [InlineData("https://other.example/deployment/")]
+    [InlineData("https://field.example/deployment/sub/")]
+    [InlineData("https://field.example/")]
+    public void TryDeserializeScoped_rejects_different_server_uri(string otherServer)
+    {
+        var payload = AuthSessionSerializer.SerializeScoped(Sample(), new Uri("https://field.example/deployment/"));
+
+        Assert.Null(AuthSessionSerializer.TryDeserializeScoped(payload, new Uri(otherServer)));
+    }
+
+    [Fact]
+    public void TryDeserializeScoped_rejects_unprefixed_and_signed_out_payloads()
+    {
+        var server = new Uri("https://field.example/");
+        var unprefixed = AuthSessionSerializer.Serialize(Sample());
+
+        Assert.Null(AuthSessionSerializer.TryDeserializeScoped(unprefixed, server));
+        Assert.Null(AuthSessionSerializer.TryDeserializeScoped("signed-out", server));
+        Assert.Null(AuthSessionSerializer.TryDeserializeScoped(null, server));
+    }
 }

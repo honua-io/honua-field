@@ -18,40 +18,28 @@ public sealed class SecureStorageSessionPersistence : ISessionPersistence
 {
     private const string KeyName = "collect_auth_session";
 
-#if HONUA_ANDROID_FCM
-    private readonly string _sessionPrefix;
+    private readonly Uri _serverBaseUri;
 
-    /// <summary>Scopes the persisted pilot session to the configured Field server.</summary>
+    /// <summary>Scopes the persisted session to the configured Field server.</summary>
     public SecureStorageSessionPersistence(AppSettings settings)
     {
-        _sessionPrefix = settings.BaseUri.AbsoluteUri + "\n";
+        ArgumentNullException.ThrowIfNull(settings);
+        _serverBaseUri = settings.BaseUri;
     }
-#endif
 
     /// <inheritdoc />
     public async Task<AuthSession?> LoadAsync(CancellationToken cancellationToken = default)
     {
-        var json = await SecureStorage.Default.GetAsync(KeyName).ConfigureAwait(false);
-#if HONUA_ANDROID_FCM
-        if (json is null || !json.StartsWith(_sessionPrefix, StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        json = json[_sessionPrefix.Length..];
-#endif
-        return AuthSessionSerializer.TryDeserialize(json);
+        var payload = await SecureStorage.Default.GetAsync(KeyName).ConfigureAwait(false);
+        return AuthSessionSerializer.TryDeserializeScoped(payload, _serverBaseUri);
     }
 
     /// <inheritdoc />
     public Task SaveAsync(AuthSession session, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(session);
-        var json = AuthSessionSerializer.Serialize(session);
-#if HONUA_ANDROID_FCM
-        json = _sessionPrefix + json;
-#endif
-        return SecureStorage.Default.SetAsync(KeyName, json);
+        var payload = AuthSessionSerializer.SerializeScoped(session, _serverBaseUri);
+        return SecureStorage.Default.SetAsync(KeyName, payload);
     }
 
     /// <inheritdoc />

@@ -64,6 +64,30 @@ public interface IAuditSink
     Task<AuditEntry> SyncPulledAsync(string userId, int count, CancellationToken ct = default)
         => RecordAsync(new AuditEvent(Now(), userId, AuditAction.SyncPull, Details: $"count={count}"), ct);
 
+    /// <summary>Records a data export or report generation.</summary>
+    /// <param name="userId">User id performing the export.</param>
+    /// <param name="resource">Optional target form or record id.</param>
+    /// <param name="details">Optional non-secret context (format, record count).</param>
+    /// <param name="ct">Cancellation token.</param>
+    Task<AuditEntry> DataExportedAsync(string userId, string? resource = null, string? details = null, CancellationToken ct = default)
+        => RecordAsync(new AuditEvent(Now(), userId, AuditAction.DataExported, RecordId: resource, Details: details), ct);
+
+    /// <summary>Records an edit or revert on a record.</summary>
+    /// <param name="userId">User id performing the edit.</param>
+    /// <param name="recordId">Affected record id.</param>
+    /// <param name="details">Optional non-secret context.</param>
+    /// <param name="ct">Cancellation token.</param>
+    Task<AuditEntry> RecordEditedAsync(string userId, string recordId, string? details = null, CancellationToken ct = default)
+        => RecordAsync(new AuditEvent(Now(), userId, AuditAction.RecordEdited, RecordId: recordId, Details: details), ct);
+
+    /// <summary>Records a record deletion.</summary>
+    /// <param name="userId">User id performing the deletion.</param>
+    /// <param name="recordId">Deleted record id.</param>
+    /// <param name="details">Optional non-secret context.</param>
+    /// <param name="ct">Cancellation token.</param>
+    Task<AuditEntry> RecordDeletedAsync(string userId, string recordId, string? details = null, CancellationToken ct = default)
+        => RecordAsync(new AuditEvent(Now(), userId, AuditAction.RecordDeleted, RecordId: recordId, Details: details), ct);
+
     /// <summary>Current UTC time the sink stamps events with.</summary>
     /// <returns>Now, in UTC.</returns>
     protected DateTimeOffset Now();

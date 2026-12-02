@@ -8,6 +8,7 @@ using Honua.Mobile.Maui.Controls;
 using Honua.Mobile.Maui.Maps;
 using Honua.Mobile.Maui.Maps.VirtualBridge;
 using Honua.Sdk.Field.Records;
+using Honua.Sdk.Geometry;
 
 namespace Honua.Field.App.Views;
 
@@ -88,12 +89,12 @@ public partial class GeometryCapturePage
         return new(coordinate.Latitude, coordinate.Longitude);
     }
 
-    private (GeoBoundingBox Bounds, int Zoom) VisibleTileArea()
+    private (GeographicBoundingBox Bounds, int Zoom) VisibleTileArea()
     {
         var viewport = _sdkMap.CurrentViewportTransform!;
         var topLeft = viewport.ScreenToCoordinate(new(0, 0));
         var bottomRight = viewport.ScreenToCoordinate(new(viewport.ViewportWidthDips, viewport.ViewportHeightDips));
-        var bounds = GeoBoundingBox.FromCorners(new(topLeft.Latitude, topLeft.Longitude),
+        var bounds = GeographicBoundingBoxExtensions.FromCorners(new(topLeft.Latitude, topLeft.Longitude),
             new(bottomRight.Latitude, bottomRight.Longitude));
         return (bounds, Math.Clamp((int)Math.Round(viewport.Zoom) + 1, MinZoom, MaxZoom));
     }

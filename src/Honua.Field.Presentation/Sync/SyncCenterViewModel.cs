@@ -4,6 +4,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Windows.Input;
+using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Records;
 using Honua.Field.Core.Sync;
 using Honua.Field.Presentation.Mvvm;
@@ -92,9 +93,12 @@ public sealed class SyncCenterViewModel : ObservableObject
     private readonly FeaturePullService _pullService = new();
     private readonly ILogger<SyncCenterViewModel> _logger;
     private readonly Func<FieldRecordEntry, CancellationToken, Task<bool>>? _replayPublished;
+    private readonly IAuditSink? _audit;
+    private readonly Func<string>? _auditUserId;
     private SyncSummary _summary;
     private bool _isSyncing;
     private bool _isPulling;
+    private bool _hasUnsavedPullConflicts;
 
     /// <summary>Creates the sync center over a set of records and an uploader.</summary>
     /// <param name="entries">Tracked records.</param>
@@ -131,6 +135,8 @@ public sealed class SyncCenterViewModel : ObservableObject
     /// <param name="canDispatchOrdinaryRecord">Optional check that the current target is valid for an ordinary record.</param>
     /// <param name="checkpointOrdinaryAddsAtDispatch">Whether the uploader performs the durable add checkpoint at transport dispatch.</param>
     /// <param name="pulledScope">Returns the scope of the successful pull for remote object lookup.</param>
+    /// <param name="audit">Optional audit sink recording sync push, pull, and delete outcomes.</param>
+    /// <param name="auditUserId">Optional resolver for the current audit actor id.</param>
     public SyncCenterViewModel(
         IEnumerable<FieldRecordEntry> entries,
         RecordUploader uploader,
@@ -145,7 +151,9 @@ public sealed class SyncCenterViewModel : ObservableObject
         Func<FieldRecordEntry, Task<bool>>? replayOrdinaryPhotos = null,
         Func<FieldRecordEntry, bool>? canDispatchOrdinaryRecord = null,
         bool checkpointOrdinaryAddsAtDispatch = false,
-        Func<OrdinaryReplayScope?>? pulledScope = null)
+        Func<OrdinaryReplayScope?>? pulledScope = null,
+        IAuditSink? audit = null,
+        Func<string>? auditUserId = null)
     {
         ArgumentNullException.ThrowIfNull(entries);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
@@ -161,6 +169,8 @@ public sealed class SyncCenterViewModel : ObservableObject
         _form = form;
         _replayPublished = replayPublished;
         _canDispatchOrdinaryAdd = canDispatchOrdinaryAdd;
+        _audit = audit;
+        _auditUserId = auditUserId;
         _logger = logger ?? NullLogger<SyncCenterViewModel>.Instance;
         _entries = entries.ToList();
         Pending = new ObservableCollection<FieldRecordEntry>(_entries.Where(e => e.IsPendingUpload || e.HasPendingOrdinaryPhotos));
@@ -238,7 +248,11 @@ public sealed class SyncCenterViewModel : ObservableObject
     public ObservableCollection<ConflictReviewViewModel> Conflicts { get; }
 
     /// <summary>Whether the latest pull could not save all conflict reviews to local storage.</summary>
-    public bool HasUnsavedPullConflicts { get; private set; }
+    public bool HasUnsavedPullConflicts
+    {
+        get => _hasUnsavedPullConflicts;
+        private set => SetProperty(ref _hasUnsavedPullConflicts, value);
+    }
 
     /// <summary>Whether an available conflict can be reviewed offline.</summary>
     public bool HasReviewableConflicts => Conflicts.Count > 0;
@@ -327,6 +341,10 @@ public sealed class SyncCenterViewModel : ObservableObject
             }
 
             RebuildState();
+            var pulledTotal = merge.NewRecords.Count + merge.Conflicts.Count + merge.Unchanged.Count;
+            await RecordAuditBestEffortAsync(
+                (sink, userId) => sink.SyncPulledAsync(userId, pulledTotal, CancellationToken.None),
+                "sync pull");
             _logger.LogInformation(
                 "Completed feature pull for form {FormId}: new={NewCount} conflicts={ConflictCount} unchanged={UnchangedCount}.",
                 _form.FormId, merge.NewRecords.Count, merge.Conflicts.Count, merge.Unchanged.Count);
@@ -432,6 +450,12 @@ public sealed class SyncCenterViewModel : ObservableObject
                     synced++;
                 }
             }
+            if (synced > 0)
+            {
+                await RecordAuditBestEffortAsync(
+                    (sink, userId) => sink.SyncPushedAsync(userId, synced, CancellationToken.None),
+                    "sync push");
+            }
         }
         finally
         {
@@ -494,6 +518,7 @@ public sealed class SyncCenterViewModel : ObservableObject
                 entry.MarkUploading();
             }
 
+            string? auditedDeleteDetail = null;
             try
             {
                 var result = await _uploader(entry, cancellationToken);
@@ -504,6 +529,10 @@ public sealed class SyncCenterViewModel : ObservableObject
                 if (ordinaryAdd ? entry.ApplyOrdinaryAddResult(result) : ApplyResult(entry, result))
                 {
                     synced++;
+                    if (entry.Record.Status == RecordStatus.Deleted)
+                    {
+                        auditedDeleteDetail = entry.RemoteId is null ? "local-delete" : $"remoteId={entry.RemoteId}";
+                    }
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -521,6 +550,13 @@ public sealed class SyncCenterViewModel : ObservableObject
             if (!entry.RequiresServerVerification)
             {
                 await PersistAsync(entry);
+            }
+
+            if (auditedDeleteDetail is not null)
+            {
+                await RecordAuditBestEffortAsync(
+                    (sink, userId) => sink.RecordDeletedAsync(userId, entry.Record.RecordId, auditedDeleteDetail, CancellationToken.None),
+                    "record deletion");
             }
         }
 
@@ -655,6 +691,29 @@ public sealed class SyncCenterViewModel : ObservableObject
                 ex,
                 "Failed to persist post-sync state for record {RecordId} (syncState={SyncState}): {ExceptionType}.",
                 entry.Record.RecordId, entry.SyncState, ex.GetType().Name);
+        }
+    }
+
+    private string ResolveAuditUserId()
+    {
+        var userId = _auditUserId?.Invoke();
+        return string.IsNullOrWhiteSpace(userId) ? "(anonymous)" : userId;
+    }
+
+    private async Task RecordAuditBestEffortAsync(Func<IAuditSink, string, Task> write, string operation)
+    {
+        if (_audit is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await write(_audit, ResolveAuditUserId());
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Failed to record audit entry for {Operation}.", operation);
         }
     }
 

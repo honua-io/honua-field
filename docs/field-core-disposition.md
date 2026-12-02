@@ -12,7 +12,7 @@ The November 30 handoff flagged 69 Field Core files for an ownership decision. A
 | Importers (6) | Put form conversion in Honua.Sdk.Field for use by the CLI and Field. Keep Field’s Survey123 and Fulcrum entry points as compatibility adapters when consumers switch packages. Exercise the documented imports and exported records against the same fixtures. [Migration guide](migration-from-external-forms.md) |
 | Record merge (1) | Retain the deterministic merge and its tests in Field pending an actual second consumer. Its per-field timestamp and actor ordering apply only to inputs carrying both pieces of metadata. The existing manual conflict workflow remains the default. [Tests](../tests/Honua.Field.Core.Tests/Sync/CrdtRecordMergeTests.cs) |
 | Vision (6) | Retain the projection and detection-to-form algorithms with their input types and tests. Keep the scripted detector for tests and replay while the vision epic lacks a physical model provider. [Projection tests](../tests/Honua.Field.Core.Tests/Vision/GroundProjectionTests.cs) · [Mapping tests](../tests/Honua.Field.Core.Tests/Vision/DetectionFieldMapperTests.cs) · [Vision epic](https://github.com/honua-io/honua-field/issues/43) |
-| Resumable upload (2) | The installed photo path already uses native gRPC. Retire the standalone planner and driver as one compatibility change together with their public dependent `IChunkSink` and standalone tests. Verify the installed upload resumes from the server’s acknowledged offset before removing the public surface. [Native path](../src/Honua.Field.Core/Sync/GeoServicesFeatureSync.Native.cs) · [Dependent API](../src/Honua.Field.Core/Sync/ChunkSink.cs) · [Installed recovery](verification/e2e/README.md#ordinary-feature-photos-on-android) |
+| Resumable upload (2) | Retired. The installed photo path uses native gRPC offset-resuming uploads (`GeoServicesFeatureSync.Native.cs`, verified to resume from the server’s `NextOffsetBytes`). The obsolete standalone planner (`ResumableUpload.cs`), driver (`ResumableUploadDriver.cs`), `IChunkSink` (`ChunkSink.cs`), and their standalone tests have been removed. [Native path](../src/Honua.Field.Core/Sync/GeoServicesFeatureSync.Native.cs) · [Installed recovery](verification/e2e/README.md#ordinary-feature-photos-on-android) |
 
 ## Source inventory
 
@@ -87,5 +87,5 @@ Each path is relative to `src/Honua.Field.Core`. Field adopts each receiving pro
 | [Vision/ISpatialDetector.cs](../src/Honua.Field.Core/Vision/ISpatialDetector.cs) | Field detector contract |
 | [Vision/SpatialDetection.cs](../src/Honua.Field.Core/Vision/SpatialDetection.cs) | Field detection types |
 | [Vision/StubSpatialDetector.cs](../src/Honua.Field.Core/Vision/StubSpatialDetector.cs) | Field scripted test and replay provider |
-| [Sync/ResumableUpload.cs](../src/Honua.Field.Core/Sync/ResumableUpload.cs) | Retire standalone API together |
-| [Sync/ResumableUploadDriver.cs](../src/Honua.Field.Core/Sync/ResumableUploadDriver.cs) | Retire standalone API together |
+| `Sync/ResumableUpload.cs` | Retired (replaced by native gRPC attachment upload) |
+| `Sync/ResumableUploadDriver.cs` | Retired (replaced by native gRPC attachment upload) |

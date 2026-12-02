@@ -3,6 +3,7 @@
 
 using System.Collections.ObjectModel;
 using System.Windows.Input;
+using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.History;
 using Honua.Field.Core.Records;
 using Honua.Field.Presentation.Mvvm;
@@ -88,6 +89,7 @@ public sealed class RecordHistoryViewModel : ObservableObject
     private readonly FieldRecordEntry? _entry;
     private readonly RecordRevertService? _revertService;
     private readonly string? _editorUserId;
+    private readonly IAuditSink? _audit;
     private bool _isBusy;
     private string _statusMessage = string.Empty;
 
@@ -111,17 +113,20 @@ public sealed class RecordHistoryViewModel : ObservableObject
     /// <param name="entry">The live record entry to revert.</param>
     /// <param name="revertService">Service that reconstructs and persists reverted values.</param>
     /// <param name="editorUserId">User performing any undo/revert (recorded on the new audit edit).</param>
+    /// <param name="audit">Optional durable audit sink recording revert edits.</param>
     public RecordHistoryViewModel(
         IRecordHistoryStore history,
         FieldRecordEntry entry,
         RecordRevertService revertService,
-        string editorUserId)
+        string editorUserId,
+        IAuditSink? audit = null)
         : this(history, (entry ?? throw new ArgumentNullException(nameof(entry))).Record.RecordId)
     {
         _entry = entry;
         _revertService = revertService ?? throw new ArgumentNullException(nameof(revertService));
         ArgumentException.ThrowIfNullOrWhiteSpace(editorUserId);
         _editorUserId = editorUserId;
+        _audit = audit;
     }
 
     /// <summary>Raised after a revert or undo completes.</summary>
@@ -205,6 +210,7 @@ public sealed class RecordHistoryViewModel : ObservableObject
         try
         {
             var result = await _revertService.UndoLastChangeAsync(_entry, _editorUserId, ct: ct);
+            await RecordRevertAuditAsync(result, "undo-last-change", ct);
             await ReloadCoreAsync(ct);
             StatusMessage = result.RevertEdit is { } edit
                 ? $"Undid last change (recorded as v{edit.Sequence + 1})."
@@ -239,6 +245,7 @@ public sealed class RecordHistoryViewModel : ObservableObject
         try
         {
             var result = await _revertService.RevertToVersionAsync(_entry, version.Sequence, _editorUserId, ct: ct);
+            await RecordRevertAuditAsync(result, $"revert-to-v{version.Version}", ct);
             await ReloadCoreAsync(ct);
             StatusMessage = result.RevertEdit is { } edit
                 ? $"Reverted to v{version.Version} (recorded as v{edit.Sequence + 1})."
@@ -269,6 +276,7 @@ public sealed class RecordHistoryViewModel : ObservableObject
         try
         {
             var result = await _revertService.RevertToVersionAsync(_entry, -1, _editorUserId, ct: ct);
+            await RecordRevertAuditAsync(result, "revert-to-original", ct);
             await ReloadCoreAsync(ct);
             StatusMessage = result.RevertEdit is { } edit
                 ? $"Reverted to original capture (recorded as v{edit.Sequence + 1})."
@@ -304,6 +312,23 @@ public sealed class RecordHistoryViewModel : ObservableObject
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             StatusMessage = $"Revert failed: {ex.Message}";
+        }
+    }
+
+    private async Task RecordRevertAuditAsync(RecordRevertResult result, string details, CancellationToken ct)
+    {
+        if (_audit is null || _editorUserId is null || result.RevertEdit is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _audit.RecordEditedAsync(_editorUserId, _recordId, details, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Keep the already-persisted revert intact if audit storage is temporarily unavailable.
         }
     }
 

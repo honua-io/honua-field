@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using Honua.Field.Core.Forms;
+using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Records;
 using Honua.Field.Core.Sync;
 using Honua.Field.Core.Storage;
@@ -416,5 +417,117 @@ public class SyncCenterPullTests
         Assert.Equal(0, second);
         gate.SetResult(FeatureSyncResult.Ok(1));
         Assert.Equal(1, await first);
+    }
+
+    [Fact]
+    public async Task PullAsync_notifies_HasUnsavedPullConflicts_and_audits_pull()
+    {
+        var entry = SyncedEntry("rec-conflict", "77", "local-value");
+        entry.MarkEditedAfterSync();
+
+        var failPersist = true;
+        var audit = new AuditTrail(new InMemoryAuditStore());
+        var vm = new SyncCenterViewModel(
+            [entry],
+            (_, _) => Task.FromResult(FeatureSyncResult.Ok(77)),
+            Puller(Server(77, "server-value")),
+            Form(),
+            persist: _ => failPersist ? throw new IOException("disk full") : Task.CompletedTask,
+            audit: audit,
+            auditUserId: () => "crew-7");
+
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+
+        var first = await vm.PullAsync();
+        Assert.NotNull(first);
+        Assert.True(vm.HasUnsavedPullConflicts);
+        Assert.Contains(nameof(SyncCenterViewModel.HasUnsavedPullConflicts), changed);
+
+        changed.Clear();
+        failPersist = false;
+        var second = await vm.PullAsync();
+        Assert.NotNull(second);
+        Assert.False(vm.HasUnsavedPullConflicts);
+        Assert.Contains(nameof(SyncCenterViewModel.HasUnsavedPullConflicts), changed);
+
+        var auditEntries = await audit.QueryAsync();
+        Assert.Equal(2, auditEntries.Count);
+        Assert.All(auditEntries, e =>
+        {
+            Assert.Equal(AuditAction.SyncPull, e.Event.Action);
+            Assert.Equal("crew-7", e.Event.UserId);
+            Assert.Equal("count=1", e.Event.Details);
+        });
+    }
+
+    [Fact]
+    public async Task SyncAsync_audits_sync_push_and_record_deletion_after_persisting()
+    {
+        var deleted = SyncedEntry("rec-del", "88", "old");
+        deleted.Record.Status = RecordStatus.Deleted;
+        deleted.MarkEditedAfterSync();
+
+        var events = new List<string>();
+        var auditStore = new ObservingAuditStore(events);
+        var audit = new AuditTrail(auditStore);
+        using var cts = new CancellationTokenSource();
+        var vm = new SyncCenterViewModel(
+            [PendingEntry("rec-add", "new"), deleted],
+            (entry, _) =>
+            {
+                if (entry.Record.RecordId == "rec-del")
+                {
+                    // Cancel immediately after server confirmation; persistence and best-effort audit must still complete.
+                    cts.Cancel();
+                }
+
+                return Task.FromResult(FeatureSyncResult.Ok(88));
+            },
+            puller: null,
+            form: null,
+            persist: entry =>
+            {
+                events.Add($"persist:{entry.Record.RecordId}:{entry.SyncState}");
+                return Task.CompletedTask;
+            },
+            audit: audit,
+            auditUserId: () => "supervisor-1");
+
+        var synced = await vm.SyncAsync(cts.Token);
+
+        Assert.Equal(2, synced);
+        var persistIndex = events.IndexOf($"persist:rec-del:{RecordSyncState.Synced}");
+        var auditIndex = events.IndexOf($"audit:{AuditAction.RecordDeleted}:rec-del");
+        Assert.True(persistIndex >= 0, "Expected deleted record state to be persisted.");
+        Assert.True(auditIndex > persistIndex, "Expected deletion audit to run after durable persistence.");
+
+        var entries = await audit.QueryAsync();
+        Assert.Contains(entries, e =>
+            e.Event.Action == AuditAction.RecordDeleted
+            && e.Event.UserId == "supervisor-1"
+            && e.Event.RecordId == "rec-del");
+        Assert.Contains(entries, e =>
+            e.Event.Action == AuditAction.SyncPush
+            && e.Event.UserId == "supervisor-1"
+            && e.Event.Details == "count=2");
+    }
+
+    private sealed class ObservingAuditStore(List<string> events) : IAuditStore
+    {
+        private readonly InMemoryAuditStore _inner = new();
+
+        public Task<long> HeadSequenceAsync(CancellationToken ct = default) => _inner.HeadSequenceAsync(ct);
+
+        public Task<string> HeadHashAsync(CancellationToken ct = default) => _inner.HeadHashAsync(ct);
+
+        public Task AppendAsync(AuditEntry entry, CancellationToken ct = default)
+        {
+            events.Add($"audit:{entry.Event.Action}:{entry.Event.RecordId}");
+            return _inner.AppendAsync(entry, ct);
+        }
+
+        public Task<IReadOnlyList<AuditEntry>> QueryAsync(AuditQuery? query = null, CancellationToken ct = default)
+            => _inner.QueryAsync(query, ct);
     }
 }

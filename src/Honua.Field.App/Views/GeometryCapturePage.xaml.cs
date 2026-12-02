@@ -10,6 +10,7 @@ using Honua.Field.Core.Records;
 using Honua.Field.Core.Storage;
 using Honua.Field.Presentation.Geometry;
 using Honua.Sdk.Field.Records;
+using Honua.Sdk.Geometry;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Accessibility;
 
@@ -553,11 +554,11 @@ public partial class GeometryCapturePage : ContentPage
         }
     }
 
-    private (GeoBoundingBox Bounds, int Zoom) VisibleTileArea()
+    private (GeographicBoundingBox Bounds, int Zoom) VisibleTileArea()
     {
         var topLeft = ScreenToGeo(new PointF(0, 0));
         var bottomRight = ScreenToGeo(new PointF((float)Canvas.Width, (float)Canvas.Height));
-        return (GeoBoundingBox.FromCorners(topLeft, bottomRight), _map.Zoom);
+        return (GeographicBoundingBoxExtensions.FromCorners(topLeft, bottomRight), _map.Zoom);
     }
 
     private FieldGeoPoint ScreenToGeo(PointF point) =>

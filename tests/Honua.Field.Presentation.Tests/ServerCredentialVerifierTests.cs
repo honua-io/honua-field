@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Net;
+using System.Text;
+using Honua.Field.Core.Enterprise;
 using Honua.Field.Presentation.Auth;
 
 namespace Honua.Field.Presentation.Tests;
@@ -154,5 +156,51 @@ public class ServerCredentialVerifierTests
         var session = ServerCredentialVerifier.ParseTokenResponse("u", """{"token":"t"}""");
         Assert.NotNull(session);
         Assert.True(session!.ExpiresAtUtc > DateTimeOffset.UtcNow);
+        Assert.Empty(session.Roles);
+    }
+
+    [Fact]
+    public void ParseTokenResponse_populates_roles_from_json_and_jwt_and_works_with_DeviceAuthorization()
+    {
+        var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes("""{"sub":"crew-1","roles":["field-worker"]}"""))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var jwt = $"eyJhbGciOiJSUzI1NiJ9.{payload}.sig";
+
+        var session = ServerCredentialVerifier.ParseTokenResponse(
+            "crew-1",
+            $$"""{"token":"{{jwt}}","groups":["supervisor"]}""");
+
+        Assert.NotNull(session);
+        Assert.Contains("field-worker", session!.Roles);
+        Assert.Contains("supervisor", session.Roles);
+
+        var store = new AuthSessionStore();
+        store.Set(session);
+        var map = CapabilityMap.Build()
+            .Role("field-worker", FieldPermission.CaptureRecords)
+            .Role("supervisor", FieldPermission.ExportData)
+            .Create();
+        var authz = new DeviceAuthorization(store, map);
+
+        Assert.True(authz.Can(FieldPermission.CaptureRecords));
+        Assert.True(authz.Can(FieldPermission.ExportData));
+        Assert.False(authz.Can(FieldPermission.ConfigureForms));
+    }
+
+    [Fact]
+    public async Task VerifyAsync_merges_roles_from_verified_actor_profile()
+    {
+        using var http = new HttpClient(new PilotIdentityHandler(
+            HttpStatusCode.OK,
+            """{"actorId":"task-account","personalActorId":"server-account","roles":["supervisor"]}"""))
+        {
+            BaseAddress = new Uri("https://server.example/edge/honua"),
+        };
+        var verifier = new ServerCredentialVerifier(http, verifyAccount: true);
+
+        var session = await verifier.VerifyAsync("crew-1", "secret", CancellationToken.None);
+
+        Assert.NotNull(session);
+        Assert.Contains("supervisor", session!.Roles);
     }
 }

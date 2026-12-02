@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.History;
 using Honua.Field.Core.Records;
 using Honua.Field.Core.Storage;
@@ -105,7 +106,8 @@ public sealed class RecordHistoryViewModelTests : IDisposable
         await _store.AppendAsync("r-revert", Edit(1, afterSync: true, ("status", "closed", "verified"), ("count", 1L, 2L)));
 
         var service = new RecordRevertService(_recordStore, _store);
-        var vm = new RecordHistoryViewModel(_store, entry, service, "auditor");
+        var audit = new AuditTrail(new InMemoryAuditStore());
+        var vm = new RecordHistoryViewModel(_store, entry, service, "auditor", audit);
 
         RecordRevertResult? lastEvent = null;
         vm.RecordReverted += (_, r) => lastEvent = r;
@@ -160,5 +162,15 @@ public sealed class RecordHistoryViewModelTests : IDisposable
         Assert.NotNull(noopOriginal);
         Assert.Null(noopOriginal!.RevertEdit);
         Assert.Contains("already matches the original", vm.StatusMessage);
+
+        // Exactly three effective reverts were audited; no-op reverts emitted no audit entries.
+        var audited = await audit.QueryAsync();
+        Assert.Equal(3, audited.Count);
+        Assert.All(audited, e =>
+        {
+            Assert.Equal(AuditAction.RecordEdited, e.Event.Action);
+            Assert.Equal("auditor", e.Event.UserId);
+            Assert.Equal("r-revert", e.Event.RecordId);
+        });
     }
 }

@@ -201,25 +201,32 @@ public sealed class DeviceAuthorization : IDeviceAuthorization
     private readonly IAuthSessionStore _sessions;
     private readonly CapabilityMap _capabilities;
     private readonly IAuditSink? _audit;
+    private readonly TimeProvider _clock;
 
     /// <summary>Creates the authorization service.</summary>
     /// <param name="sessions">Source of the current session and its role claims.</param>
     /// <param name="capabilities">The role-to-action capability map.</param>
     /// <param name="audit">Optional sink that records permission denials (BACKLOG E3).</param>
-    public DeviceAuthorization(IAuthSessionStore sessions, CapabilityMap capabilities, IAuditSink? audit = null)
+    /// <param name="clock">Optional time source used to enforce session expiry; defaults to <see cref="TimeProvider.System"/>.</param>
+    public DeviceAuthorization(
+        IAuthSessionStore sessions,
+        CapabilityMap capabilities,
+        IAuditSink? audit = null,
+        TimeProvider? clock = null)
     {
         _sessions = sessions ?? throw new ArgumentNullException(nameof(sessions));
         _capabilities = capabilities ?? throw new ArgumentNullException(nameof(capabilities));
         _audit = audit;
+        _clock = clock ?? TimeProvider.System;
     }
 
     /// <inheritdoc />
     public bool Can(FieldPermission action, string? resource = null)
     {
         var session = _sessions.Current;
-        if (session is null)
+        if (session is null || session.IsExpired(_clock.GetUtcNow()))
         {
-            // Fail closed: no identity, no authority.
+            // Fail closed: no live identity, no authority.
             return false;
         }
 

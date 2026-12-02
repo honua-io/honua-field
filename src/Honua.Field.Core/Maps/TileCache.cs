@@ -4,6 +4,7 @@
 using System.Globalization;
 using Honua.Field.Core.Field.Geometry;
 using Honua.Sdk.Field.Records;
+using Honua.Sdk.Geometry;
 
 namespace Honua.Field.Core.Maps;
 
@@ -167,7 +168,7 @@ public sealed class TileCache
     /// <param name="minZoom">The lowest (coarsest) zoom, inclusive.</param>
     /// <param name="maxZoom">The highest (most detailed) zoom, inclusive.</param>
     /// <returns>Every tile the area touches across the zoom range.</returns>
-    public static IReadOnlyList<TileCoordinate> TilesForArea(GeoBoundingBox bbox, int minZoom, int maxZoom)
+    public static IReadOnlyList<TileCoordinate> TilesForArea(GeographicBoundingBox bbox, int minZoom, int maxZoom)
     {
         ArgumentNullException.ThrowIfNull(bbox);
         if (minZoom < 0)
@@ -187,22 +188,52 @@ public sealed class TileCache
 
             // ToTile already clamps to the valid tile grid; north/west give the
             // min indices, south/east the max (y grows southward in XYZ).
-            var (minX, minY) = WebMercator.ToTile(new FieldGeoPoint(bbox.North, bbox.West), z);
-            var (maxX, maxY) = WebMercator.ToTile(new FieldGeoPoint(bbox.South, bbox.East), z);
-
-            if (minX > maxX)
-            {
-                (minX, maxX) = (maxX, minX);
-            }
+            var (westX, minY) = WebMercator.ToTile(new FieldGeoPoint(bbox.MaxLatitude, bbox.MinLongitude), z);
+            var (eastX, maxY) = WebMercator.ToTile(new FieldGeoPoint(bbox.MinLatitude, bbox.MaxLongitude), z);
 
             if (minY > maxY)
             {
                 (minY, maxY) = (maxY, minY);
             }
 
-            for (var x = Math.Max(0, minX); x <= Math.Min(max, maxX); x++)
+            var startY = Math.Max(0, minY);
+            var endY = Math.Min(max, maxY);
+
+            if (bbox.CrossesAntimeridian && westX > eastX)
             {
-                for (var y = Math.Max(0, minY); y <= Math.Min(max, maxY); y++)
+                for (var x = Math.Max(0, westX); x <= max; x++)
+                {
+                    for (var y = startY; y <= endY; y++)
+                    {
+                        tiles.Add(new TileCoordinate(z, x, y));
+                    }
+                }
+
+                for (var x = 0; x <= Math.Min(max, eastX); x++)
+                {
+                    for (var y = startY; y <= endY; y++)
+                    {
+                        tiles.Add(new TileCoordinate(z, x, y));
+                    }
+                }
+
+                continue;
+            }
+
+            if (bbox.CrossesAntimeridian)
+            {
+                // At very low zoom (e.g., z=0), both edges fall into the same tile range.
+                westX = 0;
+                eastX = max;
+            }
+            else if (westX > eastX)
+            {
+                (westX, eastX) = (eastX, westX);
+            }
+
+            for (var x = Math.Max(0, westX); x <= Math.Min(max, eastX); x++)
+            {
+                for (var y = startY; y <= endY; y++)
                 {
                     tiles.Add(new TileCoordinate(z, x, y));
                 }

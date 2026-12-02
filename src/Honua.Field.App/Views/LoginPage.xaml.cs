@@ -36,7 +36,7 @@ public partial class LoginPage : ContentPage
         // Exchange credentials for a short-lived bearer token at the server's token
         // endpoint; the AuthHeaderHandler then presents that token (not the password).
         var http = httpClientFactory.CreateClient(MauiProgram.TokenHttpClient);
-#if HONUA_ANDROID_FCM
+#if HONUA_ANDROID_FCM || HONUA_FIELD_REPLICA
         var verifier = new ServerCredentialVerifier(http, verifyAccount: true);
 #else
         var verifier = new ServerCredentialVerifier(http);

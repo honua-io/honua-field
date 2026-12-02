@@ -30,6 +30,7 @@
 
   <!-- First-party Honua platform packages. -->
   <ItemGroup>
+    <PackageVersion Include="Honua.Sdk.Offline" Version="$(FieldReplicaSdkVersion)" Condition="'$(FieldReplicaSdkVersion)' != ''" />
     <PackageVersion Include="Honua.Sdk.Field" Version="$(HonuaSdkDotNetTrainVersion)" />
     <PackageVersion Include="Honua.Sdk.GeoServices" Version="$(HonuaSdkDotNetTrainVersion)" />
     <PackageVersion Include="Honua.Sdk.Grpc" Version="$(HonuaSdkDotNetTrainVersion)" />

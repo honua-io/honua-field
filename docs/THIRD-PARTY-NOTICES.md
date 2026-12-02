@@ -8,6 +8,8 @@ The .NET package table is verified against `Directory.Packages.props` and `src/*
 
 For packages with two versions, the first ships with the default capture renderer and the second ships with `FieldMapViewCapture=true`. Only the opt-in renderer bundles Honua.Mobile.Maui.Maps. Its MapLibre GL JS, PMTiles and fflate license texts are included in `HonuaMapAssets`.
 
+Replica verification builds also include Honua.Sdk.Offline at the explicitly supplied `FieldReplicaSdkVersion`. The resolved version is recorded in the candidate build’s `obj/replica.packages.lock.json`.
+
 <!-- nuget-table:start (verified by scripts/check-license-hygiene.py) -->
 | Package | Version | License | Project |
 |---|---|---|---|
@@ -20,6 +22,7 @@ For packages with two versions, the first ships with the default capture rendere
 | Honua.Sdk.GeoServices | 5.2.0, 5.3.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
 | Honua.Sdk.Geometry | 5.2.0, 5.3.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
 | Honua.Sdk.Grpc | 5.2.0, 5.3.0 | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
+| Honua.Sdk.Offline | $(FieldReplicaSdkVersion) | Apache-2.0 | https://github.com/honua-io/honua-sdk-dotnet |
 | Microsoft.Data.Sqlite.Core | 11.0.0 | MIT | https://docs.microsoft.com/dotnet/standard/data/sqlite/ |
 | Microsoft.Extensions.Http | 11.0.0 | MIT | https://dot.net/ |
 | Microsoft.Extensions.Logging.Debug | 11.0.0 | MIT | https://dot.net/ |
@@ -41,5 +44,5 @@ The following attribution notices are preserved in accordance with Apache Licens
 - **SQLitePCL.raw (`SQLitePCLRaw.bundle_e_sqlcipher`)** — Copyright Eric Sink and contributors. Licensed under the Apache License, Version 2.0. Bundles SQLCipher (Copyright Zetetic LLC, BSD-3-Clause) and SQLite (Public Domain).
 - **ZXing.Net (`ZXing.Net`)** — Copyright 2012 Michael Jahn and ZXing authors. Licensed under the Apache License, Version 2.0. Port of ZXing ("Zebra Crossing") barcode scanning library (Copyright ZXing authors, Apache-2.0).
 - **SkiaSharp (`SkiaSharp`)** — Copyright Microsoft Corporation. Licensed under the MIT License. Bundles the Skia graphics library (Copyright Google Inc., BSD-3-Clause).
-- **Honua SDK packages (`Honua.Sdk.Field`, `Honua.Sdk.GeoServices`, `Honua.Sdk.Geometry`, `Honua.Sdk.Grpc`, `Honua.Mobile.*`)** — Copyright Honua Geo Inc. Licensed under the Apache License, Version 2.0.
+- **Honua SDK packages (`Honua.Sdk.Field`, `Honua.Sdk.GeoServices`, `Honua.Sdk.Geometry`, `Honua.Sdk.Grpc`, `Honua.Sdk.Offline`, `Honua.Mobile.*`)** — Copyright Honua Geo Inc. Licensed under the Apache License, Version 2.0.
 - **Android WorkManager (`Xamarin.AndroidX.Work.Runtime`)** — .NET bindings Copyright Microsoft Corporation, licensed under the MIT License. Bundles the AndroidX WorkManager runtime (Copyright The Android Open Source Project, Apache-2.0).

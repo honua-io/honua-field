@@ -172,7 +172,7 @@ qualification remain open. [Android readback](docs/verification/e2e/background-o
 
 | # | Item | Status | Owner |
 |---|---|---|---|
-| S1 | Manual conflict-review UI | 🧱✅ Workers can compare fields and save their chosen values. The two-installed-client replica test remains open. [Review screen](docs/verification/followups/README.md) · [Replica gate](https://github.com/honua-io/honua-field/issues/4) | field |
+| S1 | Manual conflict-review UI | 🧱✅ Workers can compare fields and save their chosen values. The opt-in replica editor persists worker uploads and identifies held edits for an operator. The public SDK pin and two-installed-client receipt are tracked on Field #4. [Review screen](docs/verification/followups/README.md) · [Replica gate](https://github.com/honua-io/honua-field/issues/4) | field |
 | S2 | Selective feature sync | ✅ In Sync Center, workers choose a layer and optional area. Both pull actions use that choice and save matching records for offline viewing. [Installed Android gate](scripts/e2e/check-download-scope.py) · [Acceptance](https://github.com/honua-io/honua-field/issues/258) | field |
 | S3 | Per-record sync status | 🧱✅ Records and Sync show queued, sent and rejected items. [Installed Android checks](docs/verification/e2e/README.md) | field |
 | S4 | Drafts / Outbox / Sent | 🧱✅ Workers can reopen drafts, recover queued inspections and inspect sent records. [Installed Android checks](docs/verification/e2e/README.md) | field |

@@ -140,7 +140,8 @@ To avoid overstating:
 
 - **External GNSS / RTK (🟡)** requires receiver transport, a capture screen and surveyed control-point evidence. [Receiver gate](https://github.com/honua-io/honua-field/issues/36)
 - **Layer-wide attachment search (🔭)** remains planned. Recovery reads the attachments belonging to the queued feature.
-- **Concurrent replica edits (🟡)** require a conflict and independent server readback using two installed clients. [Acceptance criteria](https://github.com/honua-io/honua-field/issues/4)
+- **Concurrent replica edits (🟡)** have an opt-in worker screen under **Sync → Edit a replica site**. Each signed-in worker opens the same site's object ID on the configured layer, saves a local name, then uploads the edit. Field persists the replica ID, acknowledged generation, retry identity and applied or held receipt in its encrypted database. A held receipt identifies the conflict for an authorized operator. Two independently installed clients, an operator resolution and a separate server readback are required for acceptance. [Acceptance criteria](https://github.com/honua-io/honua-field/issues/4)
+- To exercise this screen before the SDK release, restore and build with `-p:FieldReplicaSdkVersion=<candidate-version>` and a NuGet source containing the matching `Honua.Sdk.Offline` and `Honua.Sdk.Abstractions` packages. The default Field build keeps its published dependency lock and enables the editor only when the replica upload SDK is selected. [SDK upload contract](https://github.com/honua-io/honua-sdk-dotnet/issues/664)
 - **Post-sync editability (🔭):** targeted ([#38](https://github.com/honua-io/honua-field/issues/38)) precisely
   because it is a planned capability — not yet shipped.
 - **Token refresh (🟡):** the lifecycle supports proactive refresh, but the

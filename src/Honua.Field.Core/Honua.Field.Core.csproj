@@ -21,6 +21,7 @@
     Apache packages, never vendored. See ROADMAP.md.
   -->
   <ItemGroup>
+    <PackageReference Include="Honua.Sdk.Offline" Condition="'$(FieldReplicaSdkVersion)' != ''" />
     <PackageReference Include="Honua.Sdk.Field" />
     <PackageReference Include="Honua.Sdk.GeoServices" />
     <PackageReference Include="Honua.Sdk.Geometry" />

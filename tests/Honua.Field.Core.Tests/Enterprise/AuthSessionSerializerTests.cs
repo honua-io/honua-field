@@ -11,6 +11,8 @@ public class AuthSessionSerializerTests
     {
         UserId = "u1",
         DisplayName = "User One",
+        VerifiedReplicaActorId = "server-worker",
+        VerifiedReplicaDeployment = "https://server.example/tenant/",
         AccessToken = "access-123",
         RefreshToken = "refresh-456",
         ExpiresAtUtc = new DateTimeOffset(2026, 6, 14, 12, 0, 0, TimeSpan.Zero),
@@ -27,6 +29,8 @@ public class AuthSessionSerializerTests
         Assert.NotNull(restored);
         Assert.Equal(original.UserId, restored!.UserId);
         Assert.Equal(original.DisplayName, restored.DisplayName);
+        Assert.Equal(original.VerifiedReplicaActorId, restored.VerifiedReplicaActorId);
+        Assert.Equal(original.VerifiedReplicaDeployment, restored.VerifiedReplicaDeployment);
         Assert.Equal(original.AccessToken, restored.AccessToken);
         Assert.Equal(original.RefreshToken, restored.RefreshToken);
         Assert.Equal(original.ExpiresAtUtc, restored.ExpiresAtUtc);
@@ -72,6 +76,8 @@ public class AuthSessionSerializerTests
 
         Assert.NotNull(restored);
         Assert.Null(restored!.DisplayName);
+        Assert.Null(restored.VerifiedReplicaActorId);
+        Assert.Null(restored.VerifiedReplicaDeployment);
         Assert.Null(restored.RefreshToken);
         Assert.False(restored.CanRefresh);
         Assert.Empty(restored.Scopes);

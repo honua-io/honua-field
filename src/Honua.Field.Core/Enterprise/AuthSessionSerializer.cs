@@ -27,7 +27,9 @@ public static class AuthSessionSerializer
         [property: JsonPropertyName("assignedWorkActor")] string? AssignedWorkActorId,
         [property: JsonPropertyName("assignedWorkOwner")] string? AssignedWorkOwnerId,
         [property: JsonPropertyName("assignedWorkServer")] string? AssignedWorkServer,
-        [property: JsonPropertyName("verifiedActor")] string? VerifiedAccountId);
+        [property: JsonPropertyName("verifiedActor")] string? VerifiedAccountId,
+        [property: JsonPropertyName("replicaActor")] string? VerifiedReplicaActorId,
+        [property: JsonPropertyName("replicaDeployment")] string? VerifiedReplicaDeployment);
 
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -51,7 +53,9 @@ public static class AuthSessionSerializer
             session.AssignedWorkActorId,
             session.AssignedWorkOwnerId,
             session.AssignedWorkServer,
-            session.VerifiedAccountId);
+            session.VerifiedAccountId,
+            session.VerifiedReplicaActorId,
+            session.VerifiedReplicaDeployment);
         return JsonSerializer.Serialize(dto, Options);
     }
 
@@ -96,6 +100,8 @@ public static class AuthSessionSerializer
             AssignedWorkOwnerId = dto.AssignedWorkOwnerId,
             AssignedWorkServer = dto.AssignedWorkServer,
             VerifiedAccountId = dto.VerifiedAccountId,
+            VerifiedReplicaActorId = dto.VerifiedReplicaActorId,
+            VerifiedReplicaDeployment = dto.VerifiedReplicaDeployment,
             Roles = new HashSet<string>(dto.Roles ?? Array.Empty<string>(), StringComparer.Ordinal),
         };
     }

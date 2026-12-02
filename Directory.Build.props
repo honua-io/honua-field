@@ -43,7 +43,9 @@
   <PropertyGroup>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <!-- Keep the opt-in candidate graph separate from the committed default train. -->
+    <DefineConstants Condition="'$(FieldReplicaSdkVersion)' != ''">$(DefineConstants);HONUA_FIELD_REPLICA</DefineConstants>
     <NuGetLockFilePath Condition="'$(FieldMapViewCapture)' == 'true'">$(MSBuildProjectDirectory)/obj/mapview.packages.lock.json</NuGetLockFilePath>
+    <NuGetLockFilePath Condition="'$(FieldReplicaSdkVersion)' != ''">$(MSBuildProjectDirectory)/obj/replica.packages.lock.json</NuGetLockFilePath>
   </PropertyGroup>
   <!-- The warnings-as-errors gate is in Directory.Build.targets, which is imported
        after the project sets UseMaui, so the MAUI app can be excluded correctly. -->

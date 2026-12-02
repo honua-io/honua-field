@@ -22,7 +22,7 @@
         "type": "Direct",
         "requested": "[0.1.0-alpha.3, )",
         "resolved": "0.1.0-alpha.3",
-        "contentHash": "Mz2ir0/5M6OSGkk2NNF9KZ6vvkhWoEfkor3e9l6tw5JdNwHTY0eveBBnqTIqkHQoBCl/wDOwlafxGFhnsMMHhw==",
+        "contentHash": "6SXxz97yfdBm8MQ849Bx4t5yfiK1uJ738q9AW0xmTAenZSFsNjio/7rHmNNm+oM7E4uX+2KKICTLl0F4GCxIvw==",
         "dependencies": {
           "Honua.Mobile.Sdk": "0.1.0-alpha.3",
           "Honua.Sdk.Abstractions": "5.3.0",
@@ -34,7 +34,7 @@
         "type": "Direct",
         "requested": "[0.1.0-alpha.3, )",
         "resolved": "0.1.0-alpha.3",
-        "contentHash": "FcqhyH5KGs7VfI5IYXV5iFXjOOeg4dHFXZCG0jLuCg2iMO7KoI4VZT4cXohbetGSDSqhIFkeCWn0v1Yoy0WZQg==",
+        "contentHash": "YgY2MUAMIK2zL7LjIqyBjzI6OA52QjXLwAnNaBHulYLDNiFK4gPLMffp7qQ2qTgV/ThEztb95Yt3KbWXKWCzTw==",
         "dependencies": {
           "Honua.Mobile.Offline": "0.1.0-alpha.3",
           "Honua.Sdk.Field": "5.3.0"
@@ -146,7 +146,7 @@
       "Honua.Mobile.Sdk": {
         "type": "Transitive",
         "resolved": "0.1.0-alpha.3",
-        "contentHash": "5Cv95xmCvu/T3RwEQW1D8EwR6sw9FlwVqBzyJ1snF0XaKlSV2SmRBt2m/g8+fvH5NwjGOXHOQcMp+D5X+pNT1Q==",
+        "contentHash": "7C6YmLx2tVQXkF61P6VSWxVL9vxlFfePXf/7KNbpXseX84gT+AYkl3wbVnroFVpuRa8eRN2oUjsO8yQwhyHq2Q==",
         "dependencies": {
           "Honua.Sdk.Abstractions": "5.3.0",
           "Honua.Sdk.GeoServices": "5.3.0",

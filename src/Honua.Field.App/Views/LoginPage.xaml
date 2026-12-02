@@ -34,9 +34,9 @@
                        Style="{StaticResource Headline}"
                        SemanticProperties.HeadingLevel="Level1" />
                 <Button x:Name="PushEnrollmentButton"
-                        Text="Copy push registration token"
+                        Text="Share push registration token"
                         IsVisible="False"
-                        Clicked="OnCopyPushToken" />
+                        Clicked="OnSharePushToken" />
             </VerticalStackLayout>
 
             <Button Text="{Binding SignOutText}"

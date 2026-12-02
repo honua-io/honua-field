@@ -15,27 +15,28 @@
         </DataTemplate>
     </ContentPage.Resources>
 
-    <ScrollView>
-        <VerticalStackLayout Padding="0,8" Spacing="6">
-
-            <VerticalStackLayout x:Name="DemoAssignments" Spacing="6">
+    <Grid>
+        <Grid x:Name="DemoAssignments" Padding="0,8" RowDefinitions="Auto,Auto,2*,Auto,*" RowSpacing="6">
             <Label Text="{Binding Header}" Padding="16,4" FontAttributes="Bold" />
 
-            <Label Text="Open assignments" Padding="16,6,16,2" FontSize="13" TextColor="Gray" />
-            <CollectionView ItemsSource="{Binding OpenRows}"
+            <Label Grid.Row="1" Text="Open assignments" Padding="16,6,16,2" FontSize="13" TextColor="Gray" />
+            <CollectionView Grid.Row="2"
+                            ItemsSource="{Binding OpenRows}"
                             SelectionMode="Single"
                             SelectionChanged="OnAssignmentSelected"
                             ItemTemplate="{StaticResource AssignmentItem}"
                             EmptyView="No open assignments." />
 
-            <Label Text="Completed" Padding="16,10,16,2" FontSize="13" TextColor="Gray" />
-            <CollectionView ItemsSource="{Binding CompletedRows}"
+            <Label Grid.Row="3" Text="Completed" Padding="16,10,16,2" FontSize="13" TextColor="Gray" />
+            <CollectionView Grid.Row="4"
+                            ItemsSource="{Binding CompletedRows}"
                             ItemTemplate="{StaticResource AssignmentItem}"
                             EmptyView="Nothing completed yet." />
-            </VerticalStackLayout>
-            <VerticalStackLayout x:Name="AssignedRows" Padding="16,8" Spacing="8" IsVisible="False" />
+        </Grid>
 
-        </VerticalStackLayout>
-    </ScrollView>
+        <ScrollView x:Name="AssignedRowsScroll" IsVisible="False">
+            <VerticalStackLayout x:Name="AssignedRows" Padding="16,8" Spacing="8" IsVisible="False" />
+        </ScrollView>
+    </Grid>
 
 </ContentPage>

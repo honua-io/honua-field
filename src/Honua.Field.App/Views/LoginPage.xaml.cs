@@ -4,7 +4,9 @@
 using Honua.Field.App.Services;
 using Honua.Field.Core.Enterprise;
 using Honua.Field.Presentation.Auth;
-using Microsoft.Extensions.DependencyInjection;
+#if HONUA_ANDROID_FCM
+using Microsoft.Maui.ApplicationModel.DataTransfer;
+#endif
 
 namespace Honua.Field.App.Views;
 
@@ -68,14 +70,13 @@ public partial class LoginPage : ContentPage
         });
     }
 
-    private async void OnCopyPushToken(object? sender, EventArgs e)
+    private async void OnSharePushToken(object? sender, EventArgs e)
     {
 #if HONUA_ANDROID_FCM
         PushEnrollmentButton.IsEnabled = false;
         try
         {
-            var sessions = IPlatformApplication.Current!.Services.GetRequiredService<IAuthSessionStore>();
-            var session = sessions.Current;
+            var session = _sessions.Current;
             if (session is null || string.IsNullOrWhiteSpace(session.VerifiedAccountId) || session.IsExpired(DateTimeOffset.UtcNow))
             {
                 await DisplayAlertAsync("Field updates", "Sign in with a verified server account to enroll this device.", "OK");
@@ -90,13 +91,19 @@ public partial class LoginPage : ContentPage
             }
 
             var token = await PushRegistration.GetTokenAsync();
-            if (!ReferenceEquals(session, sessions.Current) || session.IsExpired(DateTimeOffset.UtcNow))
+            if (!ReferenceEquals(session, _sessions.Current) || session.IsExpired(DateTimeOffset.UtcNow))
             {
                 return;
             }
 
-            await Clipboard.Default.SetTextAsync(token);
-            await DisplayAlertAsync("Field updates", $"Registration token copied. Share it privately with your push administrator for account {session.VerifiedAccountId}.", "OK");
+            // Use the OS share sheet rather than writing the device registration token to the
+            // system clipboard, where other apps and clipboard history could read it.
+            await Share.Default.RequestAsync(new ShareTextRequest
+            {
+                Title = "Field push registration",
+                Text = $"Account: {session.VerifiedAccountId}\nToken: {token}",
+            });
+            await DisplayAlertAsync("Field updates", $"Share this registration token privately with your push administrator for account {session.VerifiedAccountId}.", "OK");
         }
         catch (Exception)
         {

@@ -190,23 +190,25 @@ public static class MauiProgram
 		// opt-in (configured pins only); with none set, platform TLS validation applies
 		// so self-hosted deployments aren't broken by a pin they didn't set.
 		var pinningCallback = CertificatePinning.CreateValidationCallback(settings.PinnedCertificateSpki);
+		HttpClientHandler CreateScopedRestHandler()
+		{
+			var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
+			if (pinningCallback is not null)
+			{
+				handler.ServerCertificateCustomValidationCallback =
+					(request, certificate, chain, errors) => pinningCallback(request, certificate, chain, errors);
+			}
+
+			return handler;
+		}
+
 		builder.Services.AddHttpClient(ServerHttpClient, client =>
 			{
 				client.BaseAddress = settings.BaseUri;
 				client.Timeout = ServerRequestTimeout;
 			})
 			.AddHttpMessageHandler<AuthHeaderHandler>()
-			.ConfigurePrimaryHttpMessageHandler(() =>
-			{
-				var handler = new HttpClientHandler();
-				if (pinningCallback is not null)
-				{
-					handler.ServerCertificateCustomValidationCallback =
-						(request, certificate, chain, errors) => pinningCallback(request, certificate, chain, errors);
-				}
-
-				return handler;
-			});
+			.ConfigurePrimaryHttpMessageHandler(CreateScopedRestHandler);
 
 		builder.Services.AddHttpClient(GrpcHttpClient, client =>
 			{
@@ -241,17 +243,7 @@ public static class MauiProgram
 				client.Timeout = Timeout.InfiniteTimeSpan;
 			})
 			.AddHttpMessageHandler<AuthHeaderHandler>()
-			.ConfigurePrimaryHttpMessageHandler(() =>
-			{
-				var handler = new HttpClientHandler();
-				if (pinningCallback is not null)
-				{
-					handler.ServerCertificateCustomValidationCallback =
-						(request, certificate, chain, errors) => pinningCallback(request, certificate, chain, errors);
-				}
-
-				return handler;
-			});
+			.ConfigurePrimaryHttpMessageHandler(CreateScopedRestHandler);
 
 		// Token endpoint client: same server base address + cert pinning, but no auth
 		// handler — sign-in and token refresh present their own credential and must not
@@ -261,29 +253,7 @@ public static class MauiProgram
 				client.BaseAddress = settings.BaseUri;
 				client.Timeout = ServerRequestTimeout;
 			})
-			.ConfigurePrimaryHttpMessageHandler(() =>
-			{
-				var handler = new HttpClientHandler();
-				if (pinningCallback is not null)
-				{
-					handler.ServerCertificateCustomValidationCallback =
-						(request, certificate, chain, errors) => pinningCallback(request, certificate, chain, errors);
-				}
-
-				return handler;
-			});
-
-		HttpClientHandler CreateScopedRestHandler()
-		{
-			var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
-			if (pinningCallback is not null)
-			{
-				handler.ServerCertificateCustomValidationCallback =
-					(request, certificate, chain, errors) => pinningCallback(request, certificate, chain, errors);
-			}
-
-			return handler;
-		}
+			.ConfigurePrimaryHttpMessageHandler(CreateScopedRestHandler);
 
 		const string assignedWorkHttpClient = "honua-assigned-work";
 		builder.Services.AddHttpClient(assignedWorkHttpClient, client => client.Timeout = ServerRequestTimeout)

@@ -130,8 +130,14 @@ For the opt-in HonuaMapView capture build and the two-renderer offline device ga
 ### Local end-to-end server
 
 [`scripts/e2e/up.sh`](scripts/e2e/up.sh) brings up an isolated Honua server +
-PostGIS with an editable feature layer; the emulator reaches the host at
-`10.0.2.2:18080`. See [`docs/verification/e2e/`](docs/verification/e2e/) and
+PostGIS with an editable feature layer on host port `18080`. The bundled
+`appsettings.json` contains no cleartext endpoint, and the app no longer permits
+cleartext traffic to `10.0.2.2`. To reach the local server from a Debug build,
+forward the ports with `adb reverse tcp:18080 tcp:18080` (and `tcp:18081` for
+gRPC) and drop an `appsettings.local.json` with
+`"server": {"baseUrl": "http://127.0.0.1:18080", "grpcDevelopmentBaseUrl": "http://127.0.0.1:18081"}`
+into the app data directory, as the `scripts/e2e` harnesses do. Release builds
+ignore the local override. See [`docs/verification/e2e/`](docs/verification/e2e/) and
 [`docs/verification/followups/`](docs/verification/followups/) for captured
 evidence.
 

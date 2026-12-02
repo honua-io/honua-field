@@ -28,31 +28,44 @@ public sealed class CompatibilityRasterTiles(FieldBasemapTiles tiles) : IDisposa
     public event EventHandler? TileLoaded;
 
     /// <summary>
-    /// Returns the decoded tile if available, otherwise <see langword="null"/>
-    /// and schedules a background load that raises <see cref="TileLoaded"/>. A
-    /// disk-cached tile is decoded and returned without any network access, so
-    /// the map works offline for any area previously viewed or prefetched.
+    /// Acquires a ref-counted lease on the decoded tile so concurrent LRU eviction
+    /// or memory trimming cannot dispose the native bitmap while the UI thread is
+    /// drawing it. Returns <see langword="null"/> and schedules a background load
+    /// that raises <see cref="TileLoaded"/> when the tile is not yet decoded. A
+    /// disk-cached tile is decoded without network access, so the map works
+    /// offline for any area previously viewed or prefetched.
     /// </summary>
-    /// <param name="zoom">Tile zoom level.</param>
-    /// <param name="x">Tile column.</param>
-    /// <param name="y">Tile row.</param>
-    /// <returns>The cached image, or null while loading.</returns>
-    public IImage? Get(int zoom, int x, int y)
+    internal TileLease? Acquire(int zoom, int x, int y)
     {
         var key = OsmTileUrl.CacheKey(zoom, x, y);
-        if (_cache.TryGet(key, out var image))
+        if (_cache.TryAcquire(key, out var lease))
         {
-            return image;
+            return lease;
         }
 
+        ScheduleLoadIfNeeded(key, zoom, x, y);
+        return null;
+    }
+
+    /// <summary>Evicts all cached decoded bitmaps to relieve memory pressure.</summary>
+    public void Clear() => _cache.Trim(0);
+
+    /// <summary>
+    /// Evicts least-recently-used decoded bitmaps until at most <paramref name="maxEntries"/>
+    /// remain in memory. In-use bitmaps currently leased by a draw pass are disposed once
+    /// their draw completes.
+    /// </summary>
+    /// <param name="maxEntries">Maximum number of decoded tiles to retain in memory.</param>
+    public void Trim(int maxEntries) => _cache.Trim(Math.Max(0, maxEntries));
+
+    private void ScheduleLoadIfNeeded(string key, int zoom, int x, int y)
+    {
         if (!_disposed && _inFlight.TryAdd(key, 0))
         {
-            // Draw calls Get on the UI thread. Disk access and bitmap decoding
+            // Draw calls Get/Acquire on the UI thread. Disk access and bitmap decoding
             // must run off that thread even when the tile is already on disk.
             _ = Task.Run(() => LoadAsync(key, zoom, x, y));
         }
-
-        return null;
     }
 
     private async Task LoadAsync(string key, int zoom, int x, int y)
@@ -113,46 +126,96 @@ public sealed class CompatibilityRasterTiles(FieldBasemapTiles tiles) : IDisposa
         _cache.Dispose();
     }
 
+    internal sealed class TileLease : IDisposable
+    {
+        private CacheEntry? _entry;
+
+        internal TileLease(CacheEntry entry) => _entry = entry;
+
+        public IImage Image => _entry?.Image ?? throw new ObjectDisposedException(nameof(TileLease));
+
+        public void Dispose()
+        {
+            var entry = Interlocked.Exchange(ref _entry, null);
+            entry?.Release();
+        }
+    }
+
+    internal sealed class CacheEntry(string key, IImage image, Action<IImage> retire)
+    {
+        private int _refCount = 1; // 1 for cache ownership
+
+        public string Key { get; } = key;
+
+        public IImage Image { get; } = image;
+
+        public bool TryAddRef()
+        {
+            while (true)
+            {
+                var current = Volatile.Read(ref _refCount);
+                if (current <= 0)
+                {
+                    return false;
+                }
+
+                if (Interlocked.CompareExchange(ref _refCount, current + 1, current) == current)
+                {
+                    return true;
+                }
+            }
+        }
+
+        public void Release()
+        {
+            if (Interlocked.Decrement(ref _refCount) == 0)
+            {
+                retire(Image);
+            }
+        }
+    }
+
     /// <summary>
     /// A small thread-safe LRU cache of decoded tile images bounded by a tile count.
-    /// Reads and writes take a short lock; an entry pushed past the capacity (or a
-    /// value replaced for an existing key) is disposed so decoded bitmaps don't leak.
+    /// Entries are ref-counted and evicted bitmaps are retired on the UI thread so a
+    /// background decode can never dispose a native bitmap mid-draw.
     /// </summary>
     private sealed class LruImageCache : IDisposable
     {
         private readonly int _capacity;
         private readonly object _sync = new();
-        private readonly Dictionary<string, LinkedListNode<Entry>> _map;
-        private readonly LinkedList<Entry> _lru = new();
+        private readonly Dictionary<string, LinkedListNode<CacheEntry>> _map;
+        private readonly LinkedList<CacheEntry> _lru = new();
+        private readonly ConcurrentQueue<IImage> _retired = new();
+        private int _drainScheduled;
         private bool _disposed;
 
         public LruImageCache(int capacity)
         {
             _capacity = Math.Max(1, capacity);
-            _map = new Dictionary<string, LinkedListNode<Entry>>(_capacity);
+            _map = new Dictionary<string, LinkedListNode<CacheEntry>>(_capacity);
         }
 
-        public bool TryGet(string key, out IImage image)
+        public bool TryAcquire(string key, out TileLease lease)
         {
             lock (_sync)
             {
-                if (_map.TryGetValue(key, out var node))
+                if (_map.TryGetValue(key, out var node) && node.Value.TryAddRef())
                 {
-                    // Touch: move to the most-recently-used end.
                     _lru.Remove(node);
                     _lru.AddFirst(node);
-                    image = node.Value.Image;
+                    lease = new TileLease(node.Value);
                     return true;
                 }
             }
 
-            image = null!;
+            lease = null!;
             return false;
         }
 
         public bool TrySet(string key, IImage image)
         {
-            IImage? toDispose = null;
+            CacheEntry? toRelease = null;
             lock (_sync)
             {
                 if (_disposed)
@@ -165,16 +228,16 @@ public sealed class CompatibilityRasterTiles(FieldBasemapTiles tiles) : IDisposa
                 {
                     if (!ReferenceEquals(existing.Value.Image, image))
                     {
-                        toDispose = existing.Value.Image;
+                        toRelease = existing.Value;
+                        existing.Value = new CacheEntry(key, image, RetireImage);
                     }
 
-                    existing.Value = new Entry(key, image);
                     _lru.Remove(existing);
                     _lru.AddFirst(existing);
                 }
                 else
                 {
-                    var node = new LinkedListNode<Entry>(new Entry(key, image));
+                    var node = new LinkedListNode<CacheEntry>(new CacheEntry(key, image, RetireImage));
                     _lru.AddFirst(node);
                     _map[key] = node;
 
@@ -183,36 +246,88 @@ public sealed class CompatibilityRasterTiles(FieldBasemapTiles tiles) : IDisposa
                         var lru = _lru.Last!;
                         _lru.RemoveLast();
                         _map.Remove(lru.Value.Key);
-                        toDispose = lru.Value.Image;
+                        toRelease = lru.Value;
                     }
                 }
             }
 
-            // Dispose the evicted/replaced bitmap outside the lock.
-            toDispose?.Dispose();
+            // Release cache ownership outside the lock; actual native disposal only
+            // happens once any active draw lease finishes and on the UI thread.
+            toRelease?.Release();
             return true;
+        }
+
+        public void Trim(int maxEntries)
+        {
+            List<CacheEntry>? evicted = null;
+            lock (_sync)
+            {
+                while (_map.Count > maxEntries && _lru.Last is { } lru)
+                {
+                    _lru.RemoveLast();
+                    _map.Remove(lru.Value.Key);
+                    evicted ??= [];
+                    evicted.Add(lru.Value);
+                }
+            }
+
+            if (evicted is not null)
+            {
+                foreach (var entry in evicted)
+                {
+                    entry.Release();
+                }
+            }
         }
 
         public void Dispose()
         {
+            List<CacheEntry> evicted;
             lock (_sync)
             {
                 _disposed = true;
-                foreach (var entry in _lru)
-                {
-                    entry.Image.Dispose();
-                }
-
+                evicted = [.. _lru];
                 _lru.Clear();
                 _map.Clear();
             }
+
+            foreach (var entry in evicted)
+            {
+                entry.Release();
+            }
+
+            DrainRetired();
         }
 
-        private struct Entry(string key, IImage image)
+        private void RetireImage(IImage image)
         {
-            public string Key { get; } = key;
+            if (MainThread.IsMainThread)
+            {
+                image.Dispose();
+                return;
+            }
 
-            public IImage Image { get; } = image;
+            _retired.Enqueue(image);
+            if (Interlocked.Exchange(ref _drainScheduled, 1) == 0)
+            {
+                try
+                {
+                    MainThread.BeginInvokeOnMainThread(DrainRetired);
+                }
+                catch (Exception)
+                {
+                    DrainRetired();
+                }
+            }
+        }
+
+        private void DrainRetired()
+        {
+            Volatile.Write(ref _drainScheduled, 0);
+            while (_retired.TryDequeue(out var image))
+            {
+                image.Dispose();
+            }
         }
     }
 }

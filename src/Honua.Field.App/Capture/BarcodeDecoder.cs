@@ -29,8 +29,29 @@ public static class BarcodeDecoder
 #if ANDROID
         return Task.Run(() =>
         {
-            using var bitmap = BitmapFactory.DecodeFile(imagePath);
-            if (bitmap is null)
+            const int maxDecodeEdge = 2048;
+
+            using var bounds = new BitmapFactory.Options { InJustDecodeBounds = true };
+            BitmapFactory.DecodeFile(imagePath, bounds);
+            if (bounds.OutWidth <= 0 || bounds.OutHeight <= 0)
+            {
+                return (string?)null;
+            }
+
+            var sampleSize = 1;
+            var longest = Math.Max(bounds.OutWidth, bounds.OutHeight);
+            while (longest / sampleSize > maxDecodeEdge)
+            {
+                sampleSize *= 2;
+            }
+
+            using var decodeOptions = new BitmapFactory.Options
+            {
+                InSampleSize = sampleSize,
+                InPreferredConfig = Bitmap.Config.Argb8888,
+            };
+            using var bitmap = BitmapFactory.DecodeFile(imagePath, decodeOptions);
+            if (bitmap is null || bitmap.Width <= 0 || bitmap.Height <= 0)
             {
                 return (string?)null;
             }

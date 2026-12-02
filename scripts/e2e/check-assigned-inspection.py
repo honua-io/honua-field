@@ -202,17 +202,10 @@ def public_readback(state, task, command, receipt, marker, captured):
     require(command["answers"]["name"] == marker, "Offline form answer did not reach the completion")
     require(command["condition"] == 4, "Worker-selected asset condition differs")
     if "signCode" in task:
-        query = urlencode({"f": "json", "returnGeometry": "false", "outFields": "objectid,name,status",
-                           "objectIds": ",".join(sign["assetId"] for sign in task["signs"].values())})
-        rows = json.loads(get("/rest/services/field_inspections/FeatureServer/68950/query?" + query))["features"]
-        actual = {}
-        for feature in rows:
-            row = {key.lower(): value for key, value in feature["attributes"].items()}
-            require(row["name"] not in actual, "Repeated sign code during readback")
-            actual[row["name"]] = {"assetId": str(row["objectid"]), "status": row["status"]}
-        neighbor = "COUNTY-SIGN-002"
-        require(actual.keys() == task["signs"].keys() and actual[task["signCode"]]["assetId"] == stored["assetId"]
-                and actual[neighbor] == task["signs"][neighbor], "County sign or its neighbor differed on public read")
+        seed = runpy.run_path(str(HERE / "fixtures/seed-assigned-work.py"))
+        actual = seed["county_signs"](lambda route, data, headers: json.loads(get(route)))
+        require(actual == task["signs"] and actual[task["signCode"]]["assetId"] == stored["assetId"]
+                and task["serviceId"] == stored["serviceId"], "County sign, service or neighbor changed on public read")
     [attachment] = command["attachments"]
     photo = get(route + "/attachments/" + str(UUID(attachment)))
     require(photo == captured and len(photo) > 0, "Public attachment differs from the captured photo")

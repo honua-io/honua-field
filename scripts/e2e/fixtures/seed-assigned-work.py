@@ -17,48 +17,30 @@ def segment(value):
     return base64.urlsafe_b64encode(value).rstrip(b"=")
 
 
-SIGN_LAYER = "/rest/services/field_inspections/FeatureServer/68950"
-SIGNS = {"COUNTY-SIGN-001": ("good", -156.47), "COUNTY-SIGN-002": ("fair", -156.469)}
+def county_signs(post):
+    layer = json.loads((Path(__file__).resolve().parents[1] / "county/assets.json").read_text())
+    signs = next(record for record in layer if record["id"] == 69101)
+    query = urlencode({"f": "json", "where": "1=1", "returnGeometry": "true", "outSR": "4326", "outFields": "*"})
+    features = post("/rest/services/field_county/FeatureServer/69101/query?" + query, None, {})["features"]
+    return read_county_signs(signs, features)
 
 
-def county_signs(post, admin):
-    headers = {**admin, "Content-Type": "application/x-www-form-urlencoded"}
+def read_county_signs(layer, features):
+    from runpy import run_path
 
-    def query():
-        names = ",".join(f"'{code}'" for code in SIGNS)
-        rows = post(SIGN_LAYER + "/query", urlencode({
-            "f": "json", "where": f"name IN ({names})", "returnGeometry": "false",
-            "outFields": "objectid,name,status",
-        }).encode(), headers)["features"]
-        signs = {}
-        for feature in rows:
-            row = {key.lower(): value for key, value in feature["attributes"].items()}
-            code = row["name"]
-            if code not in SIGNS or code in signs:
-                raise ValueError("County sign query returned an unexpected or duplicate code")
-            signs[code] = {"assetId": str(row["objectid"]), "status": row["status"]}
-        return signs
-
-    signs = query()
-    missing = [{"attributes": {"name": code, "status": status, "total": 1},
-                "geometry": {"x": x, "y": 20.89, "spatialReference": {"wkid": 4326}}}
-               for code, (status, x) in SIGNS.items() if code not in signs]
-    if missing:
-        results = post(SIGN_LAYER + "/addFeatures", urlencode({
-            "f": "json", "features": json.dumps(missing),
-        }).encode(), headers)["addResults"]
-        if len(results) != len(missing) or not all(row["success"] for row in results):
-            raise ValueError("Failed to seed county signs")
-        signs = query()
-    if signs.keys() != SIGNS.keys() or len({sign["assetId"] for sign in signs.values()}) != len(SIGNS):
-        raise ValueError("County sign identities are incomplete")
-    return signs
+    verifier = run_path(str(Path(__file__).resolve().parents[1] / "county/verify.py"))
+    verifier["check_features"](layer, features)
+    return {asset["asset_code"]: {"assetId": str(asset["objectid"]), "name": asset["name"],
+                                  "condition": asset["condition"], "coordinates": asset["geometry"]["coordinates"]}
+            for asset in layer["assets"]}
 
 
-def main(directory, inspection, county_sign):
+def main(directory, inspection, county_service, county_sign):
     base = "https://127.0.0.1:5191"
     username = "pilot-crew-a"
-    service = "svc-field-inspections-feature"
+    service_name = "field_county" if county_service else "field_inspections"
+    service = "svc-field-county-feature" if county_service else "svc-field-inspections-feature"
+    layer_id = 69101 if county_service else 68950
     now = int(time.time())
     header = segment(b'{"alg":"HS256","typ":"JWT"}')
     claims = segment(json.dumps({
@@ -87,11 +69,9 @@ def main(directory, inspection, county_sign):
         admin = {"X-API-Key": (directory / "admin").read_text().strip()}
         fixture = {}
         if county_sign:
-            signs = county_signs(post, admin)
-            if county_signs(post, admin) != signs:
-                raise ValueError("Reseeding changed the county sign identities")
+            signs = county_signs(post)
             asset_id = signs["COUNTY-SIGN-001"]["assetId"]
-            fixture = {"fixtureRevision": "county-signs-v1", "signCode": "COUNTY-SIGN-001", "signs": signs}
+            fixture = {"fixtureRevision": "county-assets-96667d9", "layerId": layer_id, "signCode": "COUNTY-SIGN-001", "signs": signs}
         else:
             edits = post("/rest/services/field_inspections/FeatureServer/68950/addFeatures", urlencode({
                 "f": "json",
@@ -110,7 +90,7 @@ def main(directory, inspection, county_sign):
             profile_id = json.loads(native_task.read_text())["profileId"]
         else:
             profile = post("/api/v1/assets/profiles", json.dumps({
-                "commandId": str(uuid4()), "serviceId": service, "layerId": 68950,
+                "commandId": str(uuid4()), "serviceId": service, "layerId": layer_id,
                 "name": "Assigned work host fixture", "fields": {"assetId": "objectid"},
                 "conditionLabels": ["Excellent", "Good", "Fair", "Poor", "Failed"],
                 "inspectionFormId": "field_runtime_inspection", "serviceFormId": "field_runtime_inspection",
@@ -129,7 +109,7 @@ def main(directory, inspection, county_sign):
         return
 
     task = post("/api/v1/tasks", json.dumps({
-        "commandId": str(uuid4()), "taskId": task_id, "type": "request", "serviceId": "field_inspections",
+        "commandId": str(uuid4()), "taskId": task_id, "type": "request", "serviceId": service_name,
         "formId": "field_runtime_inspection",
         "title": "Installed Android assignment fixture",
         "location": {"type": "Point", "coordinates": [-156.47, 20.89]},
@@ -150,10 +130,12 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser()
     args.add_argument("directory", type=Path)
     group = args.add_mutually_exclusive_group()
+    group.add_argument("--county-service", action="store_true")
     group.add_argument("--inspection", action="store_true")
     group.add_argument("--county-sign", action="store_true")
     options = args.parse_args()
     try:
-        main(options.directory, options.inspection or options.county_sign, options.county_sign)
+        main(options.directory, options.inspection or options.county_sign,
+             options.county_service or options.county_sign, options.county_sign)
     except (OSError, ValueError, KeyError) as error:
         raise SystemExit(f"Assignment fixture setup failed ({type(error).__name__})") from None

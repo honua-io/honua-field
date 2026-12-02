@@ -81,6 +81,15 @@ db=(docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d honua)
 "${db[@]}" < scripts/e2e/fixtures/field-runtime-inspection.sql >/dev/null
 sed -n '/^CREATE OR REPLACE FUNCTION honua\.seed_metadata_v2_compat_snapshot()/,/^\$\$;/p' \
     server-candidate/tests/seed/base-schema.sql | "${db[@]}" >/dev/null
+service=field_inspections
+layer=68950
+scope=()
+if [[ ${COUNTY_SIGN:-false} == true ]]; then
+    service=field_county
+    layer=69101
+    scope+=(--county-service)
+    "${db[@]}" -1 -v "county_assets=$(cat scripts/e2e/county/assets.json)" -f - < scripts/e2e/county/seed.sql >/dev/null
+fi
 "${db[@]}" -1 -f - < scripts/e2e/fixtures/activate-field-runtime-metadata.sql >/dev/null
 printf "%s\n" restarting-with-seed >> "$RUNNER_TEMP/assigned-work-stage.txt"
 kill "$server_pid"
@@ -92,7 +101,7 @@ printf 'X-API-Key: %s\n' "$(cat "$state/admin")" > "$state/admin-header"
 python3 scripts/e2e/fixtures/write-field-runtime-workbook.py --assigned-work "$state/inspection.xlsx"
 api=(curl --fail --silent --show-error --cacert "$state/tls.crt" -H @"$state/admin-header")
 base=https://127.0.0.1:5191/api/v1/admin/forms
-"${api[@]}" -F "file=@$state/inspection.xlsx" "$base/import?serviceId=field_inspections&layerId=68950" > "$state/draft.json"
+"${api[@]}" -F "file=@$state/inspection.xlsx" "$base/import?serviceId=$service&layerId=$layer" > "$state/draft.json"
 version=$(jq -er '.version | select(type == "number" and . > 0)' "$state/draft.json")
 printf "%s\n" publishing-assigned-work-form >> "$RUNNER_TEMP/assigned-work-stage.txt"
 draft_url="$base/field_runtime_inspection/versions/$version"
@@ -103,7 +112,7 @@ jq -e '.package | .offlinePolicy.enabled = true | .submitPolicy.requiresGeometry
     --data-binary @"$state/package.json" "$draft_url" > /dev/null
 "${api[@]}" -X POST "$draft_url/publish" | jq -e '.package | .offlinePolicy.enabled == true and .submitPolicy.requiresGeometry == false' >/dev/null
 printf "%s\n" seeding-assigned-work-task >> "$RUNNER_TEMP/assigned-work-stage.txt"
-python3 scripts/e2e/fixtures/seed-assigned-work.py "$state" > "$state/task.json"
+python3 scripts/e2e/fixtures/seed-assigned-work.py "$state" "${scope[@]}" > "$state/task.json"
 
 printf "%s\n" provisioning-device >> "$RUNNER_TEMP/assigned-work-stage.txt"
 bash scripts/e2e/assigned-work-input/build.sh "$state/input"
@@ -173,8 +182,13 @@ SQL
        '. + {serverRevision: $server, inspectionRows: $count, apkSha256: $apk}' "$state/native-report.json" > "$receipt"
 }
 
+if [[ ${COUNTY_SIGN:-false} == true ]]; then
+    run_native_inspection camera "$state/camera-task.json" "$RUNNER_TEMP/assigned-work-native-camera-inspection.json" --county-sign
+    exit 0
+fi
+
 run_native_inspection gallery "$state/native-task.json" "$RUNNER_TEMP/assigned-work-native-inspection.json" --inspection
-run_native_inspection camera "$state/camera-task.json" "$RUNNER_TEMP/assigned-work-native-camera-inspection.json" --county-sign
+run_native_inspection camera "$state/camera-task.json" "$RUNNER_TEMP/assigned-work-native-camera-inspection.json" --inspection
 
 printf "%s\n" host-inspection-and-asset-request >> "$RUNNER_TEMP/assigned-work-stage.txt"
 python3 scripts/e2e/fixtures/seed-assigned-work.py "$state" --inspection > "$state/host-task.json"

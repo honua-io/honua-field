@@ -103,6 +103,31 @@ def logcat(device):
                         "-v", "usec", "-s", APP + ":D", INPUT + ":I")
 
 
+def open_sample_form(device):
+    tap(device, ["Sample Inspection Demo"], scroll=True)
+    # A cold MAUI layout can move the home button between the dump and touch.
+    # Retry only on a fresh home screen, outside the measured interaction.
+    attempts = 1
+    next_touch = time.monotonic() + 5
+
+    def opened(root):
+        nonlocal attempts, next_touch
+        nodes = [node for node in root.iter("node") if node.get("package") == PACKAGE]
+        if any(node.get("resource-id", "").rsplit("/", 1)[-1] == "site_name"
+               or node.get("content-desc") == "site_name" for node in nodes):
+            return True
+        button = next((node for node in nodes if node.get("class") == "android.widget.Button"
+                       and node.get("text") == "Sample Inspection Demo" and node.get("enabled") == "true"), None)
+        if button is not None and attempts < 3 and time.monotonic() >= next_touch:
+            left, top, right, bottom = device.bounds(button)
+            device.shell("input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+            attempts += 1
+            next_touch = time.monotonic() + 5
+        return None
+
+    device.screen(opened, "the sample inspection editor")
+
+
 def mark_up_warmup_photo(device):
     tap(device, ["Markup"], scroll=True)
     left, top, right, bottom = device.bounds(control(device, ["PhotoAnnotationCanvas"], PACKAGE))
@@ -204,7 +229,7 @@ def native_camera_entry(device, camera, token):
 
 def trial(device, directory, index, camera, prior_ids, *, native_input=False, deny_location=False):
     token = uuid.uuid4().hex
-    tap(device, ["Sample Inspection Demo"], scroll=True)
+    open_sample_form(device)
     if index == 1:
         record_footer(device, directory, "empty", enabled=False)
     tap(device, ["site_name"])
@@ -325,6 +350,7 @@ def run(device, apk, directory, count, input_apk):
         report["error"] = str(error)
         persist()
         (directory / "failure.log").write_text(logcat(device))
+        (directory / "crash.log").write_text(device.shell("logcat", "-d", "-b", "crash", "-t", "120"))
         (directory / "failure.png").write_bytes(device.adb("exec-out", "screencap", "-p"))
         path = shlex.quote(device.xml_path)
         if device.shell(f"rm -f {path} && uiautomator dump {path} >/dev/null && test -s {path} && echo present || true") == "present":

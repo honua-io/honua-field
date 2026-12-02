@@ -13,10 +13,16 @@ on:
       - '.github/workflows/build-assigned-pilot-packages.sh'
       - 'scripts/e2e/assigned-work-input/**'
       - 'scripts/e2e/fixtures/**'
+      - 'scripts/e2e/county/**'
       - 'Directory.*'
       - 'NuGet.config'
       - 'global.json'
   workflow_dispatch:
+    inputs:
+      county_sign:
+        description: Run the installed camera inspection on the canonical county sign
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -27,6 +33,8 @@ jobs:
   assigned-work:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      COUNTY_SIGN: ${{ inputs.county_sign || false }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -35,6 +43,7 @@ jobs:
         run: |
           python3 -m py_compile scripts/e2e/run-assigned-work-android.py scripts/e2e/check-assigned-inspection.py
           python3 scripts/e2e/test-check-assigned-inspection.py
+          python3 scripts/e2e/fixtures/test_county_signs.py
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
@@ -81,9 +90,15 @@ jobs:
           original="$(mktemp)"
           cp "$settings" "$original"
           trap 'mv "$original" "$settings"' EXIT
-          jq '.server |= (.baseUrl = "https://127.0.0.1:5191/deployment/"
-            | .serviceId = "svc-field-inspections-feature"
-            | .layerId = 68950
+          service=svc-field-inspections-feature
+          layer=68950
+          if [[ $COUNTY_SIGN == true ]]; then
+            service=svc-field-county-inspections-feature
+            layer=69101
+          fi
+          jq --arg service "$service" --argjson layer "$layer" '.server |= (.baseUrl = "https://127.0.0.1:5191/deployment/"
+            | .serviceId = $service
+            | .layerId = $layer
             | .formId = "field_runtime_inspection")' "$original" > "$settings"
           dotnet build "$project" "${candidate[@]}" -f net11.0-android \
             -c Release -t:SignAndroidPackage -p:AndroidPackageFormats=apk -p:AndroidKeyStore=false
@@ -163,6 +178,7 @@ jobs:
             ${{ runner.temp }}/assigned-work-native-camera-inspection.json
           if-no-files-found: warn
       - name: Upload host inspection and asset request receipts
+        if: success() && !inputs.county_sign
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: honua-field-assigned-work-host-receipts

@@ -150,13 +150,21 @@ verify_inspection() {
 }
 
 printf "%s\n" installed-inspection-and-photo >> "$RUNNER_TEMP/assigned-work-stage.txt"
-python3 scripts/e2e/fixtures/seed-assigned-work.py "$state" --inspection > "$state/native-task.json"
+python3 scripts/e2e/fixtures/seed-assigned-work.py "$state" --county-sign > "$state/native-task.json"
 python3 scripts/e2e/check-assigned-inspection.py --state "$state" --serial "$serial" \
     --report "$state/native-report.json" --diagnostics-dir "$RUNNER_TEMP"
 verify_inspection "$state/native-report.json"
+sign_observation=$("${db[@]}" -At -v task_id="$task_id" \
+    -v asset_id="$(jq -er .assetId "$state/native-task.json")" \
+    -v profile_id="$(jq -er .profileId "$state/native-task.json")" <<'SQL'
+SELECT condition FROM honua.asset_inspections
+WHERE task_id = :'task_id'::uuid AND profile_id = :'profile_id'::uuid AND asset_id = :'asset_id';
+SQL
+)
+[[ $sign_observation == 4 ]]
 jq --arg server "$(git -C server-candidate rev-parse HEAD)" --argjson count "$inspection_count" \
-   --arg apk "$(jq -er .apkSha256 "$state/report.json")" \
-   '. + {serverRevision: $server, inspectionRows: $count, apkSha256: $apk}' "$state/native-report.json" \
+   --arg apk "$(jq -er .apkSha256 "$state/report.json")" --argjson observedCondition "$sign_observation" \
+   '. + {serverRevision: $server, inspectionRows: $count, apkSha256: $apk, observedCondition: $observedCondition}' "$state/native-report.json" \
    > "$RUNNER_TEMP/assigned-work-native-inspection.json"
 
 printf "%s\n" host-inspection-and-asset-request >> "$RUNNER_TEMP/assigned-work-stage.txt"

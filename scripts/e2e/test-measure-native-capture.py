@@ -27,6 +27,18 @@ def trace():
 
 
 class CaptureTimingTests(unittest.TestCase):
+    def test_restored_record_ids_require_the_expected_field_outbox(self):
+        header = "Outbox 2 · Conflicts 0 · Sent 0 · Failed 0"
+        record_id = "ac12" * 8
+        package = timing["PACKAGE"]
+        root = ElementTree.fromstring(f'''<hierarchy><node package="{package}" text="{header}"/>
+            <node package="{package}" text="{record_id}"/><node package="other" text="{'ff' * 16}"/>
+            <node package="{package}" text="Pending"/></hierarchy>''')
+        visible = timing["visible_outbox_ids"]
+        self.assertEqual({record_id}, visible(root, header))
+        root[0].set("text", "Outbox 1 · Conflicts 0 · Sent 0 · Failed 0")
+        self.assertFalse(visible(root, header))
+
     def test_geotag_belongs_to_one_attached_photo_at_the_seeded_position(self):
         package = timing["PACKAGE"]
         point = "GPS 45.52000, -122.67000 (±5.0m, 0m alt)"

@@ -138,6 +138,35 @@ public sealed class RecordBook
         return entry;
     }
 
+    /// <summary>Queue a partial update to a downloaded point for its original replay scope.</summary>
+    public async Task<FieldRecordEntry> QueuePointObservationAsync(
+        OrdinaryReplayScope scope, long objectId, string condition, double latitude, double longitude)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(objectId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(condition);
+        if (!double.IsFinite(latitude) || latitude is < -90 or > 90 ||
+            !double.IsFinite(longitude) || longitude is < -180 or > 180)
+        {
+            throw new ArgumentException("Enter a WGS84 latitude from -90 to 90 and longitude from -180 to 180.");
+        }
+
+        var record = new FieldRecord
+        {
+            RecordId = Guid.NewGuid().ToString("D"),
+            FormId = $"{scope.Target.ServiceId}/{scope.Target.LayerId}",
+            Status = RecordStatus.Submitted,
+            Location = new FieldGeoPoint(latitude, longitude)
+        };
+        record.Values["condition"] = condition.Trim();
+        var entry = new FieldRecordEntry(record) { OrdinaryReplayScope = scope };
+        entry.RestoreSyncState(RecordSyncState.PendingUpdate,
+            objectId.ToString(System.Globalization.CultureInfo.InvariantCulture), null, 0, null, null);
+        await PersistAndTrackAsync(entry, checkRemoteUpdate: true).ConfigureAwait(false);
+        SubmissionSaved?.Invoke(this, entry);
+        return entry;
+    }
+
     /// <summary>Saves and tracks an unfinished published form under its existing record ID.</summary>
     public Task<FieldRecordEntry> SaveDraftAsync(FieldRecord record, PublishedFormDraft draft)
     {
@@ -152,11 +181,21 @@ public sealed class RecordBook
         return PersistAndTrackAsync(new FieldRecordEntry(restored.Record) { PublishedDraft = draft });
     }
 
-    private async Task<FieldRecordEntry> PersistAndTrackAsync(FieldRecordEntry entry)
+    private async Task<FieldRecordEntry> PersistAndTrackAsync(FieldRecordEntry entry, bool checkRemoteUpdate = false)
     {
         await _saveGate.WaitAsync().ConfigureAwait(false);
         try
         {
+            if (checkRemoteUpdate && entry.OrdinaryReplayScope is { } scope)
+            {
+                await InitializeAsync().ConfigureAwait(false);
+                if (All.Any(existing => existing.RemoteId == entry.RemoteId && existing.Box != RecordBox.Sent &&
+                    existing.OrdinaryReplayScope?.Matches(scope.Target, scope.Principal, scope.NativeOrigin) == true))
+                {
+                    throw new InvalidOperationException("An edit for this feature is already waiting in the Outbox.");
+                }
+            }
+
             await SaveAsync(entry).ConfigureAwait(false);
             lock (_listGate)
             {

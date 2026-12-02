@@ -130,6 +130,25 @@ prepare_candidate_check() {
         "${adb_device[@]}" shell am force-stop "$launcher_package"
 }
 
+county_tree_check() {
+    local postgres=(docker exec -i -e PGPASSWORD="$db_password" "$container"
+        psql -h 127.0.0.1 -U postgres -d honua -v ON_ERROR_STOP=1)
+    "${postgres[@]}" -1 -v "county_assets=$(cat "$workspace/scripts/e2e/county/assets.json")" -f - \
+        < "$workspace/scripts/e2e/county/seed.sql" || return 1
+    "${postgres[@]}" -c "UPDATE honua.services SET capabilities=ARRAY['Query','Update','Editing'] WHERE service_name='field_county'; SELECT honua.seed_metadata_v2_compat_snapshot();" || return 1
+    Licensing__DevGrantEdition=Pro "$HONUA_E2E_RESTART_SERVER_COMMAND" || return 1
+    "$workspace/scripts/e2e/create-fixture-worker.sh" "http://127.0.0.1:$HONUA_E2E_HTTP_PORT" \
+        "$working_dir/admin-key" "field_county/Trees" "$working_dir/tree-worker-key" || return 1
+    prepare_candidate_check 1080x2400 240 || return 1
+    python3 "$workspace/scripts/e2e/check-county-tree.py" "$serial" "$report_root/county-tree" "$working_dir/tree-worker-key"
+}
+
+if [[ ${HONUA_E2E_COUNTY_TREE_ONLY:-false} == true ]]; then
+    "${adb_device[@]}" install --no-streaming -r "$apk"
+    county_tree_check
+    exit
+fi
+
 # Upgrade phases depend on the preceding phase. Leave historical data intact
 # until upgrade/recovery completes or fails and captures its evidence.
 "${adb_device[@]}" shell wm size 822x1782

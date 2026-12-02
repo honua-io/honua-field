@@ -5,6 +5,7 @@ using System.Text.Json;
 using Honua.Field.Core.Forms;
 using Honua.Field.Core.Records;
 using Honua.Field.Core.Storage;
+using Honua.Field.Core.Sync;
 using Honua.Sdk.Field.Records;
 using Microsoft.Data.Sqlite;
 
@@ -35,6 +36,43 @@ public sealed class SqliteRecordStoreSchemaTests : IDisposable
         {
             File.Delete(_dbPath);
         }
+    }
+
+    [Fact]
+    public async Task Downloaded_point_edit_reopens_as_one_partial_update_for_its_original_worker()
+    {
+        var connection = $"Data Source={_dbPath}";
+        var scope = new OrdinaryReplayScope(new GeoServicesTarget("https://county.example", "field_county", 69102), "worker-a");
+        var writer = new RecordBook(new SqliteRecordStore(connection));
+        var saved = await writer.QueuePointObservationAsync(scope, 6910201, " fair ", 20.8914, -156.4717);
+        var reader = new RecordBook(new SqliteRecordStore(connection));
+        await reader.InitializeAsync();
+        var queued = Assert.Single(reader.All);
+        Assert.Equal(saved.Record.RecordId, queued.Record.RecordId);
+        Assert.Equal(scope, queued.OrdinaryReplayScope);
+        Assert.Equal("6910201", queued.RemoteId);
+        Assert.True(queued.IsServerUpdate);
+        Assert.Single(queued.Record.Values);
+        Assert.Equal("fair", JsonString(queued.Record.Values["condition"]));
+        Assert.Equal(20.8914, queued.Record.Location!.Latitude);
+        Assert.Equal(-156.4717, queued.Record.Location.Longitude);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            reader.QueuePointObservationAsync(scope, 6910201, "poor", 20, -156));
+        await reader.QueuePointObservationAsync(scope with { Principal = "worker-b" }, 6910201, "good", 20, -156);
+        Assert.Equal(2, reader.All.Count);
+    }
+
+    [Theory]
+    [InlineData(91.0, 0.0)]
+    [InlineData(0.0, -181.0)]
+    [InlineData(double.NaN, 0.0)]
+    public async Task Invalid_point_cannot_enter_the_queue(double latitude, double longitude)
+    {
+        var writer = new RecordBook(new SqliteRecordStore($"Data Source={_dbPath}"));
+        var scope = new OrdinaryReplayScope(new GeoServicesTarget("https://county.example", "trees", 1), "worker-a");
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            writer.QueuePointObservationAsync(scope, 1, "fair", latitude, longitude));
+        Assert.Empty(writer.All);
     }
 
     private static Dictionary<string, object?> AllShapeValues() => new()

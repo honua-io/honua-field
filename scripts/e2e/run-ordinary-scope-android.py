@@ -70,10 +70,14 @@ def verify_blocked(evidence, count):
     check(not evidence["writeRequests"], "The fixture received a write attempt while replay scope mismatched")
 
 
-def configure(device, http_host, grpc_host, key):
+def configure(device, http_host, grpc_host, key, *, service_id=None, layer_id=None):
     stop(device)
     settings = {"server": {"baseUrl": f"http://{http_host}", "grpcDevelopmentBaseUrl": f"http://{grpc_host}"},
                 "demo": {"apiKey": key}}
+    if service_id is not None:
+        settings["server"]["serviceId"] = service_id
+    if layer_id is not None:
+        settings["server"]["layerId"] = layer_id
     subprocess.run([*device.command, "shell", f"run-as {PACKAGE} sh -c 'mkdir -p files && cat > {OVERRIDE}'"],
                    input=json.dumps(settings), text=True, check=True, timeout=15)
 

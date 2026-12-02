@@ -112,6 +112,15 @@ internal sealed class DownloadScopePage : ContentPage
             using var attributes = JsonDocument.Parse(row.Attributes);
             foreach (var property in attributes.RootElement.EnumerateObject())
                 _rows.Add(new Label { Text = $"{property.Name}  {property.Value}" });
+            if (row.Latitude.HasValue && row.Longitude.HasValue &&
+                attributes.RootElement.TryGetProperty("condition", out var condition) &&
+                condition.ValueKind == JsonValueKind.String)
+            {
+                var value = condition.GetString()!;
+                var edit = new Button { Text = "Edit observation", AutomationId = $"EditObservation-{row.ObjectId}" };
+                edit.Clicked += async (_, _) => await Navigation.PushAsync(new PointObservationPage(row, value, _replay, _identity));
+                _rows.Add(edit);
+            }
             _lastId = row.ObjectId;
         }
         _cacheStatus.Text = _rows.Count == 0 ? "No downloaded records." : "Downloaded records";

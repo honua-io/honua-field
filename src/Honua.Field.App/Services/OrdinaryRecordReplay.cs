@@ -111,6 +111,24 @@ public sealed class OrdinaryRecordReplay(
         return results;
     }
 
+    public async Task QueuePointObservationAsync(
+        OrdinaryReplayScope scope, DownloadedFeature selected, string condition, double latitude, double longitude,
+        CancellationToken ct)
+    {
+        var download = await OpenDownloadAsync(scope, ct);
+        var rows = await download.ReadFeaturesAsync(selected.ObjectId - 1, 1, ct);
+        EnsurePullScope(scope);
+        ct.ThrowIfCancellationRequested();
+        if (rows.FirstOrDefault() is not { } current || current.ObjectId != selected.ObjectId ||
+            current.Attributes != selected.Attributes || current.Latitude != selected.Latitude ||
+            current.Longitude != selected.Longitude)
+        {
+            throw new InvalidOperationException("The downloaded feature changed. Reopen it before saving.");
+        }
+
+        await book.QueuePointObservationAsync(scope, selected.ObjectId, condition, latitude, longitude);
+    }
+
     private async Task<IReadOnlyList<FeatureSyncResult>> UploadAddsAsync(
         OrdinaryReplayScope scope, IReadOnlyList<FieldRecordEntry> entries, CancellationToken ct)
     {

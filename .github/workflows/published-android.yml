@@ -2,6 +2,11 @@ name: Published forms on Android
 
 on:
   workflow_dispatch:
+    inputs:
+      county_tree_only:
+        description: Run the offline county tree inspection on the installed Android app
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/published-android.yml
@@ -40,6 +45,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
+      HONUA_E2E_COUNTY_TREE_ONLY: ${{ inputs.county_tree_only || false }}
       HONUA_E2E_HTTP_PORT: '5189'
       HONUA_E2E_GRPC_PORT: '5190'
       HONUA_E2E_ALTERNATE_HTTP_PORT: '5191'
@@ -194,6 +200,7 @@ jobs:
             ${{ runner.temp }}/published-android-report/gps-geometry/*
             ${{ runner.temp }}/published-android-report/downloaded-snap/*
             ${{ runner.temp }}/published-android-report/download-scope/*
+            ${{ runner.temp }}/published-android-report/county-tree/*
             ${{ runner.temp }}/published-android-report/feature-sync/feature-sync.trx
             ${{ runner.temp }}/published-android-report/feature-sync/server-diagnostics.log
             ${{ runner.temp }}/published-android-report/*/failure-state.json

@@ -73,6 +73,10 @@ class ReceiptProxy:
                     conn.request(self.command, target, body or None, headers)
                     response = conn.getresponse()
                     content = response.read()
+                    if self.command == "POST":
+                        for operation in ("attachments", "completion", "transitions"):
+                            if path == f"/api/v1/tasks/{task_id}/{operation}":
+                                print(f"Assigned inspection {operation} HTTP {response.status}", flush=True)
                     if self.command == "POST" and path == f"/api/v1/tasks/{task_id}/completion" and 200 <= response.status < 300:
                         command, receipt = json.loads(body), json.loads(content)
                         require(command["commandId"] == receipt["commandId"], "Unexpected completion identity")
@@ -148,20 +152,14 @@ def control(device, *, label=None, identifier=None, kind=None, scroll=False, tow
 
 def capture_inspection_screen(device, directory):
     root = device.screen(lambda tree: tree, "inspection diagnostics", timeout=15)
+    if any(node.get("password") == "true" for node in root.iter("node")):
+        return
     fields = ("class", "text", "content-desc", "resource-id", "enabled", "bounds")
     nodes = [{key: node.get(key) for key in fields} for node in root.iter("node")
              if node.get("package") in {PACKAGE, "android"} and node.get("password") != "true"
              and any(node.get(key) for key in ("text", "content-desc", "resource-id"))]
     (directory / "assigned-inspection-screen.json").write_text(json.dumps(nodes, indent=2))
     (directory / "assigned-inspection-screen.png").write_bytes(device.adb("exec-out", "screencap", "-p"))
-
-
-def offline(device, enabled):
-    device.shell("cmd", "connectivity", "airplane-mode", "enable" if enabled else "disable")
-    for network in ("wifi", "data"):
-        device.shell("svc", network, "disable" if enabled else "enable")
-    require(device.shell("settings", "get", "global", "airplane_mode_on").strip() ==
-            ("1" if enabled else "0"), "Airplane mode transition failed")
 
 
 def public_readback(state, task, command, receipt, marker, captured):
@@ -194,7 +192,7 @@ def public_readback(state, task, command, receipt, marker, captured):
             "coldReplayOutcome": receipt["outcome"]}
 
 
-def run(state, serial, report):
+def run(state, serial, report, diagnostics_dir):
     task = json.loads((state / "native-task.json").read_text())
     task_id = task["taskId"]
     task_key = UUID(task_id).hex
@@ -202,6 +200,7 @@ def run(state, serial, report):
     device = runpy.run_path(str(HERE / "run-installed-android-upgrade.py"))["Android"]("adb", serial)
     require(device.shell("getprop", "ro.kernel.qemu").strip() == "1", "Disposable emulator required")
     require(PORT not in device.adb("reverse", "--list").decode().split(), "Fixture port already in use")
+    offline = runpy.run_path(str(HERE / "run-ordinary-photo-android.py"))["set_airplane_mode"]
     proxy = ReceiptProxy(state, task_id)
     proxy.thread.start()
     reversed_port = False
@@ -238,7 +237,6 @@ def run(state, serial, report):
     def stage(name):
         print("Assigned inspection " + name, flush=True)
 
-    in_inspection = False
     try:
         reverse()
         picture = "/sdcard/Pictures/assigned-inspection.png"
@@ -254,7 +252,6 @@ def run(state, serial, report):
         control(device, identifier="AssignedInspect-" + task_key, scroll=True)
         offline(device, True)
         disconnect()
-        in_inspection = True
         stage("capturing the form and photo offline")
         inspector()
         control(device, identifier="name", kind="EditText", tap=True)
@@ -277,7 +274,6 @@ def run(state, serial, report):
                    for value in (pending.get("resource-id", ""), pending.get("content-desc", ""))
                    if re.search(r"AssignedCommand-([a-f0-9]{32})", value))
         command_id = "AssignedCommand-" + key
-        in_inspection = False
         stage("checking the persisted command and photo after an offline cold launch")
         device.shell("am", "force-stop", PACKAGE)
         device.launch()
@@ -306,11 +302,10 @@ def run(state, serial, report):
         receipt = public_readback(state, task, command, proxy.last, marker, captured)
         report.write_text(json.dumps(receipt, indent=2) + "\n")
     except Exception:
-        if in_inspection:
-            try:
-                capture_inspection_screen(device, report.parent)
-            except Exception as exc:
-                print(f"Could not collect inspection screen: {exc}", flush=True)
+        try:
+            capture_inspection_screen(device, diagnostics_dir)
+        except Exception as exc:
+            print(f"Could not collect inspection screen: {exc}", flush=True)
         raise
     finally:
         try:
@@ -328,5 +323,6 @@ if __name__ == "__main__":
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--report", required=True, type=Path)
+    parser.add_argument("--diagnostics-dir", required=True, type=Path)
     args = parser.parse_args()
-    run(args.state, args.serial, args.report)
+    run(args.state, args.serial, args.report, args.diagnostics_dir)

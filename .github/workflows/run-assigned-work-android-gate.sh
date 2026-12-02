@@ -151,7 +151,8 @@ verify_inspection() {
 
 printf "%s\n" installed-inspection-and-photo >> "$RUNNER_TEMP/assigned-work-stage.txt"
 python3 scripts/e2e/fixtures/seed-assigned-work.py "$state" --inspection > "$state/native-task.json"
-python3 scripts/e2e/check-assigned-inspection.py --state "$state" --serial "$serial" --report "$state/native-report.json"
+python3 scripts/e2e/check-assigned-inspection.py --state "$state" --serial "$serial" \
+    --report "$state/native-report.json" --diagnostics-dir "$RUNNER_TEMP"
 verify_inspection "$state/native-report.json"
 jq --arg server "$(git -C server-candidate rev-parse HEAD)" --argjson count "$inspection_count" \
    --arg apk "$(jq -er .apkSha256 "$state/report.json")" \

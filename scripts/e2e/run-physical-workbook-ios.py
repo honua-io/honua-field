@@ -91,14 +91,15 @@ class Screen:
             if allow:
                 self.driver.execute_script("mobile: alert", {"action": "accept", "buttonLabel": allow})
 
-    def until_permission_granted(self, next_label):
+    def until_permission_granted(self, *next_labels):
         deadline = time.monotonic() + 65
         while time.monotonic() < deadline:
-            if self.find(next_label):
-                return
+            for label in next_labels:
+                if self.find(label):
+                    return label
             self.accept_permission(("Allow While Using App", "Allow Once", "Allow", "OK"))
             time.sleep(.6)
-        raise TimeoutError(f"Did not reach {next_label!r} after requesting permission")
+        raise TimeoutError(f"Did not reach any of {next_labels!r} after requesting permission")
 
 
 def capture(screen, name):
@@ -114,8 +115,9 @@ def capture(screen, name):
     screen.until_permission_granted("PhotoCapture")
     screen.tap("PhotoCapture")
     screen.tap("Use Photo")
-    screen.until_permission_granted("Skip")
-    screen.tap("Skip")
+    # Older installed baselines prompt for markup before attaching the photo.
+    if screen.until_permission_granted("Skip", "1 attached") == "Skip":
+        screen.tap("Skip")
     screen.seek("1 attached", scroll=True)
     screen.tap("Capture current location", scroll=True)
     point = screen.wait_text(r"-?\d+\.\d+,\s*-?\d+\.\d+.*", timeout=45, location_permission=True)

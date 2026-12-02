@@ -17,7 +17,7 @@ set_airplane_mode = runpy.run_path(str(here / "run-ordinary-photo-android.py"))[
 INPUT, APP = "FieldCaptureInput", "FieldCapturePerf"
 STAGES = (
     (INPUT, "shutter"), (INPUT, "confirm"), (APP, "camera-returned"), (APP, "geotag-finished"),
-    (APP, "jpeg-ready"), (INPUT, "skip"), (APP, "photo-attached"), (INPUT, "submit"),
+    (APP, "jpeg-ready"), (APP, "photo-attached"), (INPUT, "submit"),
     (APP, "submission-started"), (APP, "outbox-saved"), (INPUT, "end"),
 )
 INTERVALS = {
@@ -26,8 +26,7 @@ INTERVALS = {
     "confirmationToAppMs": ("confirm", "camera-returned"),
     "geotagMs": ("camera-returned", "geotag-finished"),
     "importAndCompressMs": ("geotag-finished", "jpeg-ready"),
-    "markupPromptToSkipMs": ("jpeg-ready", "skip"),
-    "skipToPhotoAttachedMs": ("skip", "photo-attached"),
+    "jpegReadyToPhotoAttachedMs": ("jpeg-ready", "photo-attached"),
     "attachedToSubmitMs": ("photo-attached", "submit"),
     "submitToDurableOutboxMs": ("submit", "outbox-saved"),
     "submissionPersistenceMs": ("submission-started", "outbox-saved"),
@@ -102,6 +101,23 @@ def logcat(device):
                         "-v", "usec", "-s", APP + ":D", INPUT + ":I")
 
 
+def mark_up_warmup_photo(device):
+    tap(device, ["Markup"], scroll=True)
+    left, top, right, bottom = device.bounds(control(device, ["PhotoAnnotationCanvas"], PACKAGE))
+    width, height = right - left, bottom - top
+    device.shell("input", "swipe", str(left + width // 4), str(top + height // 4),
+                 str(right - width // 4), str(bottom - height // 4), "350")
+    tap(device, ["Save"])
+
+    def has_saved_overlay(root):
+        for node in root.iter("node"):
+            if node.get("package") == PACKAGE and "1 markup" in node.get("text", "").split(" · "):
+                return node
+        return None
+
+    device.screen(has_saved_overlay, "photo with one saved markup")
+
+
 def trial(device, directory, index, camera):
     token = uuid.uuid4().hex
     tap(device, ["Sample Inspection Demo"], scroll=True)
@@ -120,8 +136,9 @@ def trial(device, directory, index, camera):
         package=camera, marker=token + "-shutter")
     tap(device, ["done_button", "btn_done", "review_done", "done", "Use photo", "Confirm"],
         package=camera, marker=token + "-confirm")
-    tap(device, ["Skip"], marker=token + "-skip")
     control(device, ["1 attached"], PACKAGE)
+    if index == 1:
+        mark_up_warmup_photo(device)
     tap(device, ["Submit"], scroll=True, marker=token + "-submit")
     tap(device, ["Sync"])
     header = f"Outbox {index} · Conflicts 0 · Sent 0 · Failed 0"
@@ -135,7 +152,8 @@ def trial(device, directory, index, camera):
     tap(device, ["Sync"])
     device.element(header)
     tap(device, ["Capture"])
-    return {"trial": index, "warmup": index == 1, "restoredOutboxCount": index, "metrics": metrics}
+    return {"trial": index, "warmup": index == 1, "verifiedOptionalMarkup": index == 1,
+            "restoredOutboxCount": index, "metrics": metrics}
 
 
 def run(device, apk, directory, count):

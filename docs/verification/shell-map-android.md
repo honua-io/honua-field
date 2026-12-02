@@ -91,9 +91,10 @@ driver](../../scripts/e2e/measure-native-capture.py). For example, run
 The driver submits a Sample Inspection in airplane mode, force-stops Field and
 checks the Outbox count after each restart. `timing.json` contains the APK hash,
 emulator fingerprint, one warm-up, five measured trials and medians. The total
-includes camera confirmation, skipping optional markup and tapping Submit. The
-individual intervals separate those actions from geotagging, JPEG processing
-and the encrypted Outbox write. The [Android timing workflow](../../.github/workflows/native-capture-timing.yml)
+includes camera confirmation and tapping Submit. The driver marks up the
+warm-up photo and verifies its saved overlay. The five measured trials attach
+the camera photo directly. Timings include geotagging, JPEG processing and
+the encrypted Outbox write. The [Android timing workflow](../../.github/workflows/native-capture-timing.yml)
 archives the report and device timing logs.
 
 The Android 13 / API 33 `sdk_gphone64_x86_64` emulator used KVM on an Intel Core

@@ -415,9 +415,8 @@ public partial class FormPage : ContentPage
         PhotoAnnotationOverlay? overlay = null;
         var metadata = geoMeta ?? new MediaCaptureMetadata();
 
-        // Offer markup/annotation (C7) — keep the original path in metadata so
-        // annotations remain re-editable alongside the flattened evidence JPEG.
-        if (await DisplayAlert("Photo", "Add markup to this photo?", "Annotate", "Skip"))
+        // Attach camera photos immediately. Workers can open Markup on the photo row.
+        if (!capturedNow && await DisplayAlert("Photo", "Add markup to this photo?", "Annotate", "Skip"))
         {
             var annotated = await PhotoAnnotationPage.CaptureResultAsync(Navigation, compressed);
             if (annotated is not null)

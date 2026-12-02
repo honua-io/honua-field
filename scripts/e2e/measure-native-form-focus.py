@@ -74,17 +74,17 @@ def send_touch(device, *events):
         raise RuntimeError("Emulator rejected a touch frame: " + " ".join(output))
 
 
-def right_swipe(device, axes, index):
-
+def swipe(device, axes, index, *, forward=True):
     (xmin, xmax), (ymin, ymax) = axes
-    start = xmin + (xmax - xmin) // 4
-    distance = (xmax - xmin) // 2
+    left = xmin + (xmax - xmin) // 4
+    right = xmax - (xmax - xmin) // 4
+    start, end = (left, right) if forward else (right, left)
     y = (ymin + ymax) // 2
     send_touch(device, "3:47:0", f"3:57:{index}", f"3:53:{start}", f"3:54:{y}", "3:58:80", "1:330:1")
     try:
         for step in range(1, 6):
             time.sleep(0.018)
-            send_touch(device, f"3:53:{start + distance * step // 5}")
+            send_touch(device, f"3:53:{start + (end - start) * step // 5}")
     finally:
         send_touch(device, "3:57:-1", "1:330:0")
 
@@ -130,7 +130,7 @@ def pending_record_id(row):
 def seek_focus(device, axes, sequence):
     count = 0
 
-    def seek(step, matches, limit=40):
+    def seek(step, matches, limit=40, *, forward=True):
         nonlocal count
         for attempt in range(limit + 1):
             node = focus_after(events(device), step)
@@ -140,7 +140,7 @@ def seek_focus(device, axes, sequence):
             if attempt < limit:
                 count += 1
                 mark(device, swipe=count)
-                right_swipe(device, axes, count)
+                swipe(device, axes, count, forward=forward)
                 time.sleep(0.55)
         raise RuntimeError(f"TalkBack did not focus {step} after {limit} gestures")
     return seek
@@ -251,11 +251,13 @@ def submit_with_talkback(device, axes, report):
     else:
         raise RuntimeError("No native text change on the focused Site name input")
     report["enteredSiteName"] = value
-    mark(device, step="status")
     if re.search(r"m(?:InputShown|IsInputViewShown)=true", device.shell("dumpsys", "input_method")):
         device.shell("input", "keyevent", "4")
         time.sleep(0.6)
-    seek("status", field("status"))
+    mark(device, step="missing status")
+    seek("missing status", named("Status is required."))
+    mark(device, step="status")
+    seek("status", field("status"), 8, forward=False)
     mark(device, step="New option")
     activate_focus(device, axes)
     time.sleep(0.8)
@@ -319,7 +321,7 @@ def observe_gestures(device, directory, exercise, report):
             else:
                 for index in range(1, 37):
                     mark(device, swipe=index)
-                    right_swipe(device, axes, index)
+                    swipe(device, axes, index)
                     time.sleep(0.5)
         finally:
             device.shell("touch", done)

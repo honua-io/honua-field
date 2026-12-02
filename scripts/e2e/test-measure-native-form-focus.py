@@ -18,6 +18,18 @@ def measure(*events):
 
 
 class FocusTests(unittest.TestCase):
+    def test_reverse_gesture_retraces_the_path_to_the_invalid_editor(self):
+        paths = []
+        for forward in (True, False):
+            device = Mock()
+            device.adb.return_value = b"OK\n"
+            with patch("time.sleep"):
+                driver["swipe"](device, [(10, 410), (20, 820)], 5, forward=forward)
+            paths.append([int(frame.split(":")[-1]) for call in device.adb.call_args_list
+                          for frame in call.args if frame.startswith("3:53:")])
+        self.assertEqual([110, 150, 190, 230, 270, 310], paths[0])
+        self.assertEqual(list(reversed(paths[0])), paths[1])
+
     def test_setup_retries_dropped_shutter_only_on_live_camera_then_returns_to_field(self):
         camera = "com.android.camera2"
         device = Mock()

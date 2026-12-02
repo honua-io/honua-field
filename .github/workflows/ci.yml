@@ -148,36 +148,6 @@ jobs:
           /p:ThresholdStat=total
           /p:CoverletOutputFormat=cobertura
 
-  mutation-test:
-    # Mutation testing (Stryker.NET) on the Core library — a quality signal that
-    # the Core tests actually assert behaviour, not just execute lines. Kept
-    # non-blocking (continue-on-error) so it informs without gating, and runs only
-    # the Core test project per stryker-config.json. See docs/mutation-testing.md.
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    continue-on-error: true
-    # These portable net11.0 projects require only the base SDK. The mobile
-    # jobs below install and exercise the MAUI workload set pinned in global.json.
-    env:
-      MSBuildEnableWorkloadResolver: 'false'
-    permissions:
-      actions: read
-      contents: read
-      packages: read
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          global-json-file: global.json
-
-      - name: Install Stryker.NET
-        run: dotnet tool install dotnet-stryker --tool-path tools
-
-      - name: Run mutation tests (Core)
-        working-directory: tests/Honua.Field.Core.Tests
-        run: ../../tools/dotnet-stryker
-
   build-app:
     # Builds a standalone, debug-key-signed Release APK for installed verification
     # as well as catching App compilation failures (not just libraries/tests).

@@ -1,0 +1,23 @@
+[
+  {"id":69101,"name":"Signs","type":"Point","assets":[
+    {"objectid":6910101,"asset_code":"COUNTY-SIGN-001","name":"Maintenance yard stop sign","condition":"good","geometry":{"type":"Point","coordinates":[-156.47,20.89]}},
+    {"objectid":6910102,"asset_code":"COUNTY-SIGN-002","name":"Trail crossing sign","condition":"fair","geometry":{"type":"Point","coordinates":[-156.469,20.89]}}]},
+  {"id":69102,"name":"Trees","type":"Point","assets":[
+    {"objectid":6910201,"asset_code":"COUNTY-TREE-001","name":"Civic lawn shade tree","condition":"good","geometry":{"type":"Point","coordinates":[-156.4713,20.8911]}},
+    {"objectid":6910202,"asset_code":"COUNTY-TREE-002","name":"Trailhead shade tree","condition":"fair","geometry":{"type":"Point","coordinates":[-156.4692,20.8908]}}]},
+  {"id":69103,"name":"Trails","type":"LineString","assets":[
+    {"objectid":6910301,"asset_code":"COUNTY-TRAIL-001","name":"Civic loop north","condition":"good","geometry":{"type":"LineString","coordinates":[[-156.4713,20.8911],[-156.4702,20.8914],[-156.4692,20.8908]]}},
+    {"objectid":6910302,"asset_code":"COUNTY-TRAIL-002","name":"Civic loop south","condition":"fair","geometry":{"type":"LineString","coordinates":[[-156.4692,20.8908],[-156.47,20.8903],[-156.4713,20.8911]]}}]},
+  {"id":69104,"name":"Catch basins","type":"Point","assets":[
+    {"objectid":6910401,"asset_code":"COUNTY-BASIN-001","name":"Yard inlet","condition":"fair","geometry":{"type":"Point","coordinates":[-156.4704,20.8895]}},
+    {"objectid":6910402,"asset_code":"COUNTY-BASIN-002","name":"East curb inlet","condition":"good","geometry":{"type":"Point","coordinates":[-156.4687,20.8898]}}]},
+  {"id":69105,"name":"Outfalls","type":"Point","assets":[
+    {"objectid":6910501,"asset_code":"COUNTY-OUTFALL-001","name":"North channel outlet","condition":"good","geometry":{"type":"Point","coordinates":[-156.472,20.892]}},
+    {"objectid":6910502,"asset_code":"COUNTY-OUTFALL-002","name":"South channel outlet","condition":"fair","geometry":{"type":"Point","coordinates":[-156.4722,20.8886]}}]},
+  {"id":69106,"name":"Road segments","type":"LineString","assets":[
+    {"objectid":6910601,"asset_code":"COUNTY-ROAD-001","name":"Depot approach","condition":"good","geometry":{"type":"LineString","coordinates":[[-156.471,20.89],[-156.47,20.89],[-156.469,20.89]]}},
+    {"objectid":6910602,"asset_code":"COUNTY-ROAD-002","name":"East access","condition":"fair","geometry":{"type":"LineString","coordinates":[[-156.469,20.89],[-156.4687,20.8898],[-156.4685,20.8889]]}}]},
+  {"id":69107,"name":"Parcels","type":"Polygon","assets":[
+    {"objectid":6910701,"asset_code":"COUNTY-PARCEL-001","name":"Maintenance yard lot","condition":"good","geometry":{"type":"Polygon","coordinates":[[[-156.471,20.889],[-156.47,20.889],[-156.47,20.8898],[-156.471,20.8898],[-156.471,20.889]]]}},
+    {"objectid":6910702,"asset_code":"COUNTY-PARCEL-002","name":"Public trailhead lot","condition":"fair","geometry":{"type":"Polygon","coordinates":[[[-156.4697,20.8901],[-156.4688,20.8901],[-156.4688,20.8907],[-156.4697,20.8907],[-156.4697,20.8901]]]}}]}
+]

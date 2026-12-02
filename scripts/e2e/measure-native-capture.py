@@ -191,7 +191,17 @@ def visible_outbox_ids(root, header):
     return {text for text in texts if base["OUTBOX_RECORD"].fullmatch(text)}
 
 
-def trial(device, directory, index, camera, prior_ids, *, deny_location=False):
+def native_camera_entry(device, camera, token):
+    receipt = device.shell("am", "instrument", "-w", "-e", "camera", camera, "-e", "field", PACKAGE,
+                           "-e", "token", token, "io.honua.fixtureinput/.CaptureInput")
+    geotags = re.findall(r"^INSTRUMENTATION_RESULT: geotag=(GPS 45\.52000, -122\.67000(?: \([^()\n]*\))?)$",
+                         receipt, re.MULTILINE)
+    if len(geotags) != 1 or "INSTRUMENTATION_CODE: -1" not in receipt.splitlines():
+        raise RuntimeError(f"Native camera interaction failed: {receipt}")
+    return geotags[0]
+
+
+def trial(device, directory, index, camera, prior_ids, *, native_input=False, deny_location=False):
     token = uuid.uuid4().hex
     tap(device, ["Sample Inspection Demo"], scroll=True)
     if index == 1:
@@ -209,20 +219,23 @@ def trial(device, directory, index, camera, prior_ids, *, deny_location=False):
     pid = device.shell("pidof", PACKAGE)
     if not pid.isdigit():
         raise RuntimeError("Cannot identify the active Field process")
-    tap(device, ["shutter_button", "photo_capture", "Take photo", "Take picture", "Shutter"],
-        package=camera, marker=token + "-shutter")
-    tap(device, ["done_button", "btn_done", "review_done", "done", "Use photo", "Confirm"],
-        package=camera, marker=token + "-confirm")
-    if deny_location:
-        deny_location_once(device)
-        device.screen(attached_photo_without_location, "one untagged photo after a single permission denial")
-        geotag = None
+    if native_input:
+        geotag = native_camera_entry(device, camera, token)
     else:
-        geotag = device.screen(attached_photo_geotag, "one attached photo at the seeded GPS position")
-    if index == 1:
-        mark_up_warmup_photo(device)
-        record_footer(device, directory, "ready", enabled=True)
-    tap(device, ["Submit"], marker=token + "-submit")
+        tap(device, ["shutter_button", "photo_capture", "Take photo", "Take picture", "Shutter"],
+            package=camera, marker=token + "-shutter")
+        tap(device, ["done_button", "btn_done", "review_done", "done", "Use photo", "Confirm"],
+            package=camera, marker=token + "-confirm")
+        if deny_location:
+            deny_location_once(device)
+            device.screen(attached_photo_without_location, "one untagged photo after a single permission denial")
+            geotag = None
+        else:
+            geotag = device.screen(attached_photo_geotag, "one attached photo at the seeded GPS position")
+        if index == 1:
+            mark_up_warmup_photo(device)
+            record_footer(device, directory, "ready", enabled=True)
+        tap(device, ["Submit"], marker=token + "-submit")
     tap(device, ["Sync"])
     header = f"Outbox {index} · Conflicts 0 · Sent 0 · Failed 0"
     def new_record(root):
@@ -246,11 +259,12 @@ def trial(device, directory, index, camera, prior_ids, *, deny_location=False):
     recovery_ms = (time.monotonic_ns() - start) / 1_000_000
     tap(device, ["Capture"])
     return {"trial": index, "warmup": index == 1, "verifiedOptionalMarkup": index == 1,
+            "inputDriver": "native-touch" if native_input else "adb-ui-dump",
             "restoredOutboxCount": index, "restoredRecordId": record_id,
             "restartToObservedOutboxMs": recovery_ms, "geotag": geotag, "metrics": metrics}
 
 
-def run(device, apk, directory, count):
+def run(device, apk, directory, count, input_apk):
     if device.shell("getprop", "ro.kernel.qemu") != "1":
         raise RuntimeError("A dedicated emulator is required")
     if f"package:{PACKAGE}" in device.shell("pm", "list", "packages", "-u", PACKAGE).splitlines():
@@ -275,6 +289,8 @@ def run(device, apk, directory, count):
     persist()
     try:
         device.install(apk, verify_run_as=False)
+        if input_apk:
+            device.install(input_apk, verify_run_as=False)
         for permission in ["CAMERA", "ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"]:
             device.shell("pm", "grant", PACKAGE, "android.permission." + permission)
         set_airplane_mode(device, True)
@@ -284,7 +300,7 @@ def run(device, apk, directory, count):
         prior_ids = set()
         for index in range(1, count + 2):
             print(f"Native capture {index}/{count + 1}", flush=True)
-            result = trial(device, directory, index, camera, prior_ids)
+            result = trial(device, directory, index, camera, prior_ids, native_input=bool(input_apk) and index > 1)
             prior_ids.add(result["restoredRecordId"])
             report["trials"].append(result)
             persist()
@@ -318,6 +334,7 @@ def run(device, apk, directory, count):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apk", type=Path, required=True)
+    parser.add_argument("--input-apk", type=Path, help="Native touch driver for measured trials")
     parser.add_argument("--serial", required=True)
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--output", type=Path, required=True)
@@ -325,4 +342,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.trials < 1:
         parser.error("--trials must be positive")
-    run(Android(args.adb, args.serial), args.apk, args.output, args.trials)
+    run(Android(args.adb, args.serial), args.apk, args.output, args.trials, args.input_apk)

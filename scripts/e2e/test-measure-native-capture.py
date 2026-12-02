@@ -27,6 +27,19 @@ def trace():
 
 
 class CaptureTimingTests(unittest.TestCase):
+    def test_native_input_requires_one_seeded_geotag_and_a_successful_run(self):
+        device = Mock()
+        point = "GPS 45.52000, -122.67000 (±5.0m, 0m alt)"
+        tag = f"INSTRUMENTATION_RESULT: geotag={point}"
+        success = "INSTRUMENTATION_CODE: -1"
+        device.shell.return_value = f"{tag}\n{success}"
+        self.assertEqual(point, timing["native_camera_entry"](device, "camera", token))
+        for receipt in [success, f"{tag}\nINSTRUMENTATION_CODE: 0",
+                        f"{tag}\n{tag}\n{success}", f"{tag.replace('45.52000', '45.52001')}\n{success}"]:
+            device.shell.return_value = receipt
+            with self.subTest(receipt=receipt), self.assertRaisesRegex(RuntimeError, "Native camera interaction"):
+                timing["native_camera_entry"](device, "camera", token)
+
     def test_restored_record_ids_require_the_expected_field_outbox(self):
         header = "Outbox 2 · Conflicts 0 · Sent 0 · Failed 0"
         record_id = "ac12" * 8

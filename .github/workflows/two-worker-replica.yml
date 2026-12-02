@@ -54,6 +54,8 @@ jobs:
           java-version: '21'
       - name: Build the pinned SDK candidate packages
         working-directory: sdk-candidate
+        env:
+          MSBuildEnableWorkloadResolver: 'false'
         run: |
           for p in Abstractions Offline; do
             dotnet pack "src/Honua.Sdk.$p/Honua.Sdk.$p.csproj" -c Release \

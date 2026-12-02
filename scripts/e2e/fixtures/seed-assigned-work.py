@@ -35,12 +35,12 @@ def read_county_signs(layer, features):
             for asset in layer["assets"]}
 
 
-def main(directory, inspection, county_service, county_sign, county_road):
+def main(directory, inspection, county_service, county_sign, county_road, county_parcel=False):
     base = "https://127.0.0.1:5191"
     username = "pilot-crew-a"
     service_name = "field_county_inspections" if county_service else "field_inspections"
     service = "svc-field-county-inspections-feature" if county_service else "svc-field-inspections-feature"
-    layer_id = 69106 if county_road else 69101 if county_service else 68950
+    layer_id = 69107 if county_parcel else 69106 if county_road else 69101 if county_service else 68950
     now = int(time.time())
     header = segment(b'{"alg":"HS256","typ":"JWT"}')
     claims = segment(json.dumps({
@@ -80,6 +80,12 @@ def main(directory, inspection, county_service, county_sign, county_road):
             fields.update(condition="condition", lastInspected="last_inspected")
             fixture = {"fixtureRevision": os.environ["GITHUB_SHA"], "layerId": layer_id,
                        "roadCode": code, "roadsBefore": roads}
+        elif county_parcel:
+            parcel = run_path(str(Path(__file__).resolve().parents[1] / "county/parcel_reinspection.py"))
+            parcels = parcel["read_parcels"](lambda route: post(route, None, {}))
+            asset_id = parcel["PARCEL_ID"]
+            title = "Re-inspect " + parcels[asset_id]["attributes"]["asset_code"]
+            fixture = {"fixtureRevision": os.environ["GITHUB_SHA"], "layerId": layer_id, "parcelsBefore": parcels}
         elif county_sign:
             title = "Inspect COUNTY-SIGN-001"
             signs = county_signs(post)
@@ -114,11 +120,14 @@ def main(directory, inspection, county_service, county_sign, county_road):
             described = post(f"/api/v1/assets/profiles/{profile_id}", None, admin)
             if not described["completionCapabilities"]["mappedAssetWriteback"]:
                 raise ValueError("County road profile requires mapped asset writeback")
-        task = post("/api/v1/tasks", json.dumps({
-            "commandId": str(uuid4()), "taskId": task_id, "type": "inspection", "serviceId": service,
-            "profileId": profile_id, "assetId": asset_id, "assignee": actor,
-            "title": title,
-        }).encode(), admin)["task"]
+        assignment = {"type": "inspection", "serviceId": service, "profileId": profile_id,
+                      "assetId": asset_id, "assignee": actor}
+        if county_parcel:
+            worker = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+            fixture.update(parcel["seed_prior"](post, admin, worker, assignment))
+            assignment["dueAt"] = fixture["scheduledDueAt"]
+        task = post("/api/v1/tasks", json.dumps(dict(assignment, commandId=str(uuid4()), taskId=task_id,
+                                                     title=title)).encode(), admin)["task"]
         if task["taskId"] != task_id or task["assignee"] != actor or task["serviceId"] != service:
             raise ValueError("Assigned inspection did not match")
         print(json.dumps({"taskId": task_id, "serviceId": service, "assignee": actor,
@@ -151,9 +160,11 @@ if __name__ == "__main__":
     group.add_argument("--inspection", action="store_true")
     group.add_argument("--county-sign", action="store_true")
     group.add_argument("--county-road", action="store_true")
+    group.add_argument("--county-parcel", action="store_true")
     options = args.parse_args()
     try:
-        main(options.directory, options.inspection or options.county_sign or options.county_road,
-             options.county_service or options.county_sign or options.county_road, options.county_sign, options.county_road)
+        county = options.county_sign or options.county_road or options.county_parcel
+        main(options.directory, options.inspection or county, options.county_service or county,
+             options.county_sign, options.county_road, options.county_parcel)
     except (OSError, ValueError, KeyError) as error:
         raise SystemExit(f"Assignment fixture setup failed ({type(error).__name__})") from None

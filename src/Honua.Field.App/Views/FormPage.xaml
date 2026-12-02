@@ -160,8 +160,8 @@
         </ResourceDictionary>
     </ContentPage.Resources>
 
-    <Grid Style="{StaticResource FieldFormColumn}" RowDefinitions="*,Auto" SafeAreaEdges="All">
-        <ScrollView AutomationId="field_form_fields">
+    <Grid RowDefinitions="*,Auto" SafeAreaEdges="All">
+        <ScrollView AutomationId="field_form_fields" Style="{StaticResource FieldFormColumn}">
             <VerticalStackLayout Padding="16" Spacing="14">
 
                 <!-- Scalar fields -->
@@ -198,7 +198,7 @@
             </VerticalStackLayout>
         </ScrollView>
 
-        <VerticalStackLayout Grid.Row="1" Padding="16,4,16,8" Spacing="4">
+        <VerticalStackLayout Grid.Row="1" Style="{StaticResource FieldFormColumn}" Padding="16,4,16,8" Spacing="4">
             <Label Text="{Binding ErrorSummary}" TextColor="Red">
                 <Label.Triggers>
                     <DataTrigger TargetType="Label" Binding="{Binding CanSubmit}" Value="True">

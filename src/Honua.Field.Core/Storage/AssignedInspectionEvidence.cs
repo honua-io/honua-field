@@ -122,8 +122,13 @@ public sealed partial class AssignedWorkPilot
             }
 
             using var http = AuthorizedClient(owner);
-            return await new FormPackageClient(http).DownloadPublishedAsync(form.FormId, path, token, form.Version)
+            var package = await new FormPackageClient(http).DownloadPublishedAsync(form.FormId, path, token, form.Version)
                 .ConfigureAwait(false);
+            if (!package.OfflineEnabled)
+            {
+                throw new InvalidOperationException("The assigned form does not permit offline capture or queued submissions.");
+            }
+            return package;
         }, ct, owner);
 
     internal Task QueueOwnedInspectionAsync(AuthSession owner, Guid taskId, WorkTaskCompletionRequest request,

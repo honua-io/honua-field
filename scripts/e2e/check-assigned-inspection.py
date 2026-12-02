@@ -271,6 +271,9 @@ def run(state, serial, report):
         # The refresh also initiates replay when Android's background signal is delayed.
         refresh()
         proxy.wait(proxy.accepted, "server acceptance")
+        refresh()
+        control(device, identifier="AssignedSyncError", scroll=True, toward_top=True)
+        control(device, label=task_id + ": Pending", identifier=command_id, scroll=True)
         device.shell("am", "force-stop", PACKAGE)
         proxy.replay.set()
         stage("waiting for the cold replay of the identical completion")

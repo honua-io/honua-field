@@ -13,6 +13,60 @@ namespace Honua.Field.Core.Tests.Storage;
 
 public sealed partial class AssignedWorkPilotTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Only_forms_permitting_offline_capture_can_be_prepared_for_the_assigned_queue(bool offlineEnabled)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var task = new WorkTask
+            {
+                TaskId = Guid.NewGuid(), ServiceId = "assets", Assignee = "canonical-worker", AssetId = "hydrant-123",
+                Type = "inspection", Status = "in_progress", Version = 2, Title = "Inspect hydrant",
+                Form = new WorkTaskFormReference { FormId = "safety", Version = 2 }
+            };
+            var sessions = new AuthSessionStore();
+            var manager = new AuthSessionManager(sessions, new MemoryPersistence());
+            var records = await MobileRecordStore.OpenEncryptedAsync(Path.Combine(directory.FullName, "field.db"), "pilot-test-key");
+            HttpResponseMessage Serve(HttpRequestMessage request)
+            {
+                if (IsIdentity(request))
+                    return Identity("worker");
+                if (request.RequestUri!.AbsolutePath == "/api/v1/forms/safety")
+                    return Ok(new
+                    {
+                        formId = "safety", version = 2, status = "published",
+                        package = new { formId = "safety", schemaVersion = "honua.form-package.v1",
+                            offlinePolicy = new { enabled = offlineEnabled }, fields = new[] { new { fieldId = "name", type = "text" } } }
+                    });
+                return Ok(new WorkTaskPage { Items = [task] });
+            }
+            var pilot = new AssignedWorkPilot(sessions, manager, _ => Task.FromResult(records),
+                () => new HttpClient(new TaskHandler(request => Task.FromResult(Serve(request)))),
+                new Uri("https://tasks.test"), "assets") { MediaDirectory = Path.Combine(directory.FullName, "media") };
+            await manager.SignInAsync(Session("worker"));
+            await pilot.SynchronizeAsync(online: true);
+            var owner = sessions.Current!;
+            if (offlineEnabled)
+            {
+                Assert.Equal(2, (await pilot.PrepareInspectionAsync(owner, task, online: true)).Version);
+                Assert.Equal(2, (await pilot.PrepareInspectionAsync(owner, task, online: false)).Version);
+            }
+            else
+            {
+                var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => pilot.PrepareInspectionAsync(owner, task, online: true));
+                Assert.Contains("does not permit offline capture", failure.Message);
+                await Assert.ThrowsAsync<InvalidOperationException>(() => pilot.PrepareInspectionAsync(owner, task, online: false));
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Reopened_assigned_inspection_replays_same_staged_photo_after_lost_completion_receipt()
     {

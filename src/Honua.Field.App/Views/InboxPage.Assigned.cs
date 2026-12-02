@@ -53,11 +53,17 @@ public partial class InboxPage
                 ReloadAssigned(true);
                 return Task.CompletedTask;
             });
+            string? syncError = null;
             if (synchronize)
-                await _pilot.SynchronizeAsync(IsConnected, load.Token);
+            {
+                try { await _pilot.SynchronizeAsync(IsConnected, load.Token); }
+                catch (Exception ex) when (!load.IsCancellationRequested) { syncError = ex.Message; }
+            }
             var snapshot = await _pilot.ReadAsync(owner!.UserId, load.Token);
             if (load.IsCancellationRequested || !ReferenceEquals(owner, _sessions.Current))
                 return;
+            if (syncError is not null)
+                AssignedRows.Add(new Label { Text = syncError, AutomationId = "AssignedSyncError" });
             foreach (var task in snapshot.Tasks)
                 ShowAssignedTask(owner, task, snapshot);
             if (snapshot.Tasks.Count == 0)

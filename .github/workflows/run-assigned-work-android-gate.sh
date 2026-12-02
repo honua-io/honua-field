@@ -95,7 +95,12 @@ base=https://127.0.0.1:5191/api/v1/admin/forms
 "${api[@]}" -F "file=@$state/inspection.xlsx" "$base/import?serviceId=field_inspections&layerId=68950" > "$state/draft.json"
 version=$(jq -er '.version | select(type == "number" and . > 0)' "$state/draft.json")
 printf "%s\n" publishing-assigned-work-form >> "$RUNNER_TEMP/assigned-work-stage.txt"
-"${api[@]}" -X POST "$base/field_runtime_inspection/versions/$version/publish" > /dev/null
+draft_url="$base/field_runtime_inspection/versions/$version"
+printf 'If-Match: %s\n' "$(jq -er '.etag' "$state/draft.json")" > "$state/etag-header"
+jq -e '.package | .offlinePolicy.enabled = true' "$state/draft.json" > "$state/package.json"
+"${api[@]}" -H @"$state/etag-header" -H 'Content-Type: application/json' -X PUT \
+    --data-binary @"$state/package.json" "$draft_url" > /dev/null
+"${api[@]}" -X POST "$draft_url/publish" | jq -e '.package.offlinePolicy.enabled == true' >/dev/null
 printf "%s\n" seeding-assigned-work-task >> "$RUNNER_TEMP/assigned-work-stage.txt"
 python3 scripts/e2e/fixtures/seed-assigned-work.py "$state" > "$state/task.json"
 

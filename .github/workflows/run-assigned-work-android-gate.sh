@@ -84,15 +84,16 @@ sed -n '/^CREATE OR REPLACE FUNCTION honua\.seed_metadata_v2_compat_snapshot()/,
 service=field_inspections
 layer=68950
 scope=()
-if [[ ${COUNTY_SIGN:-false} == true ]]; then
+if [[ ${COUNTY_SIGN:-false} == true || ${COUNTY_ROAD:-false} == true ]]; then
     service=field_county_inspections
     layer=69101
+    if [[ ${COUNTY_ROAD:-false} == true ]]; then layer=69106; fi
     scope+=(--county-service)
     "${db[@]}" -1 -v "county_assets=$(cat scripts/e2e/county/assets.json)" -f - < scripts/e2e/county/seed.sql >/dev/null
 fi
 "${db[@]}" -1 -f - < scripts/e2e/fixtures/activate-field-runtime-metadata.sql >/dev/null
-if [[ ${COUNTY_SIGN:-false} == true ]]; then
-    "${db[@]}" -1 -f - < scripts/e2e/fixtures/county-sign-inspection.sql >/dev/null
+if [[ ${COUNTY_SIGN:-false} == true || ${COUNTY_ROAD:-false} == true ]]; then
+    "${db[@]}" -1 -v county_layer="$layer" -f - < scripts/e2e/fixtures/county-assigned-inspection.sql >/dev/null
 fi
 printf "%s\n" restarting-with-seed >> "$RUNNER_TEMP/assigned-work-stage.txt"
 kill "$server_pid"
@@ -174,7 +175,7 @@ run_native_inspection() {
     python3 scripts/e2e/check-assigned-inspection.py --state "$state" --serial "$serial" \
         --task "$task_file" --photo-source "$source" --report "$state/native-report.json" --diagnostics-dir "$RUNNER_TEMP"
     verify_inspection "$state/native-report.json" 4
-    if [[ $fixture == --county-sign ]]; then
+    if [[ $fixture == --county-sign || $fixture == --county-road ]]; then
         local observed
         observed=$("${db[@]}" -At -v task_id="$task_id" \
             -v asset_id="$(jq -er .assetId "$task_file")" -v profile_id="$(jq -er .profileId "$task_file")" <<'SQL'
@@ -188,6 +189,11 @@ SQL
        --arg apk "$(jq -er .apkSha256 "$state/report.json")" \
        '. + {serverRevision: $server, inspectionRows: $count, apkSha256: $apk}' "$state/native-report.json" > "$receipt"
 }
+
+if [[ ${COUNTY_ROAD:-false} == true ]]; then
+    run_native_inspection camera "$state/camera-task.json" "$RUNNER_TEMP/assigned-work-native-camera-inspection.json" --county-road
+    exit 0
+fi
 
 if [[ ${COUNTY_SIGN:-false} == true ]]; then
     run_native_inspection camera "$state/camera-task.json" "$RUNNER_TEMP/assigned-work-native-camera-inspection.json" --county-sign

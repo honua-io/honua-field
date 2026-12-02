@@ -5,7 +5,9 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 from pathlib import Path
+from runpy import run_path
 import ssl
 import time
 from urllib.parse import urlencode
@@ -26,8 +28,6 @@ def county_signs(post):
 
 
 def read_county_signs(layer, features):
-    from runpy import run_path
-
     verifier = run_path(str(Path(__file__).resolve().parents[1] / "county/verify.py"))
     verifier["check_features"](layer, features)
     return {asset["asset_code"]: {"assetId": str(asset["objectid"]), "name": asset["name"],
@@ -35,12 +35,12 @@ def read_county_signs(layer, features):
             for asset in layer["assets"]}
 
 
-def main(directory, inspection, county_service, county_sign):
+def main(directory, inspection, county_service, county_sign, county_road):
     base = "https://127.0.0.1:5191"
     username = "pilot-crew-a"
     service_name = "field_county_inspections" if county_service else "field_inspections"
     service = "svc-field-county-inspections-feature" if county_service else "svc-field-inspections-feature"
-    layer_id = 69101 if county_service else 68950
+    layer_id = 69106 if county_road else 69101 if county_service else 68950
     now = int(time.time())
     header = segment(b'{"alg":"HS256","typ":"JWT"}')
     claims = segment(json.dumps({
@@ -68,7 +68,20 @@ def main(directory, inspection, county_service, county_sign):
             actor = json.load(response)["actorId"]
         admin = {"X-API-Key": (directory / "admin").read_text().strip()}
         fixture = {}
-        if county_sign:
+        fields = {"assetId": "objectid"}
+        title = "Assigned inspection host fixture"
+        if county_road:
+            road = run_path(str(Path(__file__).resolve().parents[1] / "county/road_inspection.py"))
+            roads = road["read_roads"](lambda route: post(route, None, {}))
+            road["check_seed"](roads)
+            asset_id = str(road["TARGET_ID"])
+            code = roads[asset_id]["attributes"]["asset_code"]
+            title = "Inspect " + code
+            fields.update(condition="condition", lastInspected="last_inspected")
+            fixture = {"fixtureRevision": os.environ["GITHUB_SHA"], "layerId": layer_id,
+                       "roadCode": code, "roadsBefore": roads}
+        elif county_sign:
+            title = "Inspect COUNTY-SIGN-001"
             signs = county_signs(post)
             asset_id = signs["COUNTY-SIGN-001"]["assetId"]
             fixture = {"fixtureRevision": "98411a25f8a6726bdb5400922d8d5878559c6f4d", "layerId": layer_id, "signCode": "COUNTY-SIGN-001", "signs": signs}
@@ -91,16 +104,20 @@ def main(directory, inspection, county_service, county_sign):
         else:
             profile = post("/api/v1/assets/profiles", json.dumps({
                 "commandId": str(uuid4()), "serviceId": service, "layerId": layer_id,
-                "name": "Assigned work host fixture", "fields": {"assetId": "objectid"},
+                "name": "Assigned work host fixture", "fields": fields,
                 "conditionLabels": ["Excellent", "Good", "Fair", "Poor", "Failed"],
                 "inspectionFormId": "field_runtime_inspection", "serviceFormId": "field_runtime_inspection",
                 "state": "active",
             }).encode(), admin)["profile"]
             profile_id = profile["profileId"]
+        if county_road:
+            described = post(f"/api/v1/assets/profiles/{profile_id}", None, admin)
+            if not described["completionCapabilities"]["mappedAssetWriteback"]:
+                raise ValueError("County road profile requires mapped asset writeback")
         task = post("/api/v1/tasks", json.dumps({
             "commandId": str(uuid4()), "taskId": task_id, "type": "inspection", "serviceId": service,
             "profileId": profile_id, "assetId": asset_id, "assignee": actor,
-            "title": "Inspect COUNTY-SIGN-001" if county_sign else "Assigned inspection host fixture",
+            "title": title,
         }).encode(), admin)["task"]
         if task["taskId"] != task_id or task["assignee"] != actor or task["serviceId"] != service:
             raise ValueError("Assigned inspection did not match")
@@ -133,9 +150,10 @@ if __name__ == "__main__":
     group.add_argument("--county-service", action="store_true")
     group.add_argument("--inspection", action="store_true")
     group.add_argument("--county-sign", action="store_true")
+    group.add_argument("--county-road", action="store_true")
     options = args.parse_args()
     try:
-        main(options.directory, options.inspection or options.county_sign,
-             options.county_service or options.county_sign, options.county_sign)
+        main(options.directory, options.inspection or options.county_sign or options.county_road,
+             options.county_service or options.county_sign or options.county_road, options.county_sign, options.county_road)
     except (OSError, ValueError, KeyError) as error:
         raise SystemExit(f"Assignment fixture setup failed ({type(error).__name__})") from None

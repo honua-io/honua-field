@@ -24,6 +24,11 @@ on:
         type: boolean
         default: false
 
+      county_road:
+        description: Record a road condition and verify both public road segments
+        type: boolean
+        default: false
+
 permissions:
   actions: read
   contents: read
@@ -34,6 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
+      COUNTY_ROAD: ${{ inputs.county_road || false }}
       COUNTY_SIGN: ${{ inputs.county_sign || false }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -41,9 +47,11 @@ jobs:
           persist-credentials: false
       - name: Check the optional installed smoke harness
         run: |
+          if [[ $COUNTY_ROAD == true && $COUNTY_SIGN == true ]]; then exit 1; fi
           python3 -m py_compile scripts/e2e/run-assigned-work-android.py scripts/e2e/check-assigned-inspection.py
           python3 scripts/e2e/test-check-assigned-inspection.py
           python3 scripts/e2e/fixtures/test_county_signs.py
+          python3 scripts/e2e/county/test_road_inspection.py
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
@@ -92,9 +100,10 @@ jobs:
           trap 'mv "$original" "$settings"' EXIT
           service=svc-field-inspections-feature
           layer=68950
-          if [[ $COUNTY_SIGN == true ]]; then
+          if [[ $COUNTY_SIGN == true || $COUNTY_ROAD == true ]]; then
             service=svc-field-county-inspections-feature
             layer=69101
+            if [[ $COUNTY_ROAD == true ]]; then layer=69106; fi
           fi
           jq --arg service "$service" --argjson layer "$layer" '.server |= (.baseUrl = "https://127.0.0.1:5191/deployment/"
             | .serviceId = $service
@@ -178,7 +187,7 @@ jobs:
             ${{ runner.temp }}/assigned-work-native-camera-inspection.json
           if-no-files-found: warn
       - name: Upload host inspection and asset request receipts
-        if: success() && !inputs.county_sign
+        if: success() && !inputs.county_sign && !inputs.county_road
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: honua-field-assigned-work-host-receipts

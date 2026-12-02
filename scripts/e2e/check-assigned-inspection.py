@@ -201,6 +201,13 @@ def public_readback(state, task, command, receipt, marker, captured):
             "Public task history did not contain exactly one completion for this command")
     require(command["answers"]["name"] == marker, "Offline form answer did not reach the completion")
     require(command["condition"] == 4, "Worker-selected asset condition differs")
+    road_evidence = {}
+    if "roadCode" in task:
+        road = runpy.run_path(str(HERE / "county/road_inspection.py"))
+        after = road["read_roads"](lambda route: json.loads(get(route, {})))
+        require(task["serviceId"] == stored["serviceId"], "Unexpected county assignment service")
+        road["check_writeback"](task["roadsBefore"], after, stored["assetId"], command["condition"], command["observedAt"])
+        road_evidence = {"roadsAfter": after, "observedAt": command["observedAt"]}
     if "signCode" in task:
         seed = runpy.run_path(str(HERE / "fixtures/seed-assigned-work.py"))
         actual = seed["county_signs"](lambda route, data, headers: json.loads(get(route, headers)))
@@ -209,7 +216,7 @@ def public_readback(state, task, command, receipt, marker, captured):
     [attachment] = command["attachments"]
     photo = get(route + "/attachments/" + str(UUID(attachment)))
     require(photo == captured and len(photo) > 0, "Public attachment differs from the captured photo")
-    return {**task, "commandId": command["commandId"], "inspectionId": str(UUID(receipt["inspectionId"])),
+    return {**task, **road_evidence, "commandId": command["commandId"], "inspectionId": str(UUID(receipt["inspectionId"])),
             "condition": command["condition"], "attachmentId": attachment, "photoSha256": hashlib.sha256(photo).hexdigest(),
             "photoBytes": len(photo), "inspectionName": marker, "firstOutcome": "accepted",
             "coldReplayOutcome": receipt["outcome"]}

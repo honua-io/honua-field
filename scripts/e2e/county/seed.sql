@@ -22,9 +22,12 @@ INSERT INTO honua.service_layers (service_name, layer_id, layer_order)
 SELECT 'field_county', id, (row_number() OVER (ORDER BY id) - 1)::integer FROM county_layers;
 
 INSERT INTO honua.layer_fields (layer_id, field_name, field_type, field_order, nullable)
-SELECT id, f.name, f.type, f.position, false
+SELECT id, f.name, CASE WHEN id = 69106 AND f.name = 'condition' THEN 'Integer' ELSE f.type END, f.position, false
 FROM county_layers CROSS JOIN (VALUES ('objectid','Integer',0), ('asset_code','String',1),
     ('name','String',2), ('condition','String',3), ('shape','Geometry',4)) AS f(name,type,position);
+
+INSERT INTO honua.layer_fields (layer_id, field_name, field_type, field_order, nullable)
+VALUES (69106, 'last_inspected', 'DateTime', 5, false);
 
 INSERT INTO features (layer_id, objectid, geometry, attributes)
 SELECT id, (asset->>'objectid')::bigint, ST_SetSRID(ST_GeomFromGeoJSON(asset->'geometry'),4326),

@@ -67,7 +67,7 @@ start_server() {
     Oidc__TokenValidation__ValidIssuers__0=https://fixture.invalid \
     Oidc__TokenValidation__ValidAudiences__0=honua-fixture \
     Licensing__DevGrantEdition=Pro Geocoding__Enabled=false \
-        exec ./Honua.Server
+        exec env "$@" ./Honua.Server
     ) > "$state/server.log" 2>&1 &
     server_pid=$!
     wait_for server_ready

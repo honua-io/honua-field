@@ -2,18 +2,25 @@
 # Run on a disposable Android CI host with emulator-5554 booted.
 set -euo pipefail
 umask 077
+receipts="$RUNNER_TEMP/two-client-replica"
+mkdir -p "$receipts"
+jq -n --arg field "$(git rev-parse HEAD)" --arg sdk "$(git -C sdk-candidate rev-parse HEAD)" \
+    --arg server "$(git -C server-candidate rev-parse HEAD)" --arg version "$SDK_CANDIDATE" \
+    '{field:$field,sdk:$sdk,server:$server,sdkVersion:$version}' > "$receipts/provenance.json"
+
 source scripts/e2e/fixtures/android-oidc-server.sh
-start_server
+offline_sync='Capabilities__Experimental__sync.offline__Enabled=true'
+start_server "$offline_sync"
 db=(docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d honua)
 "${db[@]}" < scripts/e2e/fixtures/field-runtime-inspection.sql >/dev/null
 bash scripts/e2e/seed-feature-sync.sh server-candidate "$container" postgres honua >/dev/null
 kill "$server_pid"
 wait "$server_pid" || true
 server_pid=
-start_server
+start_server "$offline_sync"
 
 # Verify both ordinary workers can register a replica for the selected site before booting device B.
-PYTHONPATH=scripts/e2e python3 - "$state" <<'PY'
+PYTHONPATH=scripts/e2e python3 - "$state" "$receipts" <<'PY'
 from pathlib import Path
 import json
 import runpy
@@ -33,6 +40,9 @@ for user in ("worker-a", "worker-b"):
     profiles.append(profile)
 for identity in ("actorId", "personalActorId"):
     assert profiles[0][identity] != profiles[1][identity]
+(Path(sys.argv[2]) / "worker-preflight.json").write_text(json.dumps({
+    "workers": [p["actorId"] for p in profiles], "scopedReplicaCreateReadUnregister": True,
+}, indent=2) + "\n")
 PY
 bash scripts/e2e/assigned-work-input/build.sh "$state/input"
 
@@ -62,11 +72,6 @@ done
 adb -s emulator-5556 shell input keyevent 82
 for serial in emulator-5554 emulator-5556; do trust_fixture_ca "$serial"; done
 
-receipts="$RUNNER_TEMP/two-client-replica"
-mkdir -p "$receipts"
-jq -n --arg field "$(git rev-parse HEAD)" --arg sdk "$(git -C sdk-candidate rev-parse HEAD)" \
-    --arg server "$(git -C server-candidate rev-parse HEAD)" --arg version "$SDK_CANDIDATE" \
-    '{field:$field,sdk:$sdk,server:$server,sdkVersion:$version}' > "$receipts/provenance.json"
 python3 scripts/e2e/check-two-client-replicas.py "$RUNNER_TEMP/replica.apk" emulator-5554 emulator-5556 \
     --port 5191 --ca "$state/tls.crt" --input-apk "$state/input/input.apk" \
     --worker-a-credentials "$state/worker-a.json" --worker-b-credentials "$state/worker-b.json" \

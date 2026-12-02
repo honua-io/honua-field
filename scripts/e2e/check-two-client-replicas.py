@@ -9,6 +9,7 @@ import re
 import runpy
 import ssl
 import subprocess
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 import uuid
@@ -29,8 +30,11 @@ class Fixture:
 
     def call(self, route, headers, body=None):
         request = Request(self.url + route, data=body, headers=headers)
-        with urlopen(request, context=self.tls, timeout=20) as response:
-            return json.load(response)
+        try:
+            with urlopen(request, context=self.tls, timeout=20) as response:
+                return json.load(response)
+        except HTTPError as error:
+            raise RuntimeError(f"{request.get_method()} {route.partition('?')[0]} returned HTTP {error.code}") from error
 
     def sign_in(self, credentials):
         fields = urlencode({**credentials, "client": "requestip", "f": "json"}).encode()
@@ -70,6 +74,18 @@ def verify_replica_access(fixture, headers):
         cleanup = urlencode({"f": "json", "replicaID": replica}).encode()
         released = fixture.call(route + "/unRegisterReplica", headers, cleanup)
         check(released.get("success") is True, "Could not unregister worker preflight replica")
+
+
+def verify_replica_ownership(fixture, sessions, baselines):
+    route = f"/rest/services/{SERVICE}/FeatureServer/replicas?f=json"
+    replicas = [uuid.UUID(baseline["replica"]) for baseline in baselines]
+    ownership = []
+    for (headers, profile), expected in zip(sessions, replicas, strict=True):
+        registered = {uuid.UUID(row["replicaID"]) for row in fixture.call(route, headers)}
+        check(registered.intersection(replicas) == {expected},
+              "Worker's registered replicas do not match their installed client")
+        ownership.append({"actorId": profile["actorId"], "replica": str(expected)})
+    return ownership
 
 
 def value(device, control, expected=None):
@@ -197,6 +213,7 @@ def run(args, report):
             baselines.append(open_record(device, "Ready", initial))
         check(baselines[0]["replica"] != baselines[1]["replica"] and baselines[0]["generation"] == baselines[1]["generation"],
               f"Expected distinct replicas at the same generation: {baselines}")
+        report["replicaOwnership"] = verify_replica_ownership(fixture, sessions, baselines)
         print("Two independent replicas opened at the same generation", flush=True)
         report["offlineRadios"] = [route(device, ports, False) for device in devices]
         for i, device in enumerate(devices):
@@ -227,7 +244,6 @@ def run(args, report):
         report["operator"] = adjudicate(fixture, operator, baselines[1]["replica"], held, names)
         report["independentResolvedRead"] = read_site(fixture, workers[0])
         check(report["independentResolvedRead"] == names[1], "Ordinary query did not return the adjudicated value")
-        report["passed"] = True
     finally:
         for device in owned:
             for port in ports:
@@ -253,6 +269,7 @@ def main():
     args.artifacts.mkdir(parents=True, exist_ok=True)
     try:
         run(args, report)
+        report["passed"] = True
     except Exception as error:
         report["error"] = str(error)
         raise

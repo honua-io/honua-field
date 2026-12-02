@@ -6,12 +6,7 @@ on:
     paths:
       - '.github/workflows/two-worker-replica.yml'
       - '.github/workflows/run-two-client-replica-gate.sh'
-      - 'scripts/e2e/check-two-client-replicas.py'
-      - 'scripts/e2e/check-download-scope.py'
-      - 'scripts/e2e/run-assigned-work-android.py'
-      - 'scripts/e2e/assigned-work-input/**'
-      - 'scripts/e2e/fixtures/**'
-      - 'scripts/e2e/seed-feature-sync.sh'
+      - 'scripts/e2e/**'
       - 'src/**/Replica*'
       - 'src/**/SdkReplicaSiteTransport.cs'
       - 'src/**/SyncPage*'

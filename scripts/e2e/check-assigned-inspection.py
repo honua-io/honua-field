@@ -205,7 +205,8 @@ def run(state, serial, report):
             reversed_port = False
 
     def inbox():
-        device.tap("Inbox", kind="FrameLayout")
+        device.tap("More", kind="FrameLayout")
+        device.tap("Inbox")
 
     def refresh():
         control(device, identifier="AssignedRefresh", tap=True, scroll=True, toward_top=True)

@@ -1,0 +1,104 @@
+name: Two-worker replica conflict
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/two-worker-replica.yml'
+      - '.github/workflows/run-two-client-replica-gate.sh'
+      - 'scripts/e2e/**'
+      - 'src/Honua.Field.App/MauiProgram.cs'
+      - 'src/Honua.Field.App/Views/LoginPage*'
+      - 'src/Honua.Field.App/Honua.Field.App.csproj'
+      - 'src/Honua.Field.Core/Honua.Field.Core.csproj'
+      - 'src/Honua.Field.Core/Enterprise/AuthHeaderHandler.cs'
+      - 'src/Honua.Field.Core/Enterprise/OrdinaryReplayRequest.cs'
+      - 'src/**/Replica*'
+      - 'src/**/SdkReplicaSiteTransport.cs'
+      - 'src/**/SyncPage*'
+      - 'Directory.*'
+      - 'global.json'
+      - 'NuGet.config'
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  two-clients:
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    env:
+      SDK_VERSION: 6.3.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify worker failure handling
+        run: python3 scripts/e2e/test-two-client-replicas.py
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: honua-io/honua-server
+          ref: a72a6f88fd2f6ba814d695a1fb0a2ae4d3162f26
+          path: server-candidate
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build the signed Android worker
+        run: |
+          project=src/Honua.Field.App/Honua.Field.App.csproj
+          dotnet workload install maui-android
+          opts=(-p:FieldReplicaSdkVersion="$SDK_VERSION" -p:RestoreLockedMode=false -p:RuntimeIdentifier=android-x64)
+          dotnet build "$project" -f net11.0-android -t:InstallAndroidDependencies \
+            -p:AcceptAndroidSDKLicenses=True "${opts[@]}"
+          dotnet build "$project" -f net11.0-android -c Debug -t:SignAndroidPackage \
+            -p:EmbedAssembliesIntoApk=true -p:AndroidUseSharedRuntime=false \
+            -p:AndroidPackageFormats=apk -p:AndroidKeyStore=false "${opts[@]}"
+          mapfile -t apk < <(find src/Honua.Field.App/bin/Debug/net11.0-android -name '*-Signed.apk')
+          test "${#apk[@]}" -eq 1
+          cp "${apk[0]}" "$RUNNER_TEMP/replica.apk"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/server-dotnet
+        with:
+          global-json-file: server-candidate/global.json
+      - name: Build the pinned server
+        working-directory: server-candidate
+        env:
+          NuGetPackageSourceCredentials_github-honua: Username=${{ github.actor }};Password=${{ github.token }}
+        run: |
+          "$RUNNER_TEMP/server-dotnet/dotnet" publish src/Honua.Server/Honua.Server.csproj \
+            --runtime linux-x64 --self-contained true --configuration Debug \
+            -p:PublishAot=false -p:PublishTrimmed=false -p:PublishSingleFile=false \
+            --output "$RUNNER_TEMP/assigned-work-server"
+      - name: Enable emulator acceleration
+        run: sudo chmod a+rw /dev/kvm
+      - name: Install and exercise two independent workers
+        uses: reactivecircus/android-emulator-runner@1dcd0090116d15e7c562f8db72807de5e036a4ed # v2.34.0
+        env:
+          POSTGIS_IMAGE: postgis/postgis:18-3.6@sha256:4a43e3c3e5d55b9208240fc71db543b79c638766280c625a425bd0a2390989c4
+        with:
+          emulator-build: 16970787
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          cores: 2
+          ram-size: 1536M
+          disable-animations: true
+          disable-spellchecker: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics -camera-back none
+          script: bash .github/workflows/run-two-client-replica-gate.sh
+      - name: Upload the installed application receipts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: two-worker-replica
+          path: ${{ runner.temp }}/two-client-replica
+          if-no-files-found: warn

@@ -343,7 +343,7 @@ public sealed class SyncCenterViewModel : ObservableObject
             RebuildState();
             var pulledTotal = merge.NewRecords.Count + merge.Conflicts.Count + merge.Unchanged.Count;
             await RecordAuditBestEffortAsync(
-                (sink, userId) => sink.SyncPulledAsync(userId, pulledTotal, cancellationToken),
+                (sink, userId) => sink.SyncPulledAsync(userId, pulledTotal, CancellationToken.None),
                 "sync pull");
             _logger.LogInformation(
                 "Completed feature pull for form {FormId}: new={NewCount} conflicts={ConflictCount} unchanged={UnchangedCount}.",
@@ -453,7 +453,7 @@ public sealed class SyncCenterViewModel : ObservableObject
             if (synced > 0)
             {
                 await RecordAuditBestEffortAsync(
-                    (sink, userId) => sink.SyncPushedAsync(userId, synced, cancellationToken),
+                    (sink, userId) => sink.SyncPushedAsync(userId, synced, CancellationToken.None),
                     "sync push");
             }
         }
@@ -518,6 +518,7 @@ public sealed class SyncCenterViewModel : ObservableObject
                 entry.MarkUploading();
             }
 
+            string? auditedDeleteDetail = null;
             try
             {
                 var result = await _uploader(entry, cancellationToken);
@@ -530,10 +531,7 @@ public sealed class SyncCenterViewModel : ObservableObject
                     synced++;
                     if (entry.Record.Status == RecordStatus.Deleted)
                     {
-                        var detail = entry.RemoteId is null ? "local-delete" : $"remoteId={entry.RemoteId}";
-                        await RecordAuditBestEffortAsync(
-                            (sink, userId) => sink.RecordDeletedAsync(userId, entry.Record.RecordId, detail, cancellationToken),
-                            "record deletion");
+                        auditedDeleteDetail = entry.RemoteId is null ? "local-delete" : $"remoteId={entry.RemoteId}";
                     }
                 }
             }
@@ -552,6 +550,13 @@ public sealed class SyncCenterViewModel : ObservableObject
             if (!entry.RequiresServerVerification)
             {
                 await PersistAsync(entry);
+            }
+
+            if (auditedDeleteDetail is not null)
+            {
+                await RecordAuditBestEffortAsync(
+                    (sink, userId) => sink.RecordDeletedAsync(userId, entry.Record.RecordId, auditedDeleteDetail, CancellationToken.None),
+                    "record deletion");
             }
         }
 

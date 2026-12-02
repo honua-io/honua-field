@@ -19,7 +19,7 @@ public sealed class SdkReplicaSiteTransport(Func<HttpClient> openHttp, GeoServic
     {
         using var http = openHttp();
         var replicas = new ReplicaSyncClient(http);
-        if (previous is { SiteName: not null, ObjectIdField: not null })
+        if (previous is { ObjectIdField: not null })
             return await RefreshAsync(replicas, previous, ct).ConfigureAwait(false);
 
         var features = new HonuaFeatureServerClient(http,
@@ -69,8 +69,7 @@ public sealed class SdkReplicaSiteTransport(Func<HttpClient> openHttp, GeoServic
             }
             generation = page.ServerGen;
             if (!page.ExceededTransferLimit)
-                return new(edit.ReplicaId, generation, name ?? throw new InvalidOperationException(
-                    "The selected site no longer exists in this replica."), edit.ObjectIdField!);
+                return new(edit.ReplicaId, generation, name, edit.ObjectIdField!);
         }
     }
 

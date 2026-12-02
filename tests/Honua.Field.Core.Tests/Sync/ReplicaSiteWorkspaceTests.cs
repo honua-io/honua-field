@@ -36,16 +36,41 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         Assert.Equal(1, _server.Downloaded);
         await Assert.ThrowsAsync<InvalidOperationException>(() => Open().SaveAsync(result, "Discard receipt"));
         if (held)
-            await Assert.ThrowsAsync<InvalidOperationException>(() => Open().RefreshAppliedAsync(result));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Open().RefreshSiteAsync(result));
         else
         {
             _server.Generation = 9;
-            var fresh = await Open().RefreshAppliedAsync(result);
+            var fresh = await Open().RefreshSiteAsync(result);
             Assert.Equal(9, fresh.Generation);
             Assert.Equal(ReplicaSiteState.Ready, fresh.State);
             Assert.Null(fresh.UploadId);
             Assert.Equal(result.ReplicaId, fresh.ReplicaId);
         }
+    }
+
+    [Fact]
+    public async Task Removed_site_resumes_offline_and_recovers_from_its_acknowledged_generation()
+    {
+        var ready = await Open().OpenSiteAsync(17);
+        var applied = await Open().UploadAsync(await Open().SaveAsync(ready, "Updated"));
+        _server.Generation = 9;
+        _server.SiteName = null;
+        var removed = await Open().RefreshSiteAsync(applied);
+        Assert.Equal(ReplicaSiteState.Removed, removed.State);
+        Assert.Equal(9, removed.Generation);
+        Assert.Null(removed.SiteName);
+        Assert.Equal(removed, await Open().OpenSiteAsync(17));
+        Assert.Equal(2, _server.Downloaded);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Open().SaveAsync(removed, "Stale"));
+
+        _server.Generation = 11;
+        _server.SiteName = "Restored";
+        var restored = await Open().RefreshSiteAsync(removed);
+        Assert.Equal(ReplicaSiteState.Ready, restored.State);
+        Assert.Equal(removed.ReplicaId, restored.ReplicaId);
+        Assert.Equal("Restored", restored.SiteName);
+        Assert.Equal(11, restored.Generation);
+        Assert.Equal(1, _server.Created);
     }
 
     [Fact]
@@ -119,6 +144,7 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
 
     private sealed class Transport : IReplicaSiteTransport
     {
+        public string? SiteName { get; set; } = "Alpha";
         public long Generation { get; set; } = 6;
         public int Created { get; private set; }
         public int Downloaded { get; private set; }
@@ -134,7 +160,7 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
             if (edit is null)
                 Created++;
             Downloaded++;
-            return new(edit?.ReplicaId ?? Guid.NewGuid().ToString(), Generation, "Alpha", "FID");
+            return new(edit?.ReplicaId ?? Guid.NewGuid().ToString(), Generation, SiteName, "FID");
         }
         public Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, CancellationToken ct)
         {

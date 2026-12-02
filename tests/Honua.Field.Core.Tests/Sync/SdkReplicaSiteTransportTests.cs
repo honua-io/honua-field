@@ -37,6 +37,19 @@ public sealed class SdkReplicaSiteTransportTests
         Assert.Equal("held-receipt", await transport.UploadSiteAsync(upload, default));
     }
 
+    [Fact]
+    public async Task A_deleted_site_checkpoints_then_downloads_a_recreated_row_from_the_same_replica()
+    {
+        var connection = new WorkerHandler(41, deleteSite: true);
+        HttpClient OpenHttp() => new(connection, disposeHandler: false) { BaseAddress = new Uri("https://field.example/") };
+        var transport = new SdkReplicaSiteTransport(OpenHttp, new("https://field.example", "water", 9));
+        var edit = new ReplicaSiteEdit(41, "r1", 9, ReplicaSiteState.Downloading, "Pump", ObjectIdField: "FID");
+        Assert.Equal(new ReplicaSiteSnapshot("r1", 12, null, "FID"), await transport.DownloadSiteAsync(41, edit, default));
+        var removed = edit with { SiteName = null, Generation = 12 };
+        Assert.Equal(new ReplicaSiteSnapshot("r1", 13, "Restored", "FID"), await transport.DownloadSiteAsync(41, removed, default));
+        Assert.Equal(new[] { "9", "12" }, connection.RequestedGenerations);
+    }
+
     [Theory]
     [InlineData(6, true)]
     [InlineData(5, false)]
@@ -78,7 +91,7 @@ public sealed class SdkReplicaSiteTransportTests
     }
 
     private sealed class WorkerHandler(long returnedId, long firstGeneration = 9, bool firstPageIncomplete = true,
-        bool malformedSiteName = false, (HttpStatusCode Status, int Code)? uploadError = null) : HttpMessageHandler
+        bool malformedSiteName = false, (HttpStatusCode Status, int Code)? uploadError = null, bool deleteSite = false) : HttpMessageHandler
     {
         public bool Unregistered { get; private set; }
 
@@ -117,7 +130,7 @@ public sealed class SdkReplicaSiteTransportTests
                     if (uploadError is { } error)
                         return new HttpResponseMessage(error.Status) { Content = new StringContent(
                             $$$"""{"error":{"code":{{{error.Code}}},"message":"Upload rejected"}}""", Encoding.UTF8, "application/json") };
-                    json = """{"replicaID":"r1","syncDirection":"upload","editsUploadID":"durable-upload","success":true,"appliedAdds":0,"appliedDeletes":0,"appliedUpdates":0,"conflicts":[{"layerId":9,"objectId":41,"applied":false,"conflictId":"held-receipt"}]}""";
+                    json = """{"replicaID":"r1","syncDirection":"upload","editsUploadID":"durable-upload","success":true,"appliedAdds":0,"appliedDeletes":0,"appliedUpdates":0,"conflicts":[{"editIndex":0,"layerId":9,"objectId":41,"applied":false,"conflictId":"held-receipt"}]}""";
                 }
                 else
                 {
@@ -127,6 +140,8 @@ public sealed class SdkReplicaSiteTransportTests
                     json = generation switch
                     {
                         "6" => $$"""{"serverGen":{{firstGeneration}},"exceededTransferLimit":{{(firstPageIncomplete ? "true" : "false")}}}""",
+                        "9" when deleteSite => """{"serverGen":12,"edits":[{"id":9,"deleteIds":[41]}]}""",
+                        "12" when deleteSite => """{"serverGen":13,"edits":[{"id":9,"addFeatures":[{"attributes":{"FID":41,"site_name":"Restored"}}]}]}""",
                         "9" => """{"serverGen":12,"edits":[{"id":9,"updateFeatures":[{"attributes":{"FID":41,"site_name":"Pump rebuilt"}}]}]}""",
                         _ => throw new InvalidOperationException("Unexpected generation window."),
                     };

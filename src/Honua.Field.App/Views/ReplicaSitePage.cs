@@ -17,7 +17,7 @@ internal sealed class ReplicaSitePage : ContentPage
     private readonly Button _open = new() { AutomationId = "ReplicaOpenButton", Text = "Open site" };
     private readonly Button _save = new() { AutomationId = "ReplicaSaveButton", Text = "Save on device" };
     private readonly Button _upload = new() { AutomationId = "ReplicaUploadButton", Text = "Upload edit" };
-    private readonly Button _refresh = new() { Text = "Download for another edit" };
+    private readonly Button _refresh = new() { Text = "Check for site changes" };
     private readonly Label _status = new() { AutomationId = "ReplicaStatus" };
     private readonly Label _baseline = new() { AutomationId = "ReplicaBaseline" };
     private readonly Label _conflict = new() { AutomationId = "ReplicaConflictId" };
@@ -59,7 +59,7 @@ internal sealed class ReplicaSitePage : ContentPage
         _refresh.Clicked += async (_, _) =>
         {
             if (_edit is { } edit)
-                await RunAsync(ct => _workspace.RefreshAppliedAsync(edit, ct));
+                await RunAsync(ct => _workspace.RefreshSiteAsync(edit, ct));
         };
         Display(null);
     }
@@ -165,6 +165,7 @@ internal sealed class ReplicaSitePage : ContentPage
         _conflict.Text = edit?.ConflictId ?? string.Empty;
         _status.Text = edit?.State switch
         {
+            ReplicaSiteState.Removed => "Site removed on the server.",
             ReplicaSiteState.Held => "Held for operator review",
             ReplicaSiteState.Uploading => "Upload awaiting receipt. Retry to recover it.",
             _ => edit?.State.ToString() ?? string.Empty,
@@ -180,6 +181,6 @@ internal sealed class ReplicaSitePage : ContentPage
         _save.IsEnabled = _name.IsEnabled && !string.IsNullOrWhiteSpace(_name.Text);
         _upload.IsEnabled = active && _edit?.State is ReplicaSiteState.Saved or ReplicaSiteState.Uploading
             && string.Equals(_name.Text, _edit.SiteName, StringComparison.Ordinal);
-        _refresh.IsVisible = active && _edit?.State == ReplicaSiteState.Applied;
+        _refresh.IsVisible = active && _edit?.State is ReplicaSiteState.Applied or ReplicaSiteState.Removed;
     }
 }

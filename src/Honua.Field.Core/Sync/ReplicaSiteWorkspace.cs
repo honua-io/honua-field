@@ -10,7 +10,7 @@ using Microsoft.Data.Sqlite;
 namespace Honua.Field.Core.Sync;
 
 /// <summary>The durable state of a worker's single-site replica update.</summary>
-public enum ReplicaSiteState { Downloading, Ready, Saved, Uploading, Applied, Held }
+public enum ReplicaSiteState { Downloading, Ready, Saved, Uploading, Applied, Held, Removed }
 
 /// <summary>A device copy of one site with its acknowledged generation and upload receipt.</summary>
 public sealed record ReplicaSiteEdit(
@@ -19,7 +19,7 @@ public sealed record ReplicaSiteEdit(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ObjectIdField = null);
 
 /// <summary>The selected site's attributes and acknowledged generation from the same replica response.</summary>
-public sealed record ReplicaSiteSnapshot(string ReplicaId, long Generation, string SiteName, string ObjectIdField);
+public sealed record ReplicaSiteSnapshot(string ReplicaId, long Generation, string? SiteName, string ObjectIdField);
 
 /// <summary>The server definitively rejected this payload before applying it.</summary>
 public sealed class ReplicaSiteRejectedException(string message, Exception? inner = null) : Exception(message, inner);
@@ -87,7 +87,8 @@ public sealed class ReplicaSiteWorkspace(
                 {
                     var snapshot = await transport.DownloadSiteAsync(objectId, edit, ct).ConfigureAwait(false);
                     edit = await WriteAsync(edit, new(objectId, snapshot.ReplicaId, snapshot.Generation,
-                        ReplicaSiteState.Ready, snapshot.SiteName, ObjectIdField: snapshot.ObjectIdField),
+                        snapshot.SiteName is null ? ReplicaSiteState.Removed : ReplicaSiteState.Ready,
+                        snapshot.SiteName, ObjectIdField: snapshot.ObjectIdField),
                         CancellationToken.None).ConfigureAwait(false);
                 }
                 EnsureScope();
@@ -145,12 +146,13 @@ public sealed class ReplicaSiteWorkspace(
         return result;
     }
 
-    /// <summary>Starts another edit only after the server accepted the previous upload.</summary>
-    public async Task<ReplicaSiteEdit> RefreshAppliedAsync(ReplicaSiteEdit edit, CancellationToken ct = default)
+    /// <summary>Downloads subsequent server changes to an applied or removed site.</summary>
+    public async Task<ReplicaSiteEdit> RefreshSiteAsync(ReplicaSiteEdit edit, CancellationToken ct = default)
     {
         EnsureScope();
-        if (edit.State != ReplicaSiteState.Applied || await ReadAsync(edit.ObjectId, ct).ConfigureAwait(false) != edit)
-            throw new InvalidOperationException("Reopen the applied edit before refreshing.");
+        if (edit.State is not (ReplicaSiteState.Applied or ReplicaSiteState.Removed)
+            || await ReadAsync(edit.ObjectId, ct).ConfigureAwait(false) != edit)
+            throw new InvalidOperationException("Reopen the current applied or removed site before refreshing.");
         await WriteAsync(edit, edit with { State = ReplicaSiteState.Downloading,
             UploadId = null, ConflictId = null }, ct).ConfigureAwait(false);
         return await OpenSiteAsync(edit.ObjectId, ct).ConfigureAwait(false);

@@ -16,6 +16,8 @@ on:
       - scripts/e2e/measure-native-capture.py
       - scripts/e2e/test-measure-native-capture.py
       - src/Honua.Field.App/Capture/CaptureTiming.cs
+      - src/Honua.Field.App/App.xaml
+      - src/Honua.Field.App/Views/FormPage.xaml
       - src/Honua.Field.App/Views/FormPage.xaml.cs
 
 permissions:

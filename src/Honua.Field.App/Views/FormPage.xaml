@@ -160,49 +160,58 @@
         </ResourceDictionary>
     </ContentPage.Resources>
 
-    <ScrollView Style="{StaticResource FieldFormColumn}">
-        <VerticalStackLayout Padding="16" Spacing="14">
+    <Grid RowDefinitions="*,Auto" SafeAreaEdges="All">
+        <ScrollView AutomationId="field_form_fields" Style="{StaticResource FieldFormColumn}">
+            <VerticalStackLayout Padding="16" Spacing="14">
 
-            <!-- Scalar fields -->
-            <VerticalStackLayout Spacing="14" IsEnabled="{Binding EditingEnabled}"
-                                 BindableLayout.ItemsSource="{Binding Fields}"
-                                 BindableLayout.ItemTemplateSelector="{StaticResource WidgetSelector}" />
+                <!-- Scalar fields -->
+                <VerticalStackLayout Spacing="14" IsEnabled="{Binding EditingEnabled}"
+                                     BindableLayout.ItemsSource="{Binding Fields}"
+                                     BindableLayout.ItemTemplateSelector="{StaticResource WidgetSelector}" />
 
-            <!-- Repeatable sections -->
-            <VerticalStackLayout Spacing="10" IsEnabled="{Binding EditingEnabled}" BindableLayout.ItemsSource="{Binding RepeatGroups}">
-                <BindableLayout.ItemTemplate>
-                    <DataTemplate>
-                        <VerticalStackLayout Spacing="8">
-                            <Grid ColumnDefinitions="*,Auto">
-                                <Label Text="{Binding Label}" FontAttributes="Bold" VerticalOptions="Center" />
-                                <Button Grid.Column="1" Text="Add" Command="{Binding AddCommand}" />
-                            </Grid>
-                            <VerticalStackLayout Spacing="10" BindableLayout.ItemsSource="{Binding Instances}">
-                                <BindableLayout.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Padding="10">
-                                            <VerticalStackLayout Spacing="10"
-                                                BindableLayout.ItemsSource="{Binding Fields}"
-                                                BindableLayout.ItemTemplateSelector="{StaticResource WidgetSelector}" />
-                                        </Border>
-                                    </DataTemplate>
-                                </BindableLayout.ItemTemplate>
+                <!-- Repeatable sections -->
+                <VerticalStackLayout Spacing="10" IsEnabled="{Binding EditingEnabled}" BindableLayout.ItemsSource="{Binding RepeatGroups}">
+                    <BindableLayout.ItemTemplate>
+                        <DataTemplate>
+                            <VerticalStackLayout Spacing="8">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <Label Text="{Binding Label}" FontAttributes="Bold" VerticalOptions="Center" />
+                                    <Button Grid.Column="1" Text="Add" Command="{Binding AddCommand}" />
+                                </Grid>
+                                <VerticalStackLayout Spacing="10" BindableLayout.ItemsSource="{Binding Instances}">
+                                    <BindableLayout.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Padding="10">
+                                                <VerticalStackLayout Spacing="10"
+                                                    BindableLayout.ItemsSource="{Binding Fields}"
+                                                    BindableLayout.ItemTemplateSelector="{StaticResource WidgetSelector}" />
+                                            </Border>
+                                        </DataTemplate>
+                                    </BindableLayout.ItemTemplate>
+                                </VerticalStackLayout>
                             </VerticalStackLayout>
-                        </VerticalStackLayout>
-                    </DataTemplate>
-                </BindableLayout.ItemTemplate>
+                        </DataTemplate>
+                    </BindableLayout.ItemTemplate>
+                </VerticalStackLayout>
+
+                <Button Text="✨ AI fill from photo" Clicked="OnAiFill" IsEnabled="{Binding EditingEnabled}" HorizontalOptions="Fill" />
             </VerticalStackLayout>
+        </ScrollView>
 
-            <Label Text="{Binding ErrorSummary}" TextColor="Red" />
-
-            <Button Text="✨ AI fill from photo" Clicked="OnAiFill" IsEnabled="{Binding EditingEnabled}" HorizontalOptions="Fill" />
-
-            <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
-                <Button Text="Save draft" IsVisible="{Binding CanSaveDraft}" Command="{Binding SaveDraftCommand}" />
-                <Button Grid.Column="1" Text="Submit" Command="{Binding SubmitCommand}" />
+        <VerticalStackLayout Grid.Row="1" Style="{StaticResource FieldFormColumn}" Padding="16,4,16,8" Spacing="4">
+            <Label Text="{Binding ErrorSummary}" TextColor="Red">
+                <Label.Triggers>
+                    <DataTrigger TargetType="Label" Binding="{Binding CanSubmit}" Value="True">
+                        <Setter Property="IsVisible" Value="False" />
+                    </DataTrigger>
+                </Label.Triggers>
+            </Label>
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="0">
+                <Button Text="Save draft" IsVisible="{Binding CanSaveDraft}" Command="{Binding SaveDraftCommand}"
+                        MinimumHeightRequest="48" Margin="0,0,10,0" />
+                <Button Grid.Column="1" Text="Submit" Command="{Binding SubmitCommand}" MinimumHeightRequest="48" />
             </Grid>
-
         </VerticalStackLayout>
-    </ScrollView>
+    </Grid>
 
 </ContentPage>

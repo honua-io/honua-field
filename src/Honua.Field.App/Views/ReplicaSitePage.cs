@@ -171,6 +171,7 @@ internal sealed class ReplicaSitePage : ContentPage
             ReplicaSiteState.Removed => "Site removed on the server.",
             ReplicaSiteState.Held => "Held for operator review",
             ReplicaSiteState.ReceiptExpired => "The safe retry period has ended. Ask an operator to reconcile this upload ID with the saved edit.",
+            ReplicaSiteState.StaleDraft => "The starting copy changed before upload. You can still edit and save this draft on this device.",
             ReplicaSiteState.BaselineChanged => "The replica generation changed. Ask an operator to reconcile this upload ID with the saved edit.",
             ReplicaSiteState.ReceiptUnconfirmed => "The retry was rejected. Ask an operator to verify the earlier upload using this ID.",
             ReplicaSiteState.Uploading => "Upload awaiting receipt. Retry to recover it.",
@@ -183,7 +184,7 @@ internal sealed class ReplicaSitePage : ContentPage
     {
         var active = !_busy && _lifetime is { IsCancellationRequested: false } && _matchesScope();
         _objectId.IsEnabled = _open.IsEnabled = active;
-        _name.IsEnabled = active && _edit?.State is ReplicaSiteState.Ready or ReplicaSiteState.Saved;
+        _name.IsEnabled = active && _edit?.State is ReplicaSiteState.Ready or ReplicaSiteState.Saved or ReplicaSiteState.StaleDraft;
         _save.IsEnabled = _name.IsEnabled && !string.IsNullOrWhiteSpace(_name.Text);
         _upload.IsEnabled = active && _edit?.State is ReplicaSiteState.Saved or ReplicaSiteState.Uploading
             && string.Equals(_name.Text, _edit.SiteName, StringComparison.Ordinal);

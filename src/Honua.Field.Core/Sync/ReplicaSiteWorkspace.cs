@@ -10,7 +10,7 @@ using Microsoft.Data.Sqlite;
 namespace Honua.Field.Core.Sync;
 
 /// <summary>The durable state of a worker's single-site replica update.</summary>
-public enum ReplicaSiteState { Downloading, Ready, Saved, Uploading, Applied, Held, Removed, ReceiptExpired, BaselineChanged, ReceiptUnconfirmed }
+public enum ReplicaSiteState { Downloading, Ready, Saved, Uploading, Applied, Held, Removed, ReceiptExpired, BaselineChanged, ReceiptUnconfirmed, StaleDraft }
 
 /// <summary>A device copy of one site with its acknowledged generation and upload receipt.</summary>
 public sealed record ReplicaSiteEdit(
@@ -25,6 +25,9 @@ public sealed record ReplicaSiteSnapshot(string ReplicaId, long Generation, stri
 
 /// <summary>The server definitively rejected this payload before applying it.</summary>
 public sealed class ReplicaSiteRejectedException(string message, Exception? inner = null) : Exception(message, inner);
+
+/// <summary>The native handler blocked a checkpointed request before handing it to the transport.</summary>
+public sealed class ReplicaSiteNotDispatchedException(string message) : InvalidOperationException(message);
 
 /// <summary>The registered replica has moved beyond the edit's original baseline.</summary>
 public sealed class ReplicaSiteBaselineChangedException(Exception inner) : Exception("The registered replica generation changed.", inner);
@@ -128,6 +131,8 @@ public sealed class ReplicaSiteWorkspace(
     {
         EnsureScope();
         ArgumentException.ThrowIfNullOrWhiteSpace(siteName);
+        if (edit.State == ReplicaSiteState.StaleDraft)
+            return await WriteAsync(edit, edit with { SiteName = siteName }, ct).ConfigureAwait(false);
         if (edit.State is not (ReplicaSiteState.Ready or ReplicaSiteState.Saved))
             throw new InvalidOperationException("This upload has already started.");
         return await WriteAsync(edit, edit with
@@ -147,7 +152,7 @@ public sealed class ReplicaSiteWorkspace(
         if (edit.State is not (ReplicaSiteState.Saved or ReplicaSiteState.Uploading)
             || await ReadAsync(edit.ObjectId, ct).ConfigureAwait(false) != edit)
             throw new InvalidOperationException("Reopen the current saved edit before uploading.");
-        var dispatched = false;
+        var checkpointed = false;
         async Task BeforePost(DateTimeOffset serverDate, CancellationToken cancellation)
         {
             EnsureScope();
@@ -162,14 +167,14 @@ public sealed class ReplicaSiteWorkspace(
                 edit = await WriteAsync(edit, edit with { State = ReplicaSiteState.ReceiptExpired }, cancellation).ConfigureAwait(false);
                 throw new RetryExpiredException();
             }
-            dispatched = true;
+            checkpointed = true;
         }
 
         string? conflictId;
         try
         {
             conflictId = await transport.UploadSiteAsync(edit, BeforePost, ct).ConfigureAwait(false);
-            if (!dispatched)
+            if (!checkpointed)
                 throw new InvalidOperationException("The worker upload did not checkpoint the edit before dispatch.");
         }
         catch (RetryExpiredException)
@@ -179,16 +184,19 @@ public sealed class ReplicaSiteWorkspace(
         }
         catch (ReplicaSiteBaselineChangedException)
         {
-            var review = await WriteAsync(edit, edit with { State = ReplicaSiteState.BaselineChanged }, CancellationToken.None).ConfigureAwait(false);
+            var state = original.State == ReplicaSiteState.Saved && !checkpointed
+                ? ReplicaSiteState.StaleDraft : ReplicaSiteState.BaselineChanged;
+            var review = await WriteAsync(edit, edit with { State = state }, CancellationToken.None).ConfigureAwait(false);
             EnsureScope();
             return review;
         }
-        catch (ReplicaSiteRejectedException) when (dispatched && original.State == ReplicaSiteState.Saved)
+        catch (Exception ex) when (checkpointed && original.State == ReplicaSiteState.Saved
+            && ex is ReplicaSiteRejectedException or ReplicaSiteNotDispatchedException)
         {
             await WriteAsync(edit, original, CancellationToken.None).ConfigureAwait(false);
             throw;
         }
-        catch (ReplicaSiteRejectedException) when (dispatched)
+        catch (ReplicaSiteRejectedException) when (checkpointed)
         {
             // Rejection of a replay cannot establish whether the earlier request applied.
             var review = await WriteAsync(edit, edit with { State = ReplicaSiteState.ReceiptUnconfirmed }, CancellationToken.None).ConfigureAwait(false);

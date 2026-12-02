@@ -108,19 +108,59 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         Assert.Single(_server.Uploads);
     }
 
-    [Fact]
-    public async Task Registered_baseline_change_retains_payload_and_upload_identity_after_reopen()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Changed_baseline_blocks_submission_and_only_freezes_an_ambiguous_edit(bool previouslySent)
     {
         var saved = await Open().SaveAsync(await Open().OpenSiteAsync(19), "Keep this name");
+        if (previouslySent)
+        {
+            _server.ThrowAfterDispatch = true;
+            await Assert.ThrowsAsync<HttpRequestException>(() => Open().UploadAsync(saved));
+        }
         _server.BaselineChanged = true;
-        var review = await Open().UploadAsync(saved);
-        Assert.Equal(ReplicaSiteState.BaselineChanged, review.State);
+        var current = await Open().OpenSiteAsync(19);
+        var review = await Open().UploadAsync(current);
+        Assert.Equal(previouslySent ? ReplicaSiteState.BaselineChanged : ReplicaSiteState.StaleDraft, review.State);
         Assert.Equal(saved.UploadId, review.UploadId);
         Assert.Equal(saved.SiteName, review.SiteName);
         Assert.Equal(review, await Open().OpenSiteAsync(19));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Open().RefreshSiteAsync(review));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Open().UploadAsync(review));
-        Assert.Empty(_server.Uploads);
+        if (previouslySent)
+        {
+            Assert.Single(_server.Uploads);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Open().SaveAsync(review, "Other name"));
+        }
+        else
+        {
+            var revised = await Open().SaveAsync(review, "Revised draft");
+            Assert.Equal(review with { SiteName = "Revised draft" }, revised);
+            Assert.Equal(revised, await Open().OpenSiteAsync(19));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Open().UploadAsync(revised));
+            Assert.Empty(_server.Uploads);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Locally_blocked_dispatch_restores_prior_edit_after_reopen(bool previouslySent)
+    {
+        var saved = await Open().SaveAsync(await Open().OpenSiteAsync(19), "Keep this name");
+        if (previouslySent)
+        {
+            _server.ThrowAfterDispatch = true;
+            await Assert.ThrowsAsync<HttpRequestException>(() => Open().UploadAsync(saved));
+        }
+        var before = await Open().OpenSiteAsync(19);
+        _server.BlockAfterCheckpoint = true;
+        await Assert.ThrowsAsync<ReplicaSiteNotDispatchedException>(() => Open().UploadAsync(before));
+        Assert.Equal(before, await Open().OpenSiteAsync(19));
+        Assert.Equal(previouslySent ? 1 : 0, _server.Uploads.Count);
+        if (!previouslySent)
+            Assert.Equal("Revised", (await Open().SaveAsync(before, "Revised")).SiteName);
     }
 
     [Fact]
@@ -240,6 +280,7 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         public bool ThrowAfterDispatch { get; set; }
         public bool RejectOversize { get; set; }
         public DateTimeOffset ServerDate { get; set; } = new(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        public bool BlockAfterCheckpoint { get; set; }
         public bool FailMetadata { get; set; }
         public bool BaselineChanged { get; set; }
         public Func<long, Task>? BeforeDownload { get; set; }
@@ -259,6 +300,8 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
             if (BaselineChanged)
                 throw new ReplicaSiteBaselineChangedException(new InvalidOperationException());
             await beforePost(ServerDate, ct);
+            if (BlockAfterCheckpoint)
+                throw new ReplicaSiteNotDispatchedException("Signed out before dispatch.");
             Uploads.Add(edit);
             if (RejectOversize)
                 throw new ReplicaSiteRejectedException("Too long.");

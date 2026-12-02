@@ -35,16 +35,19 @@ public sealed class OrdinaryReplayRequest(string principal, string nativeOrigin,
     /// <summary>Attaches local replay guards to each request using the host's authenticated native pipeline.</summary>
     public HttpMessageHandler Bind(HttpMessageHandler inner) => new BoundHandler(this, inner);
 
-    internal void Reject()
+    internal void Reject(HttpRequestMessage? checkpointed = null)
     {
         WasBlocked = true;
+        if (BeforeReplicaUpload is not null && checkpointed?.Method == HttpMethod.Post)
+            throw new ReplicaSiteNotDispatchedException("Reconnect to the original layer and account before uploading.");
         throw new HttpRequestException("Reconnect to the original layer and sign in with the original account before syncing.");
     }
 
     internal Task CheckpointAsync(HttpRequestMessage request, CancellationToken ct)
     {
         if (BeforeReplicaUpload is { } freeze && request.Method == HttpMethod.Post)
-            return freeze(FreshReplicaDate(), ct);
+            return freeze(FreshReplicaDate ?? throw new InvalidOperationException(
+                "Reconnect to obtain the server time before uploading this edit."), ct);
 
         var path = request.RequestUri?.AbsolutePath;
         if (path?.EndsWith("/ApplyEdits", StringComparison.Ordinal) == true && BeforeFeatureEdit is { } feature)
@@ -57,18 +60,15 @@ public sealed class OrdinaryReplayRequest(string principal, string nativeOrigin,
             ? attachment() : Task.CompletedTask;
     }
 
-    private DateTimeOffset FreshReplicaDate()
-    {
-        if (_replicaClock is not { } sample || Stopwatch.GetElapsedTime(sample.Started) >= TimeSpan.FromMinutes(1))
-            throw new InvalidOperationException("Reconnect to obtain the server time before uploading this edit.");
-        return sample.Date;
-    }
+    private DateTimeOffset? FreshReplicaDate => _replicaClock is { } sample
+        && Stopwatch.GetElapsedTime(sample.Started) < TimeSpan.FromMinutes(1) ? sample.Date : null;
 
     internal void RecordDispatch(HttpRequestMessage request)
     {
         if (BeforeReplicaUpload is not null && request.Method == HttpMethod.Post)
         {
-            FreshReplicaDate();
+            if (FreshReplicaDate is null)
+                throw new ReplicaSiteNotDispatchedException("Reconnect to obtain the server time before uploading this edit.");
             _replicaClock = null;
         }
         if (request.RequestUri?.AbsolutePath.EndsWith("/ApplyEdits", StringComparison.Ordinal) == true)

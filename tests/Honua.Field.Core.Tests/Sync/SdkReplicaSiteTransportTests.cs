@@ -144,7 +144,22 @@ public sealed class SdkReplicaSiteTransportTests
         Assert.Equal(0, connection.Uploads);
     }
 
-    private static SdkReplicaSiteTransport CreateTransport(WorkerHandler connection)
+    [Fact]
+    public async Task Signing_out_during_a_checkpoint_reports_that_the_post_was_never_sent()
+    {
+        var connection = new WorkerHandler(41);
+        bool signedIn = true;
+        var transport = CreateTransport(connection, () => signedIn);
+        var edit = new ReplicaSiteEdit(41, "r1", 6, ReplicaSiteState.Saved, "Pump", "durable-upload", ObjectIdField: "FID");
+        await Assert.ThrowsAsync<ReplicaSiteNotDispatchedException>(() => transport.UploadSiteAsync(edit, (_, _) =>
+        {
+            signedIn = false;
+            return Task.CompletedTask;
+        }, default));
+        Assert.Equal(0, connection.Uploads);
+    }
+
+    private static SdkReplicaSiteTransport CreateTransport(WorkerHandler connection, Func<bool>? matches = null)
     {
         const string origin = "https://field.example/";
         var sessions = new AuthSessionStore();
@@ -156,7 +171,7 @@ public sealed class SdkReplicaSiteTransportTests
         var principal = AuthHeaderHandler.CaptureReplicaPrincipal(sessions.Current, origin, DateTimeOffset.UtcNow)!;
         HttpClient OpenHttp(Func<DateTimeOffset, CancellationToken, Task>? beforePost)
         {
-            var binding = new OrdinaryReplayRequest(principal, origin, () => true)
+            var binding = new OrdinaryReplayRequest(principal, origin, matches ?? (() => true))
             {
                 RequiresWorkerSession = true, BeforeReplicaUpload = beforePost,
             };

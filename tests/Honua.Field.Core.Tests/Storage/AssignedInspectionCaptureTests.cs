@@ -14,10 +14,13 @@ namespace Honua.Field.Core.Tests.Storage;
 public sealed partial class AssignedWorkPilotTests
 {
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    public async Task Preparing_an_assigned_form_checks_offline_and_location_policy(bool offlineEnabled, bool requiresGeometry)
+    [InlineData(true, false, false, null, false)]
+    [InlineData(false, false, false, null, false)]
+    [InlineData(true, true, false, null, true)]
+    [InlineData(true, false, true, null, true)]
+    [InlineData(true, false, true, "$name == 'survey'", false)]
+    public async Task Preparing_an_assigned_form_checks_offline_and_location_policy(bool offlineEnabled,
+        bool requiresGeometry, bool locationRequired, string? locationRelevance, bool rejectsLocation)
     {
         var directory = Directory.CreateTempSubdirectory();
         try
@@ -41,7 +44,9 @@ public sealed partial class AssignedWorkPilotTests
                         formId = "safety", version = 2, status = "published",
                         package = new { formId = "safety", schemaVersion = "honua.form-package.v1",
                             offlinePolicy = new { enabled = offlineEnabled }, submitPolicy = new { requiresGeometry },
-                            fields = new[] { new { fieldId = "name", type = "text" } } }
+                            fields = new object[] { new { fieldId = "name", type = "text" },
+                                new { fieldId = "position", type = "geometry", required = locationRequired,
+                                    relevanceExpression = locationRelevance } } }
                     });
                 return Ok(new WorkTaskPage { Items = [task] });
             }
@@ -51,7 +56,7 @@ public sealed partial class AssignedWorkPilotTests
             await manager.SignInAsync(Session("worker"));
             await pilot.SynchronizeAsync(online: true);
             var owner = sessions.Current!;
-            if (requiresGeometry)
+            if (rejectsLocation)
             {
                 var fresh = await Assert.ThrowsAsync<InvalidOperationException>(() => pilot.PrepareInspectionAsync(owner, task, online: true));
                 var cached = await Assert.ThrowsAsync<InvalidOperationException>(() => pilot.PrepareInspectionAsync(owner, task, online: false));

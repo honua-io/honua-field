@@ -133,7 +133,11 @@ public sealed partial class AssignedWorkPilot
 
     private static PublishedFormPackage RequireAssetLocationPolicy(PublishedFormPackage package)
     {
-        if (package.RequiresGeometry)
+        var requiresLocationAnswer = package.Definition.Sections.Where(section => !section.Repeatable)
+            .SelectMany(section => section.Fields)
+            .Any(field => field.Type == FormFieldType.Location && field.Required &&
+                field.VisibilityRule is null && string.IsNullOrWhiteSpace(field.RelevanceExpression));
+        if (package.RequiresGeometry || requiresLocationAnswer)
         {
             throw new InvalidOperationException("This form requires a separate inspection location. Ask the dispatcher for a form that uses the assigned asset's location.");
         }

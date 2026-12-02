@@ -16,6 +16,7 @@ base = runpy.run_path(str(here / "run-installed-android-upgrade.py"))
 Android, PACKAGE = base["Android"], base["PACKAGE"]
 set_airplane_mode = runpy.run_path(str(here / "run-ordinary-photo-android.py"))["set_airplane_mode"]
 INPUT, APP = "FieldCaptureInput", "FieldCapturePerf"
+SHUTTER = ["shutter_button", "photo_capture", "Take photo", "Take picture", "Shutter"]
 STAGES = (
     (INPUT, "shutter"), (INPUT, "confirm"), (APP, "camera-returned"), (APP, "geotag-finished"),
     (APP, "jpeg-ready"), (APP, "photo-attached"), (INPUT, "submit"),
@@ -220,10 +221,12 @@ def trial(device, directory, index, camera, prior_ids, *, native_input=False, de
     if not pid.isdigit():
         raise RuntimeError("Cannot identify the active Field process")
     if native_input:
+        # Opening Camera2 exposes its button during the preview transition.
+        # Wait for a settled camera window before starting the timed interaction.
+        control(device, SHUTTER, camera)
         geotag = native_camera_entry(device, camera, token)
     else:
-        tap(device, ["shutter_button", "photo_capture", "Take photo", "Take picture", "Shutter"],
-            package=camera, marker=token + "-shutter")
+        tap(device, SHUTTER, package=camera, marker=token + "-shutter")
         tap(device, ["done_button", "btn_done", "review_done", "done", "Use photo", "Confirm"],
             package=camera, marker=token + "-confirm")
         if deny_location:
@@ -322,9 +325,10 @@ def run(device, apk, directory, count, input_apk):
         report["error"] = str(error)
         persist()
         (directory / "failure.log").write_text(logcat(device))
-        if device.shell("test -f " + shlex.quote(device.xml_path) + " && echo present || true") == "present":
-            (directory / "failure.xml").write_bytes(device.adb("exec-out", "cat", device.xml_path))
         (directory / "failure.png").write_bytes(device.adb("exec-out", "screencap", "-p"))
+        path = shlex.quote(device.xml_path)
+        if device.shell(f"rm -f {path} && uiautomator dump {path} >/dev/null && test -s {path} && echo present || true") == "present":
+            (directory / "failure.xml").write_bytes(device.adb("exec-out", "cat", device.xml_path))
         raise
     finally:
         device.shell("setprop log.tag." + APP + " " + shlex.quote(level))

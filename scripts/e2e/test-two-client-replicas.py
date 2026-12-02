@@ -41,6 +41,14 @@ class TwoWorkerCleanupTests(unittest.TestCase):
             {"worker": 1, "phase": "remove routes", "errorType": "OSError"},
         ])
 
+    def test_interrupted_gate_restores_both_devices(self):
+        self.gate.edit_offline.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.gate.run()
+        for device in self.gate.owned:
+            self.restore.assert_any_call(device)
+            self.gate.uninstall.assert_any_call(device)
+
     def test_successful_flow_fails_when_cleanup_is_incomplete(self):
         self.gate.uninstall.side_effect = [TimeoutError(), None]
         with self.assertRaisesRegex(RuntimeError, "Worker cleanup failed"):

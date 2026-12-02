@@ -9,6 +9,18 @@ jq -n --arg field "$(git rev-parse HEAD)" --arg sdk "$(git -C sdk-candidate rev-
     '{field:$field,sdk:$sdk,server:$server,sdkVersion:$version}' > "$receipts/provenance.json"
 
 source scripts/e2e/fixtures/android-oidc-server.sh
+second=
+startup_stage=server-before-seeding
+finish_fixture() {
+    local code=$?
+    if [[ $code != 0 && -n $startup_stage && ! -f "$receipts/startup.json" ]]; then
+        jq -n --arg stage "$startup_stage" --argjson status "$code" \
+            '{stage:$stage,exitStatus:$status}' > "$receipts/startup.json" || true
+    fi
+    if [[ -n $second ]]; then kill "$second" 2>/dev/null || true; fi
+    cleanup
+}
+trap finish_fixture EXIT
 start_replica_fixture() {
     local stage=$1 http
     if start_server 'Capabilities__Experimental__sync.offline__Enabled=true'; then
@@ -20,6 +32,7 @@ start_replica_fixture() {
     return 1
 }
 start_replica_fixture server-before-seeding
+startup_stage=seed-site
 db=(docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d honua)
 "${db[@]}" < scripts/e2e/fixtures/field-runtime-inspection.sql >/dev/null
 bash scripts/e2e/seed-feature-sync.sh server-candidate "$container" postgres honua >/dev/null
@@ -34,9 +47,11 @@ SQL
 kill "$server_pid"
 wait "$server_pid" || true
 server_pid=
+startup_stage=server-after-seeding
 start_replica_fixture server-after-seeding
 
 # Verify both ordinary workers can register a replica for the selected site before booting device B.
+startup_stage=worker-preflight
 PYTHONPATH=scripts/e2e python3 - "$state" "$receipts" <<'PY'
 from pathlib import Path
 import json
@@ -63,15 +78,17 @@ for identity in ("actorId", "personalActorId"):
     "anonymousSiteReadDenied": True,
 }, indent=2) + "\n")
 PY
+startup_stage=worker-input-build
 bash scripts/e2e/assigned-work-input/build.sh "$state/input"
 
+startup_stage=worker-b-provision
 "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name worker-b \
     --package 'system-images;android-33;google_apis;x86_64' --device pixel_2 <<< no
+startup_stage=worker-b-boot
 "$ANDROID_HOME/emulator/emulator" -avd worker-b -port 5556 -memory 1536 -cores 2 \
     -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -noaudio \
     -no-metrics -camera-back none > "$state/worker-b-emulator.log" 2>&1 &
 second=$!
-trap 'kill "$second" 2>/dev/null || true; cleanup' EXIT
 ready=false
 for ((i=0; i<180; i++)); do
     if ! kill -0 "$second" 2>/dev/null; then break; fi
@@ -95,11 +112,16 @@ if [[ $ready != true ]]; then
     echo "Second Android device failed to boot ($process, adb $transport)" >&2
     exit 1
 fi
+startup_stage=worker-b-setup
 for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
     adb -s emulator-5556 shell settings put global "$setting" 0
 done
 adb -s emulator-5556 shell input keyevent 82
-for serial in emulator-5554 emulator-5556; do trust_fixture_ca "$serial"; done
+for serial in emulator-5554 emulator-5556; do
+    startup_stage="fixture-trust-$serial"
+    trust_fixture_ca "$serial"
+done
+startup_stage=""
 
 python3 scripts/e2e/check-two-client-replicas.py "$RUNNER_TEMP/replica.apk" emulator-5554 emulator-5556 \
     --port 5191 --ca "$state/tls.crt" --input-apk "$state/input/input.apk" \

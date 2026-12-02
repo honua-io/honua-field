@@ -338,15 +338,15 @@ class TwoWorkerGate:
     def run(self):
         self.authenticate()
         self.verify_starting_state()
+        completed = False
         try:
             self.install_workers()
             self.edit_offline()
             self.upload_edits()
             self.resolve_held_edit()
-        except Exception:
-            self.finish_workers(failed=True)
-            raise
-        self.finish_workers(failed=False)
+            completed = True
+        finally:
+            self.finish_workers(failed=not completed)
 
 
 def main():

@@ -50,6 +50,28 @@ def read_site(fixture, headers):
     return features[0]["attributes"]["site_name"]
 
 
+def verify_replica_access(fixture, headers):
+    route = f"/rest/services/{SERVICE}/FeatureServer"
+    headers = headers | {"Content-Type": "application/x-www-form-urlencoded"}
+    fields = {
+        "f": "json", "replicaName": f"preflight-{uuid.uuid4().hex}", "syncModel": "perReplica",
+        "layers": str(LAYER),
+        "layerQueries": json.dumps({str(LAYER): {"queryOption": "useFilter", "where": f"objectid={SITE}"}}),
+    }
+    created = fixture.call(route + "/createReplica", headers, urlencode(fields).encode())
+    replica = created.get("replicaID")
+    check(bool(replica), f"Worker replica creation failed (server code {created.get('error', {}).get('code', 'unknown')})")
+    try:
+        [layer] = created["layers"]
+        [feature] = layer["features"]
+        check(layer["id"] == LAYER and feature["attributes"]["objectid"] == SITE,
+              "Worker replica did not return the selected site")
+    finally:
+        cleanup = urlencode({"f": "json", "replicaID": replica}).encode()
+        released = fixture.call(route + "/unRegisterReplica", headers, cleanup)
+        check(released.get("success") is True, "Could not unregister worker preflight replica")
+
+
 def value(device, control, expected=None):
     last = {}
 

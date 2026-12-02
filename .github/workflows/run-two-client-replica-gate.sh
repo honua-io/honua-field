@@ -12,7 +12,7 @@ wait "$server_pid" || true
 server_pid=
 start_server
 
-# Check that two ordinary users can read the same published site before allocating the second device.
+# Verify both ordinary workers can register a replica for the selected site before booting device B.
 PYTHONPATH=scripts/e2e python3 - "$state" <<'PY'
 from pathlib import Path
 import json
@@ -25,9 +25,10 @@ gate = runpy.run_path("scripts/e2e/check-two-client-replicas.py")
 fixture = gate["Fixture"](5191, state / "tls.crt")
 profiles = []
 for user in ("worker-a", "worker-b"):
-    login = credentials(state, user)
+    login = credentials(state, user, roles=("data-editor:mobile_offline_demo",))
     headers, profile = fixture.sign_in(login)
     assert gate["read_site"](fixture, headers)
+    gate["verify_replica_access"](fixture, headers)
     (state / (user + ".json")).write_text(json.dumps(login))
     profiles.append(profile)
 for identity in ("actorId", "personalActorId"):

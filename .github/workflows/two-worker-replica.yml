@@ -13,6 +13,7 @@ on:
       - 'scripts/e2e/fixtures/**'
       - 'scripts/e2e/seed-feature-sync.sh'
       - 'src/**/Replica*'
+      - 'src/**/SdkReplicaSiteTransport.cs'
       - 'src/**/SyncPage*'
       - 'Directory.*'
       - 'global.json'
@@ -36,7 +37,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: honua-io/honua-sdk-dotnet
-          ref: 77b503b26b5af7313063cc2709b65f1fcc062f37
+          ref: 04797041cd7c50da9d02301327c4c153a5fcafe6
           path: sdk-candidate
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

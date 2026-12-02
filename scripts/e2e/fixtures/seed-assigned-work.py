@@ -17,12 +17,12 @@ def segment(value):
     return base64.urlsafe_b64encode(value).rstrip(b"=")
 
 
-def worker_credentials(directory, username):
+def worker_credentials(directory, username, *, roles=("editor",)):
     now = int(time.time())
     header = segment(b'{"alg":"HS256","typ":"JWT"}')
     claims = segment(json.dumps({
         "iss": "https://fixture.invalid", "aud": "honua-fixture", "sub": username,
-        "roles": ["editor"], "amr": ["mfa"], "nbf": now - 10, "exp": now + 1800,
+        "roles": roles, "amr": ["mfa"], "nbf": now - 10, "exp": now + 1800,
     }).encode())
     signature = segment(hmac.digest((directory / "signing").read_bytes().strip(),
                                     header + b"." + claims, hashlib.sha256))

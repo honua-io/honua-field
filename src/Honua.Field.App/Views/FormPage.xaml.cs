@@ -382,26 +382,43 @@ public partial class FormPage : ContentPage
         // Only a photo taken now is geotagged with the device position; a gallery
         // pick may have been taken elsewhere and earlier.
         var capturedNow = action == "Take photo" && MediaPicker.Default.IsCaptureSupported;
-        var photo = action switch
+        FileResult? photo;
+        Location? cameraFix = null;
+        using (var camera = new CancellationTokenSource())
         {
-            "Take photo" => capturedNow
-                ? await MediaPicker.Default.CapturePhotoAsync()
-                : await MediaPicker.Default.PickPhotoAsync(),
-            "Choose from gallery" => await MediaPicker.Default.PickPhotoAsync(),
-            _ => null,
-        };
+            var pendingFix = capturedNow && field.CapturesLocation
+                ? TryLocateWhileCameraOpenAsync(camera.Token)
+                : null;
+            try
+            {
+                photo = action switch
+                {
+                    "Take photo" when capturedNow => await MediaPicker.Default.CapturePhotoAsync(),
+                    "Take photo" or "Choose from gallery" => await MediaPicker.Default.PickPhotoAsync(),
+                    _ => null,
+                };
+                if (photo is null)
+                {
+                    return;
+                }
 
-        if (photo is null)
-        {
-            return;
+                if (capturedNow)
+                {
+                    CaptureTiming.Mark("camera-returned");
+                }
+            }
+            finally
+            {
+                await camera.CancelAsync();
+            }
+
+            if (pendingFix is not null)
+            {
+                cameraFix = await pendingFix;
+            }
         }
 
-        if (capturedNow)
-        {
-            CaptureTiming.Mark("camera-returned");
-        }
-
-        var (geotag, geoMeta) = capturedNow ? await TryCaptureGeotagAsync(field) : (null, null);
+        var (geotag, geoMeta) = capturedNow ? await TryCaptureGeotagAsync(field, cameraFix) : (null, null);
         CaptureTiming.Mark("geotag-finished");
 
         // Land the original, downscale + re-encode (C8), and keep only the small copy.
@@ -659,8 +676,36 @@ public partial class FormPage : ContentPage
     private static readonly TimeSpan MaxCachedFixAge = TimeSpan.FromSeconds(60);
     private const double MaxCachedFixAccuracyMeters = 50;
 
+    private static async Task<Location?> TryLocateWhileCameraOpenAsync(CancellationToken token)
+    {
+        try
+        {
+            // Permission prompts belong to the foreground form after capture.
+            if (await Permissions.CheckStatusAsync<Permissions.LocationWhenInUse>() != PermissionStatus.Granted)
+            {
+                return null;
+            }
+
+            token.ThrowIfCancellationRequested();
+            var lastFix = await TryGetLastKnownFixAsync();
+            if (IsFreshFix(lastFix))
+            {
+                return lastFix;
+            }
+
+            token.ThrowIfCancellationRequested();
+            return await Geolocation.Default.GetLocationAsync(
+                new GeolocationRequest(GeolocationAccuracy.Medium, TimeSpan.FromSeconds(5)), token);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Camera location unavailable: {ex.GetType().Name}");
+            return null;
+        }
+    }
+
     private static async Task<(FieldGeoPoint? Location, MediaCaptureMetadata? Metadata)> TryCaptureGeotagAsync(
-        FieldViewModel field)
+        FieldViewModel field, Location? cameraFix = null)
     {
         if (!field.CapturesLocation)
         {
@@ -669,7 +714,12 @@ public partial class FormPage : ContentPage
 
         try
         {
-            var location = await Geolocation.Default.GetLastKnownLocationAsync();
+            var location = await TryGetLastKnownFixAsync();
+            if (IsFreshFix(cameraFix) && (!IsFreshFix(location) || cameraFix!.Timestamp > location!.Timestamp))
+            {
+                location = cameraFix;
+            }
+
             if (!IsFreshFix(location))
             {
                 location = await Geolocation.Default.GetLocationAsync(
@@ -687,10 +737,29 @@ public partial class FormPage : ContentPage
         }
     }
 
-    private static bool IsFreshFix(Location? location) =>
-        location is { Accuracy: { } accuracy }
-        && accuracy is >= 0 and <= MaxCachedFixAccuracyMeters
-        && DateTimeOffset.UtcNow - location.Timestamp <= MaxCachedFixAge;
+    private static async Task<Location?> TryGetLastKnownFixAsync()
+    {
+        try
+        {
+            return await Geolocation.Default.GetLastKnownLocationAsync();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Cached location unavailable: {ex.GetType().Name}");
+            return null;
+        }
+    }
+
+    private static bool IsFreshFix(Location? location)
+    {
+        if (location is not { Accuracy: >= 0 and <= MaxCachedFixAccuracyMeters })
+        {
+            return false;
+        }
+
+        var age = DateTimeOffset.UtcNow - location.Timestamp;
+        return age >= TimeSpan.Zero && age <= MaxCachedFixAge;
+    }
 
     private static (FieldGeoPoint Location, MediaCaptureMetadata Metadata) ToGeotag(Location location)
     {

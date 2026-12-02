@@ -118,6 +118,17 @@ def mark_up_warmup_photo(device):
     device.screen(has_saved_overlay, "photo with one saved markup")
 
 
+def attached_photo_geotag(root):
+    labels = [node.get("text", "") for node in root.iter("node") if node.get("package") == PACKAGE]
+    if "1 attached" in labels:
+        for label in labels:
+            if label.startswith("Photo · "):
+                for detail in label.split(" · "):
+                    if re.fullmatch(r"GPS 45\.52000, -122\.67000(?: \([^)]*\))?", detail):
+                        return detail
+    return None
+
+
 def record_footer(device, directory, name, *, enabled):
     def footer_matches(root):
         nodes = [node for node in root.iter("node") if node.get("package") == PACKAGE]
@@ -170,7 +181,7 @@ def trial(device, directory, index, camera):
         package=camera, marker=token + "-shutter")
     tap(device, ["done_button", "btn_done", "review_done", "done", "Use photo", "Confirm"],
         package=camera, marker=token + "-confirm")
-    control(device, ["1 attached"], PACKAGE)
+    geotag = device.screen(attached_photo_geotag, "one attached photo at the seeded GPS position")
     if index == 1:
         mark_up_warmup_photo(device)
         record_footer(device, directory, "ready", enabled=True)
@@ -189,7 +200,7 @@ def trial(device, directory, index, camera):
     device.element(header)
     tap(device, ["Capture"])
     return {"trial": index, "warmup": index == 1, "verifiedOptionalMarkup": index == 1,
-            "restoredOutboxCount": index, "metrics": metrics}
+            "restoredOutboxCount": index, "geotag": geotag, "metrics": metrics}
 
 
 def run(device, apk, directory, count):

@@ -155,7 +155,7 @@ jq --arg server "$(git -C server-candidate rev-parse HEAD)" --argjson count "$in
 printf "%s\n" host-inspection-and-asset-request >> "$RUNNER_TEMP/assigned-work-stage.txt"
 python3 scripts/e2e/fixtures/seed-assigned-work.py "$state" --inspection > "$state/host-task.json"
 HONUA_ASSIGNED_WORK_FIXTURE="$state" MSBuildEnableWorkloadResolver=false \
-    dotnet test tests/Honua.Field.Core.Tests/Honua.Field.Core.Tests.csproj --no-restore \
+    dotnet test tests/Honua.Field.Core.Tests/Honua.Field.Core.Tests.csproj -p:RestoreLockedMode=true \
     --filter FullyQualifiedName~AssignedWorkServerTests
 verify_inspection "$state/host-report.json"
 jq --arg server "$(git -C server-candidate rev-parse HEAD)" --argjson count "$inspection_count" \

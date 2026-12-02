@@ -62,12 +62,14 @@ jobs:
           path: assigned-candidates/mobile
           persist-credentials: false
       - name: Pack the pinned assignment-photo dependencies
+        env:
+          MSBuildEnableWorkloadResolver: 'false'
         run: bash .github/workflows/build-assigned-pilot-packages.sh
       - name: Build installable Android pilot
         run: |
           set -euo pipefail
           project="src/Honua.Field.App/Honua.Field.App.csproj"
-          candidate=(-p:FieldAssignedSdkVersion=6.3.0-preview.669.1 -p:FieldAssignedMobileVersion=0.1.0-alpha.3.490.1 -p:RestoreConfigFile="$RUNNER_TEMP/assigned-pilot.config")
+          candidate=(-p:FieldAssignedSdkVersion=6.3.0-preview.669.2 -p:FieldAssignedMobileVersion=0.1.0-alpha.3.490.2 -p:RestoreConfigFile="$RUNNER_TEMP/assigned-pilot.config")
           dotnet workload install maui-android
           dotnet build "$project" "${candidate[@]}" -f net11.0-android \
             -t:InstallAndroidDependencies -p:AcceptAndroidSDKLicenses=True

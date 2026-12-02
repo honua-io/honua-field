@@ -16,8 +16,8 @@ for the platform, form and server versions exercised by each installed test.
 
 | Priority | Next acceptance check | Tracker |
 | --- | --- | --- |
-| P1 · Shell decision | Measure offline tile loading, 50,000-point pans, cold start and shutter-to-outbox time. Use TalkBack to reach every field, then record the shell choice before production screens start. | [Shell spike](https://github.com/honua-io/honua-field/issues/168) · [Decision](https://github.com/honua-io/honua-field/issues/169) |
-| Release gate · founder device | Upgrade the signed app on the founder’s Android phone and iPhone with existing drafts, photos and queued edits. Compare record IDs, media hashes and outbox states before adopting the shared store. | [Signed upgrade](https://github.com/honua-io/honua-field/issues/173) |
+| P1 · Shell decision | Keep production screens in native MAUI. The Android WebView spike missed the three-second cold-start target in five runs. Track remaining map, camera and accessibility measurements in the spike. | [Shell spike](https://github.com/honua-io/honua-field/issues/168) · [Decision](https://github.com/honua-io/honua-field/issues/169) |
+| Release gate · founder device | Fresh-install Field on the founder’s iPhone. Save a disposable draft offline, close Field, reopen it offline and confirm the draft. Record the model, iOS version, build and result. | [iPhone preview](https://github.com/honua-io/honua-field/issues/173) |
 | Device qualification | Receive a push from the approved Firebase sender on an enrolled device. Record a physical satellite fix for the location check. Photo, markup, audio and video already have physical iPhone evidence. | [Device checks](https://github.com/honua-io/honua-field/issues/35) · [Media evidence](https://github.com/honua-io/honua-field/issues/126#issuecomment-7236873292) |
 | Partner validation | Walk through the Today, inspection and work-request flows with 3–5 partner staff before implementing the native screens. | [Today workflow](https://github.com/honua-io/honua-field/issues/165) · [Partner research](https://github.com/honua-io/honua-console/issues/671) |
 

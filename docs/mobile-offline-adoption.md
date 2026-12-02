@@ -97,9 +97,10 @@ profiles and uploads screenshots and a JSON report for each. [Field #35](https:/
    Field chooses the candidate targets and tolerance for the active tool and owns undo.
    [Field #223](https://github.com/honua-io/honua-field/issues/223)
 
-Field also owns the decision to use the JavaScript map renderer for capture.
-Benchmark the offline editing flow on both phone and tablet before switching
-renderers, as tracked in [Field #168](https://github.com/honua-io/honua-field/issues/168).
+Field retains native MAUI for production screens. The Android WebView shell missed
+the startup target. The opt-in native HonuaMapView capture comparison tracks location
+capture separately. [Android shell measurements](verification/shell-map-android.md) ·
+[HonuaMapView capture comparison](verification/mapview-capture.md)
 The reusable browser embed has a separate
 [transfer to the JavaScript SDK](https://github.com/honua-io/honua-mobile/issues/425).
 
@@ -132,7 +133,7 @@ version and transaction boundaries; do not infer completion from file existence.
 
 ## Weekly installation and scripted journey
 
-Run each phase on an Android emulator and a hosted iOS simulator. Field #173 also requires an installation and journey on the founder’s phones. Track those outcomes separately. Record the emulator image, API level and host, or the simulator device, OS and hosted runner. Use an installable build for the selected shell, a dedicated test account and
+Run each phase on an Android emulator and a hosted iOS simulator. Field #173 tracks the [fresh-install iPhone preview](#founder-phone-installation) separately. Record the emulator image, API level and host, or the simulator device, OS and hosted runner. Use an installable build for the selected shell, a dedicated test account and
 layer, and a form with a required field, a conditional field, a repeat section,
 a geometry field and an attachment field. Record the app commit, build number,
 published SDK versions, OS/device, server version, form version and start time.
@@ -208,14 +209,39 @@ stay on the device and their record data can be exported as CSV or GeoJSON.
 
 ## Founder phone installation
 
-Use the founder-authorized Android phone and iPhone with a dedicated test account.
-If Honua Field (`io.honua.collect`) is already populated, keep that installation
-as the baseline. Confirm the owner has a recoverable copy of irreplaceable field
-data, record the installed build and the step 1 inventory, then close the app.
-If the app is absent, install the authorized previous build and populate it
-before recording that inventory. Preserve the app, its data and its secure-storage
-keys throughout. If the candidate is already installed, obtain a higher signed
-build from the original distributor.
+Use the founder’s iPhone and a fresh installation of Honua Field
+(`io.honua.collect`). Previous preview data is disposable.
+
+1. On a paired Mac with Xcode, select the iPhone and use an Apple development
+   team and provisioning profile authorized for this device and bundle ID.
+   If an earlier preview is installed, delete it. Install and launch the signed
+   Field candidate. Record the Field build, phone model and iOS version.
+2. While online, use the configured test deployment and a published form that
+   allows offline collection. In **Capture**, tap **Download Latest Form** and
+   wait for the loaded version to appear. Sign in to the deployment if required.
+3. Turn on Airplane Mode and turn off Wi-Fi. In **Capture**, tap **Start New
+   Inspection**, enter a recognizable test value, then tap **Save draft**.
+   Find the record in **Records → Drafts** and note its ID.
+4. Close Field from the app switcher. Relaunch it while still offline, open
+   **Records → Drafts**, and reopen the same ID. Check the value you entered.
+   Record the result or first failing step with the Field build and commit,
+   phone model, and iOS version in [Field #173](https://github.com/honua-io/honua-field/issues/173).
+   Keep the device identifier and signing details private.
+
+A fresh install also supports a serverless Outbox check. With Airplane Mode
+on and Wi-Fi off, choose **Capture → Sample Inspection Demo**. Enter a
+recognizable **Site name**, select **New** for **Status**, leave **Priority**
+at **Normal**, and tap **Submit**. Note the ID under **Records → Outbox**. Close
+and relaunch Field while still offline and verify the same ID is listed.
+Record this as an Outbox result separately from the published-form draft.
+
+## Testing an in-place upgrade
+
+For a migration test, use a lab phone with a signed previous build and
+disposable records. Record the build and the step 1 inventory from the
+[scripted journey](#weekly-installation-and-scripted-journey), then close the
+app. Obtain a higher build from the same distributor and keep the installed
+app and its secure-storage keys in place during this test.
 
 **Android.** For a standalone APK, use Python 3.11 or later with `adb`,
 `aapt2` and `apksigner` on your path. Connect the phone, select its serial,
@@ -238,7 +264,7 @@ After the preflight passes, install that same APK in place with
 **iPhone.** On a paired Mac with Python 3.11 or later, obtain the trusted
 developer-signed or ad hoc IPA for the installed baseline and a higher build
 signed for the same app and team. Both profiles must authorize this iPhone.
-Match the previous IPA to the installed build using the owner's distribution
+Match the previous IPA to the installed build using the test build's distribution
 record. Set `IPHONE_UDID` to the provisioning UDID from Xcode’s Devices and
 Simulators window. Keep it private. The JSON records bundle and signing
 identities, versions and IPA hashes.
@@ -253,7 +279,7 @@ After the preflight passes, extract that candidate IPA with
 `ditto -x -k "$CANDIDATE_IPA" "$EXTRACT_DIR"` into a new directory. Install
 the extracted app with `xcrun devicectl device install app --device "$DEVICE" "$EXTRACT_DIR"/Payload/*.app`.
 
-On each phone, confirm the installed candidate version and complete steps 2–8.
+On the test phone, confirm the installed candidate version and complete steps 2–8 of the scripted journey.
 Attach its preflight and journey receipts, including the previous and candidate
 versions, artifact digests, device model, OS, date and redacted record IDs.
 Keep device serials, account credentials and private records out of the report.

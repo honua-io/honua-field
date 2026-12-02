@@ -64,10 +64,10 @@ picture, kept current in [ROADMAP.md](ROADMAP.md) and [BACKLOG.md](BACKLOG.md):
   [Physical Android readback](docs/verification/e2e/background-outbox-android-physical.json)
 - The Today prototype simulates the current request contract, which sends the title and asset IDs to dispatch while notes and the sample photo reference stay in the browser.
   [Repeatable phone and tablet capability check](docs/verification/today/README.md#chromium-regression)
-- Open device gates include signed upgrades on the founder’s Android phone and
+- Open device gates include a fresh-install offline draft check on the founder’s
   iPhone, satellite GNSS and external receiver accuracy, and delivery of a
   remote push to an installed app. Geometry work includes extending snapping to
-  other capture screens. [Upgrade journey](docs/mobile-offline-adoption.md) · [Device integration](https://github.com/honua-io/honua-field/issues/35) · [Geometry](https://github.com/honua-io/honua-field/issues/2)
+  other capture screens. [iPhone preview steps](docs/mobile-offline-adoption.md#founder-phone-installation) · [Device integration](https://github.com/honua-io/honua-field/issues/35) · [Geometry](https://github.com/honua-io/honua-field/issues/2)
 - Enterprise sign-in and Windows device verification remain open.
 
 ## Quick start

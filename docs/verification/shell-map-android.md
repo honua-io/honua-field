@@ -106,6 +106,15 @@ Experiment APK SHA-256 was
 built from `56afc8b18672a1206219a73569e10956aeff9a8b`.
 [Comparison source](https://github.com/honua-io/honua-field/tree/56afc8b18672a1206219a73569e10956aeff9a8b) · [Raw trials, frame timestamps and stage logs](https://github.com/honua-io/honua-field/actions/runs/46913320769/artifacts/15622699846)
 
+A separate five-launch validation of the production change recorded 7.238,
+4.637, 4.623, 4.464 and 4.319 s from launcher dispatch through both frames.
+The median was 3.704 s to Capture, 4.548 s to the verified pending item and
+4.623 s through both frames. Each second frame preceded the optional input.
+The installed APK SHA-256 was
+`bfb220c8d0c070600ad78dceb92bc9fb7a56cd550818828c86e02b589f8f7b1a`
+at revision `32f4aabaaa9c28902ab359ed293aaa0ae04f3ff5`.
+[Production run](https://github.com/honua-io/honua-field/actions/runs/46917869537) · [Raw probe and frame logs](https://github.com/honua-io/honua-field/actions/runs/46917869537/artifacts/15629812002)
+
 ## Native MAUI camera baseline
 
 On December 2, 2026, the signed Field preview submitted six Sample Inspections

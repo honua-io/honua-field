@@ -2,6 +2,7 @@
 """Exercise the boundaries of the installed Field capture timing measurement."""
 from pathlib import Path
 import runpy
+import tempfile
 import unittest
 from unittest.mock import Mock
 from xml.etree import ElementTree
@@ -36,6 +37,33 @@ class CaptureTimingTests(unittest.TestCase):
         device = Mock()
         device.screen.side_effect = lambda locate, *args, **kwargs: locate(root)
         self.assertIs(timing["control"](device, ["status"], "field"), root[1])
+
+    def test_fixed_footer_is_a_sibling_of_vertical_form_inside_shell_pager(self):
+        package = timing["PACKAGE"]
+        root = ElementTree.fromstring(f"""
+            <hierarchy><node package="{package}" class="android.widget.ScrollView" resource-id="{package}:id/navigation_layout" scrollable="false">
+                <node package="{package}" class="android.widget.ScrollView" scrollable="true" resource-id="{package}:id/field_form_fields"/>
+                <node package="{package}" class="android.widget.Button" text="Submit" enabled="true"/>
+            </node></hierarchy>
+        """)
+        device = Mock()
+        device.screen.side_effect = lambda locate, *args: self.assertIs(locate(root), True)
+        device.bounds.side_effect = lambda node: (10, 70, 100, 120) if node.get("text") else (0, 0, 120, 70)
+        device.adb.return_value = b""
+        with tempfile.TemporaryDirectory() as directory:
+            timing["record_footer"](device, Path(directory), "ready", enabled=True)
+            pager = root[0]
+            form = pager[0]
+            resource_id = form.attrib.pop("resource-id")
+            device.screen.side_effect = lambda locate, *args: self.assertIsNone(locate(root))
+            timing["record_footer"](device, Path(directory), "missing", enabled=True)
+            form.set("resource-id", resource_id)
+            device.screen.side_effect = lambda locate, *args: self.assertIs(locate(root), True)
+            button = pager[1]
+            pager.remove(button)
+            pager[0].append(button)
+            with self.assertRaisesRegex(RuntimeError, "inside the scrolling form"):
+                timing["record_footer"](device, Path(directory), "ready", enabled=True)
 
     def test_same_process_and_trial_use_device_timestamps(self):
         lines = trace()

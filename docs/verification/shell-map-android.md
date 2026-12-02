@@ -77,6 +77,35 @@ The installed APK SHA-256 was
 from revision `3a9044e391e803ee367321ffc00add2cd6c944c2`.
 [Per-trial results and signer](e2e/native-startup-android-api33.json) · [Hosted run](https://github.com/honua-io/honua-field/actions/runs/46907409152) · [Raw probe and frame logs](https://github.com/honua-io/honua-field/actions/runs/46907409152/artifacts/15620912670)
 
+### Overlapping Android store initialization and first layout
+
+A second run compared two start points for opening the encrypted record store
+on one signed APK and one API 33 emulator. Each process started offline with
+the same pending inspection. After one warm-up per mode, the driver repeated
+the sequence *window creation, page loaded, page loaded, window creation*
+three times. These twelve launches form six adjacent pairs.
+
+| Median interval | Open after page load | Open during window creation |
+| --- | ---: | ---: |
+| Window creation to startup page load | 242 ms | 290 ms |
+| Encrypted store open | 1,727 ms | 1,746 ms |
+| Startup page load to start of shell construction | 1,785 ms | 1,488 ms |
+| Launcher to verified Outbox count | 4,607 ms | 4,363 ms |
+| Launcher to second completed frame after count | 4,676 ms | 4,454 ms |
+
+Starting the store earlier reduced the median time through both frames by
+**222 ms (4.7%)** and finished sooner in five of six pairs. The startup page
+itself loaded 49 ms later at the median. The store still took about 1.7 s to
+open, and overlapping it with layout shortened the subsequent wait for the
+shell in all six pairs. The 4.454 s end-to-end median exceeds the 3 s target.
+The measurements cover process restarts with warm OS caches on a SwiftShader
+emulator. Physical handset timing remains open.
+
+Experiment APK SHA-256 was
+`140e0e9922c3182422d0718e1d77d72b3e8cf8750c2e0afc5a49561f8c79da01`,
+built from `56afc8b18672a1206219a73569e10956aeff9a8b`.
+[Comparison source](https://github.com/honua-io/honua-field/tree/56afc8b18672a1206219a73569e10956aeff9a8b) · [Raw trials, frame timestamps and stage logs](https://github.com/honua-io/honua-field/actions/runs/46913320769/artifacts/15622699846)
+
 ## Native MAUI camera baseline
 
 On December 2, 2026, the signed Field preview submitted six Sample Inspections

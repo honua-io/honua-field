@@ -37,6 +37,8 @@ public partial class App : Application
 
 	protected override Window CreateWindow(IActivationState? activationState)
 	{
+		// Android can open the encrypted store while MAUI lays out the startup page.
+		Task? opening = OperatingSystem.IsAndroid() ? OpenStore() : null;
 		var message = new Label { Text = "Opening field data…" };
 		var retry = new Button { Text = "Retry", IsVisible = false };
 		var startup = new ContentPage
@@ -63,10 +65,11 @@ public partial class App : Application
 			try
 			{
 				// SQLCipher key derivation and schema upgrades can take time on older devices.
-				await Task.Run(() => _records.GetStoreAsync());
+				await (opening ??= OpenStore());
 			}
 			catch (Exception ex)
 			{
+				opening = null;
 				Debug.WriteLine($"[Open field database] {ex.GetType().Name}");
 				message.Text = ex is InvalidOperationException
 					? ex.Message
@@ -96,6 +99,8 @@ public partial class App : Application
 				ConnectAssignedWork(window, assignedWork);
 			}
 		}
+
+		Task OpenStore() => Task.Run(() => _records.GetStoreAsync());
 	}
 
 	private void ConnectAssignedWork(Window window, AssignedWorkPilot assignedWork)

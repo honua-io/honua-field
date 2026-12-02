@@ -31,6 +31,21 @@ add device 2: /dev/input/event2
         with self.assertRaises(RuntimeError):
             driver["touch_axes"](listing.replace("INPUT_PROP_DIRECT", "INPUT_PROP_POINTER"))
 
+    def test_play_store_virtual_panels_must_agree_and_exclude_mouse(self):
+        panel = """add device 2: /dev/input/event2
+  name: "virtio_input_multi_touch_1"
+  ABS_MT_POSITION_X : value 0, min 0, max 32767, fuzz 0
+  ABS_MT_POSITION_Y : value 0, min 0, max 32767, fuzz 0
+  ABS_MT_TRACKING_ID : value 0, min 0, max 65535
+  input props:
+    <none>
+"""
+        self.assertEqual([(0, 32767), (0, 32767)], driver["touch_axes"](panel + panel))
+        with self.assertRaises(RuntimeError):
+            driver["touch_axes"](panel + panel.replace("max 32767", "max 1000"))
+        with self.assertRaises(RuntimeError):
+            driver["touch_axes"](panel.replace("virtio_input_multi_touch_1", "mouse"))
+
     def test_inputs_receive_native_focus_with_labels(self):
         result = measure({"swipe": 1}, focus("site_name", label="Site name"), {"swipe": 2},
                          focus("status", **{"hint": "Status (required)", "class": "android.widget.Spinner"}))

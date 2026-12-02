@@ -43,13 +43,21 @@ def summarize(lines):
 
 
 def touch_axes(state):
+    virtual_panels = set()
     for block in re.split(r"(?=add device \d+:)", state):
-        if "INPUT_PROP_DIRECT" not in block or "ABS_MT_TRACKING_ID" not in block:
+        if "ABS_MT_TRACKING_ID" not in block:
             continue
         axes = [re.search(r"ABS_MT_POSITION_" + axis + r"\s*:\s*value -?\d+, min (-?\d+), max (-?\d+)", block)
                 for axis in ("X", "Y")]
         if all(axes):
-            return [tuple(map(int, match.groups())) for match in axes]
+            bounds = tuple(tuple(map(int, match.groups())) for match in axes)
+            if "INPUT_PROP_DIRECT" in block:
+                return list(bounds)
+            # Play Store images expose matching virtio touchscreen ranges without input properties.
+            if re.search(r'name:\s*"virtio_input_multi_touch_\d+"', block):
+                virtual_panels.add(bounds)
+    if len(virtual_panels) == 1:
+        return list(virtual_panels.pop())
     raise RuntimeError("Cannot determine the emulator touchscreen coordinate range")
 
 

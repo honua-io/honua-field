@@ -20,6 +20,13 @@ appId: io.honua.collect
       - assertVisible: Open saved inspection
       - tapOn: Open draft
 - assertVisible: ${INSPECTION_NAME}
+- runFlow:
+    when:
+      true: ${LEGACY_REVIEW}
+    commands:
+      - assertVisible: Save draft
+      - assertVisible: Submit
+      - takeScreenshot: resumed-ios-form-actions
 - scrollUntilVisible:
     element:
       id: 'choice_Open'

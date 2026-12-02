@@ -25,6 +25,19 @@ to view its GeoJSON. To capture a point or vertex from the device, choose
 **Add GPS vertex** to average three fresh fixes with reported accuracy of
 25 m or better.
 
+On Android, pair a Bluetooth Classic serial (SPP) GNSS receiver in system
+Settings. Enable NMEA GGA and GST output on the receiver and keep the phone
+clock accurate. In **Geometry**, choose **Add receiver vertex**, allow
+**Nearby devices** when prompted, and select the paired receiver. Field shows
+the fix type, estimated horizontal accuracy and HDOP. It accepts one fixed RTK
+position at the receiver's measured coordinates when the matching GST
+horizontal accuracy is positive and at most 0.10 m and the fix is within five
+seconds of the phone's UTC clock. The same capture works for points, lines and
+polygons. Cancel, loss of connection or a 25-second timeout leaves the geometry
+intact. **Add GPS vertex** remains available for phone GPS. Receiver model
+qualification, USB and antenna-height/geoid corrections are tracked in
+[Field #36](https://github.com/honua-io/honua-field/issues/36).
+
 ## Status
 
 🚧 **Early stage, active development — not yet a GA field app.** The honest

@@ -59,6 +59,8 @@
                     <Button Grid.Column="1" x:Name="DownloadSnapFeaturesButton" Text="Download snap features"
                             Clicked="OnDownloadSnapFeatures" />
                 </Grid>
+                <Button x:Name="ReceiverButton" AutomationId="GeometryReceiver" Text="Add receiver vertex"
+                        IsVisible="{OnPlatform Default=False, Android=True}" Clicked="OnReceiverCapture" />
             </VerticalStackLayout>
         </ScrollView>
     </Grid>

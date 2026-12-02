@@ -37,6 +37,12 @@ public partial class App : Application
 
 	protected override Window CreateWindow(IActivationState? activationState)
 	{
+		var early = false;
+#if ANDROID
+		early = Android.Util.Log.IsLoggable("FieldEarlyStore", Android.Util.LogPriority.Debug);
+#endif
+		Mark(early ? "window-entry-early" : "window-entry-late");
+		Task? opening = early ? OpenAsync() : null;
 		var message = new Label { Text = "Opening field data…" };
 		var retry = new Button { Text = "Retry", IsVisible = false };
 		var startup = new ContentPage
@@ -57,16 +63,18 @@ public partial class App : Application
 
 		async void OpenRecords(object? sender, EventArgs args)
 		{
+			Mark("loaded");
 			startup.Loaded -= OpenRecords;
 			retry.IsVisible = false;
 			message.Text = "Opening field data…";
 			try
 			{
 				// SQLCipher key derivation and schema upgrades can take time on older devices.
-				await Task.Run(() => _records.GetStoreAsync());
+				await (opening ?? OpenAsync());
 			}
 			catch (Exception ex)
 			{
+				opening = null;
 				Debug.WriteLine($"[Open field database] {ex.GetType().Name}");
 				message.Text = ex is InvalidOperationException
 					? ex.Message
@@ -90,12 +98,28 @@ public partial class App : Application
 				}
 			}
 
+			Mark("shell-start");
 			window.Page = new AppShell();
+			Mark("shell-installed");
 			if (_assignedWork is { } assignedWork)
 			{
 				ConnectAssignedWork(window, assignedWork);
 			}
 		}
+		Task OpenAsync() => Task.Run(async () =>
+		{
+			Mark("store-start");
+			await _records.GetStoreAsync().ConfigureAwait(false);
+			Mark("store-ready");
+		});
+	}
+
+	[Conditional("ANDROID")]
+	private static void Mark(string stage)
+	{
+#if ANDROID
+		Android.Util.Log.Info("FieldStartupStage", stage);
+#endif
 	}
 
 	private void ConnectAssignedWork(Window window, AssignedWorkPilot assignedWork)

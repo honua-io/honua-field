@@ -72,7 +72,6 @@ jobs:
           script: |
             adb -s emulator-5554 emu geo fix -122.67 45.52
             python3 scripts/e2e/measure-native-startup.py --serial emulator-5554 --apk "$RUNNER_TEMP/field-preview.apk" --helper "$RUNNER_TEMP/capture-input/input.apk" --output "$RUNNER_TEMP/capture-timing/startup"
-            python3 scripts/e2e/measure-native-capture.py --serial emulator-5554 --apk "$RUNNER_TEMP/field-preview.apk" --input-apk "$RUNNER_TEMP/capture-input/input.apk" --output "$RUNNER_TEMP/capture-timing"
       - name: Preserve timing samples and device logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

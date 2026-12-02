@@ -117,21 +117,34 @@ def run(args):
         persist()
         try:
             record = report["recordId"] = seed(device)
-            for trial in range(1, 6):
-                print(f"Process-cold offline launch {trial}/5", flush=True)
+            order = ["late", "early"] + ["early", "late", "late", "early"] * 3
+            for trial, mode in enumerate(order, 1):
+                print(f"Process-cold offline launch {trial}/{len(order)} ({mode})", flush=True)
+                device.shell("setprop", "log.tag.FieldEarlyStore", "DEBUG" if mode == "early" else "WARN")
                 device.shell("input", "keyevent", "KEYCODE_HOME")
                 device.shell("am", "force-stop", PACKAGE)
                 if device.shell("pidof " + PACKAGE + " || true"):
                     raise RuntimeError("Field continued running after force-stop")
+                device.adb("logcat", "-c")
                 result = device.shell("am", "instrument", "-w", "-e", "record", record, "-e", "launcher", launcher,
                                       HELPER + "/.StartupProbe")
                 (args.output / f"probe-{trial}.txt").write_text(result)
                 frames = device.shell("dumpsys", "gfxinfo", PACKAGE, "framestats")
                 (args.output / f"frames-{trial}.txt").write_text(frames)
-                report["trials"].append(observe(result, frames, launcher))
+                profile = device.adb("logcat", "-d", "-v", "monotonic", "-s", "FieldStartupStage:I").decode()
+                (args.output / f"stages-{trial}.txt").write_text(profile)
+                required = ["window-entry-" + mode, "loaded", "store-start", "store-ready", "shell-start", "shell-installed"]
+                if any(sum(line.strip().endswith(stage) for line in profile.splitlines()) != 1 for stage in required):
+                    raise ValueError("Startup stage marker missing or duplicate: " + profile)
+                report["trials"].append(dict(observe(result, frames, launcher), mode=mode, trial=trial,
+                                             warmup=trial <= 2))
                 persist()
-            report["medianMs"] = {k: statistics.median(t[k] for t in report["trials"])
-                                  for k in report["trials"][0] if k.endswith("Ms")}
+            report["medianMs"] = {
+                mode: {k: statistics.median(t[k] for t in report["trials"]
+                                            if t["mode"] == mode and not t["warmup"])
+                       for k in report["trials"][0] if k.endswith("Ms")}
+                for mode in ("early", "late")
+            }
             persist()
         except Exception:
             (args.output / "failure.png").write_bytes(device.adb("exec-out", "screencap", "-p"))

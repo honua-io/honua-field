@@ -4,7 +4,6 @@
 using Honua.Field.Core.Field.Forms.Cascade;
 using Honua.Field.Core.Field.Forms.Validation;
 using Honua.Field.Core.Field.Related;
-using Honua.Field.Core.Forms;
 using Honua.Sdk.Field.Forms;
 using Honua.Sdk.Field.Forms.Expressions;
 using Honua.Sdk.Field.Records;
@@ -585,7 +584,7 @@ public sealed class FormSession : ICaptureHost
 
     private FieldRecord RecomputePublishedScope(PublishedXlsFormExpressions expressions)
     {
-        var evaluation = expressions.CreateScope(Record, _parent?._publishedEvaluation);
+        var evaluation = PublishedXlsFormExpressions.CreateScope(Record, _parent?._publishedEvaluation);
         var resolving = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var state in _publishedFields!)
         {

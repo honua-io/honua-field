@@ -1,21 +1,10 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-using Honua.Field.Core.Forms;
 using Honua.Sdk.Field.Forms;
 using Honua.Sdk.Field.Records;
 
 namespace Honua.Field.Core.Field.Forms;
-
-/// <summary>
-/// Optional row-count bounds for a repeatable section (BACKLOG F-depth). The SDK <see cref="FormSection"/> in
-/// package 1.1.0 does not carry these, so they are supplied product-side (the
-/// form package wire format already declares <c>minInstances</c>/<c>maxInstances</c>)
-/// and enforced by <see cref="FormSession.Validate"/>.
-/// </summary>
-/// <param name="Min">Minimum required rows, or <see langword="null"/> for no lower bound.</param>
-/// <param name="Max">Maximum allowed rows, or <see langword="null"/> for no upper bound.</param>
-public sealed record RepeatBounds(int? Min = null, int? Max = null);
 
 /// <summary>
 /// A repeatable section and the rows captured against it. The group owns the list of

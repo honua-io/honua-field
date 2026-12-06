@@ -13,6 +13,7 @@ using Honua.Field.Core.Records;
 using Honua.Field.Core.Storage;
 using Honua.Field.Core.Sync;
 using Honua.Field.Presentation.Forms;
+using Honua.Sdk.Field.Forms;
 
 namespace Honua.Field.App;
 

@@ -131,12 +131,57 @@ public sealed partial class AssignedWorkPilot
             }
 
             using var http = AuthorizedClient(owner);
-            var package = await new FormPackageClient(http).DownloadPublishedAsync(form.FormId, path, token, form.Version)
-                .ConfigureAwait(false);
+            PublishedFormPackage package;
+            try
+            {
+                package = await new FormPackageClient(http).DownloadPublishedAsync(form.FormId, token)
+                    .ConfigureAwait(false);
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.NotFound
+                or System.Net.HttpStatusCode.Gone
+                or System.Net.HttpStatusCode.Unauthorized
+                or System.Net.HttpStatusCode.Forbidden)
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+
+                throw;
+            }
+
+            if (package.Version != form.Version)
+            {
+                throw new InvalidOperationException("The published form version does not match the assignment.");
+            }
+
             if (!package.OfflineEnabled)
             {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+
                 throw new InvalidOperationException("The assigned form does not permit offline capture or queued submissions.");
             }
+
+            var cacheDirectory = Path.GetDirectoryName(Path.GetFullPath(path))!;
+            Directory.CreateDirectory(cacheDirectory);
+            var temporaryPath = Path.Combine(cacheDirectory, Path.GetRandomFileName());
+            try
+            {
+                await File.WriteAllTextAsync(temporaryPath, package.EnvelopeJson, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                File.Move(temporaryPath, path, overwrite: true);
+            }
+            finally
+            {
+                if (File.Exists(temporaryPath))
+                {
+                    File.Delete(temporaryPath);
+                }
+            }
+
             return RequireAssetLocationPolicy(package);
         }, ct, owner);
 

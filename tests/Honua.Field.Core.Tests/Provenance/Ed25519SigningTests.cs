@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Text;
-using Honua.Field.Core.Provenance;
+using Honua.Sdk.Field.Provenance;
 
 namespace Honua.Field.Core.Tests.Provenance;
 

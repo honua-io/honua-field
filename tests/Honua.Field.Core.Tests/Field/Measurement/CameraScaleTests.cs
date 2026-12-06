@@ -1,7 +1,7 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-using Honua.Field.Core.Field.Measurement;
+using Honua.Sdk.Field.Measurement;
 
 namespace Honua.Field.Core.Tests.Field.Measurement;
 
@@ -30,9 +30,10 @@ public class CameraScaleTests
         // f = 4 mm, sensor width 6 mm, image 6000 px → f_px = 4 * 6000 / 6 = 4000 px.
         // At 5 m a 400 px feature is 400 * (5/4000) = 0.5 m.
         var scale = CameraScale.FromSensor(
-            focalLengthMillimeters: 4,
-            sensorWidthMillimeters: 6,
-            imageWidthPixels: 6000,
+            new CameraSensorGeometry(
+                FocalLengthMillimeters: 4,
+                SensorWidthMillimeters: 6,
+                ImageWidthPixels: 6000),
             distanceMeters: 5);
 
         Assert.Equal(4000, scale.FocalLengthPixels, 6);

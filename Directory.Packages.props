@@ -19,7 +19,7 @@
     in #31), then re-run restore to refresh the lockfiles.
   -->
   <PropertyGroup>
-    <HonuaSdkDotNetTrainVersion>6.3.0</HonuaSdkDotNetTrainVersion>
+    <HonuaSdkDotNetTrainVersion>6.4.0</HonuaSdkDotNetTrainVersion>
     <HonuaMobileVersion>0.1.0-alpha.4</HonuaMobileVersion>
     <GeospatialGrpcVersion>1.6.0</GeospatialGrpcVersion>
     <MauiVersion>11.0.10</MauiVersion>
@@ -56,7 +56,6 @@
     <PackageVersion Include="Microsoft.Data.Sqlite.Core" Version="11.0.0" />
     <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlcipher" Version="2.1.11" />
     <PackageVersion Include="SQLitePCLRaw.lib.e_sqlite3.ios" Version="2.1.11" />
-    <PackageVersion Include="BouncyCastle.Cryptography" Version="2.7.0" />
   </ItemGroup>
 
   <!-- App / MAUI runtime. -->

@@ -8,7 +8,9 @@ using Honua.Field.Core.Forms;
 using Honua.Field.Core.Records;
 using Honua.Field.Core.Storage;
 using Honua.Field.Core.Sync;
+using Honua.Sdk.Field.Forms;
 using Honua.Sdk.Field.Records;
+using PublishedFormSubmission = Honua.Field.Core.Forms.PublishedFormSubmission;
 
 namespace Honua.Field.Core.Tests.Forms;
 

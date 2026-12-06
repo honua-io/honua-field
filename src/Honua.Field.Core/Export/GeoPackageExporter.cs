@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Buffers.Binary;
+using System.Collections;
 using System.Globalization;
+using System.Text.Json;
+using Honua.Sdk.Field.Export;
 using Honua.Sdk.Field.Forms;
 using Honua.Sdk.Field.Records;
 using Microsoft.Data.Sqlite;
@@ -18,8 +21,8 @@ namespace Honua.Field.Core.Export;
 /// </summary>
 /// <remarks>
 /// Binary output (a <see cref="byte"/> array), unlike the text formats on
-/// <see cref="RecordExporter"/>; it reuses that type's shared value formatting so
-/// attribute strings match the CSV/GeoJSON/KML exports.
+/// <see cref="RecordExporter"/>; attribute values are formatted using the same
+/// rules as the SDK CSV/GeoJSON/KML exporters.
 /// </remarks>
 public static class GeoPackageExporter
 {
@@ -163,7 +166,7 @@ public static class GeoPackageExporter
             command.Parameters[2].Value = record.Status.ToString();
             for (var i = 0; i < fields.Count; i++)
             {
-                command.Parameters[i + 3].Value = RecordExporter.CellText(record, fields[i]);
+                command.Parameters[i + 3].Value = CellText(record, fields[i]);
             }
 
             command.ExecuteNonQuery();
@@ -199,6 +202,39 @@ public static class GeoPackageExporter
         command.CommandText = sql;
         command.ExecuteNonQuery();
     }
+
+    private static string CellText(FieldRecord record, FormField field)
+    {
+        if (FormFieldTypes.IsMedia(field.Type))
+        {
+            return string.Join(';', record.Media
+                .Where(m => string.IsNullOrWhiteSpace(m.FieldId) ||
+                            string.Equals(m.FieldId, field.FieldId, StringComparison.OrdinalIgnoreCase))
+                .Select(m => m.FileName));
+        }
+
+        if (!record.Values.TryGetValue(field.FieldId, out var value) || value is null)
+        {
+            return string.Empty;
+        }
+
+        return value switch
+        {
+            string s => s,
+            bool b => b ? "true" : "false",
+            string[] arr => string.Join(';', arr),
+            IEnumerable enumerable and not string => string.Join(';', enumerable.Cast<object?>().Select(ToText)),
+            _ => ToText(value),
+        };
+    }
+
+    private static string ToText(object? value) => value switch
+    {
+        null => string.Empty,
+        JsonElement element => element.ValueKind == JsonValueKind.String ? element.GetString() ?? string.Empty : element.GetRawText(),
+        IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+        _ => value.ToString() ?? string.Empty,
+    };
 
     private static string Quote(string identifier) => $"\"{identifier.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 }

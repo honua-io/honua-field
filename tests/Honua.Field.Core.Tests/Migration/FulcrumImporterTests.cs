@@ -1,7 +1,7 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-using Honua.Field.Core.Migration;
+using Honua.Sdk.Field.Migration;
 using Honua.Sdk.Field.Forms;
 
 namespace Honua.Field.Core.Tests.Migration;

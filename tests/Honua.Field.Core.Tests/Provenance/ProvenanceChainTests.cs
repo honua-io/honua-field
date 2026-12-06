@@ -3,7 +3,7 @@
 
 using System.Text;
 using Honua.Field.Core.Enterprise;
-using Honua.Field.Core.Provenance;
+using Honua.Sdk.Field.Provenance;
 
 namespace Honua.Field.Core.Tests.Provenance;
 
@@ -15,14 +15,17 @@ public class ProvenanceChainTests
 
     private static ProvenanceChain CaptureOnly(byte[] priv, byte[]? content = null) =>
         ProvenanceChainBuilder.StartCapture(
-            ContentHash.Sha256Hex(content ?? Photo),
-            CapturedAt,
-            actorId: "field-user-7",
-            deviceId: "device-abc",
-            privateKey: priv,
-            latitude: 48.1173,
-            longitude: 11.51667,
-            accuracyMeters: 0.03);
+            new CaptureProvenance
+            {
+                ContentSha256 = ContentHash.Sha256Hex(content ?? Photo),
+                CapturedAtUtc = CapturedAt,
+                CapturingUserId = "field-user-7",
+                DeviceId = "device-abc",
+                Latitude = 48.1173,
+                Longitude = 11.51667,
+                AccuracyMeters = 0.03,
+            },
+            priv);
 
     // --- happy path -----------------------------------------------------------
 
@@ -47,11 +50,25 @@ public class ProvenanceChainTests
 
         var chain = CaptureOnly(capPriv);
         chain = ProvenanceChainBuilder.AppendEdit(
-            chain, ContentHash.Sha256Hex(Redacted), CapturedAt.AddMinutes(5),
-            actorId: "field-user-7", deviceId: "device-abc", privateKey: editPriv, note: "blurred faces");
+            chain,
+            new ProvenanceEditStep
+            {
+                NewContentSha256 = ContentHash.Sha256Hex(Redacted),
+                EditedAtUtc = CapturedAt.AddMinutes(5),
+                ActorId = "field-user-7",
+                DeviceId = "device-abc",
+                Note = "blurred faces",
+            },
+            editPriv);
         chain = ProvenanceChainBuilder.AppendSync(
-            chain, CapturedAt.AddMinutes(20),
-            actorId: "sync-service", deviceId: "device-abc", privateKey: syncPriv);
+            chain,
+            new ProvenanceSyncStep
+            {
+                SyncedAtUtc = CapturedAt.AddMinutes(20),
+                ActorId = "sync-service",
+                DeviceId = "device-abc",
+            },
+            syncPriv);
 
         Assert.Equal(3, chain.Assertions.Count);
 
@@ -78,8 +95,15 @@ public class ProvenanceChainTests
         };
 
         var chain = ProvenanceChainBuilder.AppendEdit(
-            CaptureOnly(capPriv), ContentHash.Sha256Hex(Redacted), CapturedAt.AddMinutes(1),
-            session, deviceId: "device-abc", privateKey: editPriv);
+            CaptureOnly(capPriv),
+            new ProvenanceEditStep
+            {
+                NewContentSha256 = ContentHash.Sha256Hex(Redacted),
+                EditedAtUtc = CapturedAt.AddMinutes(1),
+                ActorId = session.UserId,
+                DeviceId = "device-abc",
+            },
+            editPriv);
 
         Assert.Equal("sso-user-42", chain.Head!.Assertion.ActorId);
         Assert.True(ProvenanceChainVerifier.VerifyChain(chain).IsValid);
@@ -108,8 +132,15 @@ public class ProvenanceChainTests
 
         var chain = CaptureOnly(capPriv);
         chain = ProvenanceChainBuilder.AppendEdit(
-            chain, ContentHash.Sha256Hex(Redacted), CapturedAt.AddMinutes(5),
-            "field-user-7", "device-abc", editPriv);
+            chain,
+            new ProvenanceEditStep
+            {
+                NewContentSha256 = ContentHash.Sha256Hex(Redacted),
+                EditedAtUtc = CapturedAt.AddMinutes(5),
+                ActorId = "field-user-7",
+                DeviceId = "device-abc",
+            },
+            editPriv);
 
         // Move the recorded location of the edit step after signing.
         var tampered = chain.Assertions[1] with
@@ -131,8 +162,25 @@ public class ProvenanceChainTests
         var (syncPriv, _) = Ed25519Signing.GenerateKeyPair();
 
         var chain = CaptureOnly(capPriv);
-        chain = ProvenanceChainBuilder.AppendEdit(chain, ContentHash.Sha256Hex(Redacted), CapturedAt.AddMinutes(5), "u", "d", editPriv);
-        chain = ProvenanceChainBuilder.AppendSync(chain, CapturedAt.AddMinutes(20), "u", "d", syncPriv);
+        chain = ProvenanceChainBuilder.AppendEdit(
+            chain,
+            new ProvenanceEditStep
+            {
+                NewContentSha256 = ContentHash.Sha256Hex(Redacted),
+                EditedAtUtc = CapturedAt.AddMinutes(5),
+                ActorId = "u",
+                DeviceId = "d",
+            },
+            editPriv);
+        chain = ProvenanceChainBuilder.AppendSync(
+            chain,
+            new ProvenanceSyncStep
+            {
+                SyncedAtUtc = CapturedAt.AddMinutes(20),
+                ActorId = "u",
+                DeviceId = "d",
+            },
+            syncPriv);
 
         // Drop the middle (edit) link. The sync step's prior-hash no longer matches.
         var spliced = new ProvenanceChain([chain.Assertions[0], chain.Assertions[2]]);
@@ -149,7 +197,16 @@ public class ProvenanceChainTests
         var (editPriv, _) = Ed25519Signing.GenerateKeyPair();
 
         var chain = CaptureOnly(capPriv);
-        chain = ProvenanceChainBuilder.AppendEdit(chain, ContentHash.Sha256Hex(Redacted), CapturedAt.AddMinutes(5), "u", "d", editPriv);
+        chain = ProvenanceChainBuilder.AppendEdit(
+            chain,
+            new ProvenanceEditStep
+            {
+                NewContentSha256 = ContentHash.Sha256Hex(Redacted),
+                EditedAtUtc = CapturedAt.AddMinutes(5),
+                ActorId = "u",
+                DeviceId = "d",
+            },
+            editPriv);
 
         // Re-sign the edit step with a different prior hash (a re-rooted chain). The
         // signature is valid for the forged assertion, but the link no longer matches
@@ -195,7 +252,16 @@ public class ProvenanceChainTests
         var (editPriv, _) = Ed25519Signing.GenerateKeyPair();
 
         var chain = CaptureOnly(capPriv);
-        chain = ProvenanceChainBuilder.AppendEdit(chain, ContentHash.Sha256Hex(Redacted), CapturedAt.AddMinutes(5), "u", "d", editPriv);
+        chain = ProvenanceChainBuilder.AppendEdit(
+            chain,
+            new ProvenanceEditStep
+            {
+                NewContentSha256 = ContentHash.Sha256Hex(Redacted),
+                EditedAtUtc = CapturedAt.AddMinutes(5),
+                ActorId = "u",
+                DeviceId = "d",
+            },
+            editPriv);
 
         // Take only the (non-genesis) edit step as a standalone chain.
         var headless = new ProvenanceChain([chain.Assertions[1]]);
@@ -232,11 +298,12 @@ public class ProvenanceChainTests
         Assert.True(ProvenanceChainVerifier.VerifyChain(forged).IsValid);
 
         // ...but anchoring the genesis to a registered device key rejects it.
-        var anchored = ProvenanceChainVerifier.VerifyChain(forged, new[] { registeredDevicePub });
+        var trust = new ProvenanceTrustOptions([registeredDevicePub]);
+        var anchored = ProvenanceChainVerifier.VerifyChain(forged, trust);
         Assert.Equal(ProvenanceChainStatus.UntrustedSigner, anchored.Status);
         Assert.Equal(0, anchored.BreakIndex);
 
-        var anchoredWithContent = ProvenanceChainVerifier.Verify(forged, Photo, new[] { registeredDevicePub });
+        var anchoredWithContent = ProvenanceChainVerifier.Verify(forged, Photo, trust);
         Assert.Equal(ProvenanceChainStatus.UntrustedSigner, anchoredWithContent.Status);
     }
 
@@ -246,8 +313,9 @@ public class ProvenanceChainTests
         var (priv, pub) = Ed25519Signing.GenerateKeyPair();
         var chain = CaptureOnly(priv);
 
-        Assert.True(ProvenanceChainVerifier.VerifyChain(chain, new[] { pub }).IsValid);
-        Assert.Equal(ProvenanceChainStatus.Valid, ProvenanceChainVerifier.Verify(chain, Photo, new[] { pub }).Status);
+        var trust = new ProvenanceTrustOptions([pub]);
+        Assert.True(ProvenanceChainVerifier.VerifyChain(chain, trust).IsValid);
+        Assert.Equal(ProvenanceChainStatus.Valid, ProvenanceChainVerifier.Verify(chain, Photo, trust).Status);
     }
 
     [Fact]
@@ -258,20 +326,31 @@ public class ProvenanceChainTests
 
         var chain = CaptureOnly(capPriv);
         chain = ProvenanceChainBuilder.AppendEdit(
-            chain, ContentHash.Sha256Hex(Redacted), CapturedAt.AddMinutes(5),
-            actorId: "field-user-7", deviceId: "device-abc", privateKey: editPriv, note: "blurred faces");
+            chain,
+            new ProvenanceEditStep
+            {
+                NewContentSha256 = ContentHash.Sha256Hex(Redacted),
+                EditedAtUtc = CapturedAt.AddMinutes(5),
+                ActorId = "field-user-7",
+                DeviceId = "device-abc",
+                Note = "blurred faces",
+            },
+            editPriv);
 
         // Anchoring only the genesis is satisfied — the capture signer is trusted.
-        Assert.True(ProvenanceChainVerifier.VerifyChain(chain, new[] { capPub }).IsValid);
+        Assert.True(ProvenanceChainVerifier.VerifyChain(chain, new ProvenanceTrustOptions([capPub])).IsValid);
 
         // Requiring every step exposes the edit step's unregistered signer.
-        var strict = ProvenanceChainVerifier.VerifyChain(chain, new[] { capPub }, requireEveryStepTrusted: true);
+        var strict = ProvenanceChainVerifier.VerifyChain(
+            chain,
+            new ProvenanceTrustOptions([capPub], ProvenanceTrustPolicy.EveryStep));
         Assert.Equal(ProvenanceChainStatus.UntrustedSigner, strict.Status);
         Assert.Equal(1, strict.BreakIndex);
 
         // With both signers registered, the strict check passes.
         Assert.True(ProvenanceChainVerifier.VerifyChain(
-            chain, new[] { capPub, editPub }, requireEveryStepTrusted: true).IsValid);
+            chain,
+            new ProvenanceTrustOptions([capPub, editPub], ProvenanceTrustPolicy.EveryStep)).IsValid);
     }
 
     [Fact]
@@ -281,11 +360,11 @@ public class ProvenanceChainTests
         var chain = CaptureOnly(priv);
 
         Assert.Throws<ArgumentException>(() =>
-            ProvenanceChainVerifier.VerifyChain(chain, Array.Empty<byte[]>()));
+            ProvenanceChainVerifier.VerifyChain(chain, new ProvenanceTrustOptions([])));
         Assert.Throws<ArgumentNullException>(() =>
             ProvenanceChainVerifier.VerifyChain(chain, null!));
         Assert.Throws<ArgumentException>(() =>
-            ProvenanceChainVerifier.Verify(chain, Photo, Array.Empty<byte[]>()));
+            ProvenanceChainVerifier.Verify(chain, Photo, new ProvenanceTrustOptions([])));
     }
 
     [Fact]
@@ -300,9 +379,9 @@ public class ProvenanceChainTests
     {
         var (priv, _) = Ed25519Signing.GenerateKeyPair();
         Assert.Throws<InvalidOperationException>(() =>
-            ProvenanceChainBuilder.AppendSync(new ProvenanceChain([]), CapturedAt, "u", "d", priv));
+            ProvenanceChainBuilder.AppendSync(new ProvenanceChain([]), new ProvenanceSyncStep { SyncedAtUtc = CapturedAt, ActorId = "u", DeviceId = "d" }, priv));
         Assert.Throws<ArgumentException>(() =>
-            ProvenanceChainBuilder.StartCapture("hash", CapturedAt, "", "d", priv));
+            ProvenanceChainBuilder.StartCapture(new CaptureProvenance { ContentSha256 = "hash", CapturedAtUtc = CapturedAt, CapturingUserId = "", DeviceId = "d" }, priv));
         Assert.Throws<ArgumentNullException>(() =>
             ProvenanceChainVerifier.Verify(CaptureOnly(priv), null!));
     }

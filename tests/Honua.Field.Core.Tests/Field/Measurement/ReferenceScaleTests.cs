@@ -1,7 +1,7 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-using Honua.Field.Core.Field.Measurement;
+using Honua.Sdk.Field.Measurement;
 
 namespace Honua.Field.Core.Tests.Field.Measurement;
 

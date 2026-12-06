@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Text;
-using Honua.Field.Core.Provenance;
+using Honua.Sdk.Field.Provenance;
 
 namespace Honua.Field.Core.Tests.Provenance;
 
@@ -12,14 +12,17 @@ public class ProvenanceTests
     private static readonly byte[] Photo = Encoding.UTF8.GetBytes("...pretend JPEG bytes...");
 
     private static SignedProvenance SignSample(byte[] priv, byte[]? content = null) => ProvenanceSigner.Sign(
-        ContentHash.Sha256Hex(content ?? Photo),
-        CapturedAt,
-        capturingUserId: "field-user-7",
-        deviceId: "device-abc",
-        privateKey: priv,
-        latitude: 48.1173,
-        longitude: 11.51667,
-        accuracyMeters: 0.03);
+        new CaptureProvenance
+        {
+            ContentSha256 = ContentHash.Sha256Hex(content ?? Photo),
+            CapturedAtUtc = CapturedAt,
+            CapturingUserId = "field-user-7",
+            DeviceId = "device-abc",
+            Latitude = 48.1173,
+            Longitude = 11.51667,
+            AccuracyMeters = 0.03,
+        },
+        priv);
 
     // --- content hash ---------------------------------------------------------
 
@@ -121,9 +124,9 @@ public class ProvenanceTests
     {
         var priv = Ed25519Signing.GenerateKeyPair().PrivateKey;
         Assert.Throws<ArgumentException>(() =>
-            ProvenanceSigner.Sign("  ", CapturedAt, "u", "d", priv));
+            ProvenanceSigner.Sign(new CaptureProvenance { ContentSha256 = "  ", CapturedAtUtc = CapturedAt, CapturingUserId = "u", DeviceId = "d" }, priv));
         Assert.Throws<ArgumentException>(() =>
-            ProvenanceSigner.Sign("hash", CapturedAt, "", "d", priv));
+            ProvenanceSigner.Sign(new CaptureProvenance { ContentSha256 = "hash", CapturedAtUtc = CapturedAt, CapturingUserId = "", DeviceId = "d" }, priv));
         Assert.Throws<ArgumentNullException>(() =>
             ProvenanceSigner.Sign((CaptureProvenance)null!, priv));
     }

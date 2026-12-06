@@ -119,7 +119,7 @@ public class GeoServicesGrpcFeatureAddsTests
             }, nativeWkid: 4326);
             var binding = new OrdinaryReplayRequest(scope.Principal, scope.NativeOrigin, () => true, async () =>
             {
-                rollback = await entry.CheckpointOrdinaryAddAsync(book.SaveAsync);
+                rollback = await entry.CheckpointOrdinaryAddAsync(e => book.SaveAsync(e));
                 if (!sendFirstEdit)
                 {
                     sessions.Set(other);

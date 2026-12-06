@@ -16,7 +16,8 @@ namespace Honua.Field.App.Services;
 
 /// <summary>Opens new and resumed inspections with the same save and submit behavior.</summary>
 public sealed class PublishedInspectionPages(AppSettings settings, RecordBook book,
-    IHttpClientFactory clients, IRelatedRecordStore related, IAuthSessionStore sessions)
+    IHttpClientFactory clients, IRelatedRecordStore related, IAuthSessionStore sessions,
+    FormCaptureCoordinator? formCoordinator = null)
 {
     /// <summary>Captures the published inspection into the owning worker's assigned-work queue.</summary>
     public FormPage CreateAssigned(PublishedFormPackage package, AuthSession owner, Honua.Sdk.Field.Tasks.WorkTask task,
@@ -26,7 +27,8 @@ public sealed class PublishedInspectionPages(AppSettings settings, RecordBook bo
         var session = package.CreateSession(commandId.ToString("N"));
         var model = new FormPageViewModel(session);
         var page = new FormPage(model, clients, related, book, () =>
-            ReferenceEquals(sessions.Current, owner) && settings.BaseUri == pilot.Server);
+            ReferenceEquals(sessions.Current, owner) && settings.BaseUri == pilot.Server,
+            formCoordinator);
         if (task.Type == "inspection")
         {
             page.ConditionPicker.ItemsSource = new[] { "1", "2", "3", "4", "5" };
@@ -83,7 +85,8 @@ public sealed class PublishedInspectionPages(AppSettings settings, RecordBook bo
         var model = new FormPageViewModel(session, package.OfflineEnabled);
         var page = new FormPage(model, clients, related, book, () =>
             settings.BaseUri == server && settings.FormId == package.Definition.FormId
-            && AuthHeaderHandler.CaptureReplayPrincipal(sessions) == principal);
+            && AuthHeaderHandler.CaptureReplayPrincipal(sessions) == principal,
+            formCoordinator);
         var busy = false;
         PublishedFormSubmission? pending = null;
         string? attemptKey = null;

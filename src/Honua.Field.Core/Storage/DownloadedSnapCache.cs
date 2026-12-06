@@ -28,13 +28,13 @@ public sealed class DownloadedSnapCache(string databasePath, string encryptionKe
     }
 
     /// <summary>Returns the last complete snapshot saved for this scope.</summary>
-    public async Task<SnapTarget[]> ReadAsync(OrdinaryReplayScope scope)
+    public async Task<SnapTarget[]> ReadAsync(OrdinaryReplayScope scope, CancellationToken cancellationToken = default)
     {
-        await using var connection = await OpenAsync(CancellationToken.None).ConfigureAwait(false);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT paths FROM field_downloaded_snapshots WHERE scope = $scope;";
         command.Parameters.AddWithValue("$scope", scope.StorageKey());
-        return await command.ExecuteScalarAsync().ConfigureAwait(false) is string paths
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is string paths
             ? JsonSerializer.Deserialize(paths, DownloadedSnapJson.Default.SnapTargetArray) ?? []
             : [];
     }

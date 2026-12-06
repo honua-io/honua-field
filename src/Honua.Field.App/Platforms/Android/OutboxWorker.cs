@@ -97,7 +97,7 @@ public sealed class OutboxWorker(Context context, WorkerParameters parameters) :
         await ForegroundSyncGate.Instance.WaitAsync(cancellationToken);
         try
         {
-            await book.InitializeAsync();
+            await book.InitializeAsync(cancellationToken);
             if (services.GetRequiredService<IAuthSessionStore>().Current is null)
             {
                 await services.GetRequiredService<AuthSessionManager>().RestoreAsync(cancellationToken);
@@ -109,16 +109,22 @@ public sealed class OutboxWorker(Context context, WorkerParameters parameters) :
                 return false;
             }
 
-            var sync = new SyncCenterViewModel(entries, replay.UploadAsync, null, null,
-                book.SaveAsync, replay.UploadBatchAsync,
-                logger: services.GetRequiredService<ILogger<SyncCenterViewModel>>(),
-                replayPublished: publishedReplay is not null
-                    ? (entry, ct) => publishedReplay.ReplayAsync(entry, ct)
-                    : null,
-                replayOrdinaryPhotos: entry => replay.ReplayPhotosAsync(entry, cancellationToken),
-                canDispatchOrdinaryRecord: replay.CanReplay,
-                checkpointOrdinaryAddsAtDispatch: true,
-                persistBatch: book.SaveBatchAsync);
+            var sync = new SyncCenterViewModel(
+                entries,
+                new SyncCenterDependencies
+                {
+                    Uploader = replay.UploadAsync,
+                    Persist = entry => book.SaveAsync(entry, cancellationToken),
+                    PersistBatch = batch => book.SaveBatchAsync(batch, cancellationToken),
+                    BatchUploader = replay.UploadBatchAsync,
+                    Logger = services.GetRequiredService<ILogger<SyncCenterViewModel>>(),
+                    ReplayPublished = publishedReplay is not null
+                        ? (entry, ct) => publishedReplay.ReplayAsync(entry, ct)
+                        : null,
+                    ReplayOrdinaryPhotos = entry => replay.ReplayPhotosAsync(entry, cancellationToken),
+                    CanDispatchOrdinaryRecord = replay.CanReplay,
+                    CheckpointOrdinaryAddsAtDispatch = true,
+                });
             await sync.SyncAsync(cancellationToken);
             return entries.Any(entry => IsReplayable(entry, replay, publishedReplay));
         }

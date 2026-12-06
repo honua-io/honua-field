@@ -128,7 +128,7 @@ public sealed class OrdinaryRecordReplay(
             {
                 foreach (var entry in entries)
                 {
-                    rollbacks.Add(await entry.CheckpointOrdinaryAddAsync(book.SaveAsync));
+                    rollbacks.Add(await entry.CheckpointOrdinaryAddAsync(e => book.SaveAsync(e, ct)));
                 }
             }
             catch
@@ -173,7 +173,7 @@ public sealed class OrdinaryRecordReplay(
         using var lease = syncPool.Acquire(request);
         var sync = lease.Sync;
         return await OrdinaryPhotoReplay.ReplayAsync(entry, sync, scope.Target,
-            CaptureFiles.MediaDirectory, book.SaveAsync, cancellationToken).ConfigureAwait(false);
+            CaptureFiles.MediaDirectory, e => book.SaveAsync(e, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ScopedLayerDownload> OpenDownloadAsync(OrdinaryReplayScope scope, CancellationToken ct = default)

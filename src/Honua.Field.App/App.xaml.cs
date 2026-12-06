@@ -1,10 +1,12 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Diagnostics;
 using Honua.Field.App.Services;
 using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Storage;
+using Honua.Field.Presentation.Diagnostics;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Field.App;
 
@@ -14,25 +16,53 @@ public partial class App : Application
 	private readonly AuthSessionManager _auth;
 	private readonly IAuthSessionStore _sessions;
 	private readonly AssignedWorkPilot? _assignedWork;
+	private readonly ILogger<App> _logger;
+	private readonly ICrashDiagnosticsSink? _crashDiagnostics;
 
-	public App(LazyRecordStore records, AuthSessionManager auth, IAuthSessionStore sessions, AssignedWorkPilot? assignedWork = null)
+	public App(
+		LazyRecordStore records,
+		AuthSessionManager auth,
+		IAuthSessionStore sessions,
+		AssignedWorkPilot? assignedWork = null,
+		ILogger<App>? logger = null,
+		ICrashDiagnosticsSink? crashDiagnostics = null)
 	{
 		_records = records;
 		_auth = auth;
 		_sessions = sessions;
 		_assignedWork = assignedWork;
+		_logger = logger ?? NullLogger<App>.Instance;
+		_crashDiagnostics = crashDiagnostics;
 		InitializeComponent();
 
-		// Safety net for fire-and-forget event handlers (async void) and background
-		// tasks: surface otherwise-swallowed exceptions to the log instead of losing
-		// them. A production build would route these to telemetry.
+		// Release-safe safety net for unobserved background tasks and unhandled
+		// domain exceptions: route to ILogger and the bounded local crash log
+		// instead of Debug.WriteLine (which is compiled out in Release builds).
 		TaskScheduler.UnobservedTaskException += (_, e) =>
 		{
-			Debug.WriteLine($"[Unobserved] {e.Exception}");
+			RecordGlobalException("UnobservedTaskException", e.Exception, e.Exception, isTerminating: false);
 			e.SetObserved();
 		};
 		AppDomain.CurrentDomain.UnhandledException += (_, e) =>
-			Debug.WriteLine($"[Unhandled] {e.ExceptionObject}");
+			RecordGlobalException("UnhandledException", e.ExceptionObject as Exception, e.ExceptionObject, e.IsTerminating);
+	}
+
+	private void RecordGlobalException(string source, Exception? exception, object? rawObject, bool isTerminating)
+	{
+		if (_crashDiagnostics is not null)
+		{
+			_crashDiagnostics.RecordException(source, exception, rawObject, isTerminating);
+			return;
+		}
+
+		if (isTerminating)
+		{
+			_logger.LogCritical(exception, "Unhandled fatal exception from {Source}.", source);
+		}
+		else
+		{
+			_logger.LogError(exception, "Unhandled exception from {Source}.", source);
+		}
 	}
 
 	protected override Window CreateWindow(IActivationState? activationState)
@@ -67,7 +97,7 @@ public partial class App : Application
 			}
 			catch (Exception ex)
 			{
-				Debug.WriteLine($"[Open field database] {ex.GetType().Name}");
+				_logger.LogError(ex, "Failed to open field database ({ExceptionType}).", ex.GetType().Name);
 				message.Text = ex is InvalidOperationException
 					? ex.Message
 					: "Field data could not be opened. Unlock the device and retry. If this persists, keep the app installed and contact your administrator.";
@@ -86,7 +116,7 @@ public partial class App : Application
 				}
 				catch (Exception ex)
 				{
-					Debug.WriteLine($"[Restore assigned-work session] {ex.GetType().Name}");
+					_logger.LogWarning(ex, "Failed to restore assigned-work session ({ExceptionType}).", ex.GetType().Name);
 				}
 			}
 
@@ -120,7 +150,7 @@ public partial class App : Application
 			}
 			catch (Exception ex)
 			{
-				Debug.WriteLine($"[Assigned-work sync] {ex.GetType().Name}");
+				_logger.LogWarning(ex, "Assigned-work synchronization failed ({ExceptionType}).", ex.GetType().Name);
 			}
 		}
 
@@ -134,5 +164,4 @@ public partial class App : Application
 			lifecycle.Dispose();
 		}
 	}
-
 }

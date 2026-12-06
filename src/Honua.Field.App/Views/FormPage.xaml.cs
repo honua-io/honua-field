@@ -57,7 +57,7 @@ public partial class FormPage : ContentPage
             new MauiFieldLocationService(),
             new MauiFieldMediaCaptureService(),
             new MauiFieldFilePickerService(),
-            timingMark: CaptureTiming.Mark);
+            timingMark: static stage => CaptureTiming.Mark(stage));
         InitializeComponent();
 #if IOS
         // Keep the floating Shell tab bar away from the editor actions. The

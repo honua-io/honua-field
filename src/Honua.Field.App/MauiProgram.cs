@@ -377,7 +377,7 @@ public static class MauiProgram
 			sp.GetRequiredService<IFieldLocationService>(),
 			sp.GetRequiredService<IFieldMediaCaptureService>(),
 			sp.GetRequiredService<IFieldFilePickerService>(),
-			timingMark: CaptureTiming.Mark,
+			timingMark: static stage => CaptureTiming.Mark(stage),
 			logger: sp.GetService<ILogger<FormCaptureCoordinator>>()));
 
 		// Shell tab pages resolved via constructor injection (no static service locator).

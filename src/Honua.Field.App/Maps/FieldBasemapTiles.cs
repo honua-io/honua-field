@@ -11,6 +11,9 @@ public sealed class FieldBasemapTiles : IDisposable
     /// <summary>Per-tile network deadline so a slow fetch releases its concurrency slot quickly.</summary>
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(20);
 
+    /// <summary>Maximum allowed byte size for a single downloaded raster tile response.</summary>
+    public const int MaxTileResponseBytes = BasemapTileCache.DefaultMaxTileResponseBytes;
+
     private readonly HttpClient _http;
     private readonly HttpClient _offlineHttp;
     private readonly BasemapTileCache _disk;
@@ -21,7 +24,7 @@ public sealed class FieldBasemapTiles : IDisposable
 #endif
     private readonly string _template;
     private readonly SemaphoreSlim _gate = new(6); // be polite to the tile server
-    private volatile bool _disposed;
+    private int _disposed;
 
     /// <summary>
     /// Creates a loader with a descriptive User-Agent (required by the OSM tile
@@ -52,7 +55,7 @@ public sealed class FieldBasemapTiles : IDisposable
 
     internal async Task<byte[]?> ReadVisibleTileAsync(TileCoordinate tile, Func<byte[], bool> accept, CancellationToken ct)
     {
-        if (_disposed)
+        if (Volatile.Read(ref _disposed) != 0)
         {
             return null;
         }
@@ -74,9 +77,16 @@ public sealed class FieldBasemapTiles : IDisposable
             return cached;
         }
 
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        var acquired = false;
         try
         {
+            await _gate.WaitAsync(ct).ConfigureAwait(false);
+            acquired = true;
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return null;
+            }
+
             var bytes = await DownloadAsync(_http, tile.Zoom, tile.X, tile.Y, ct).ConfigureAwait(false);
             if (bytes is null || !accept(bytes))
             {
@@ -86,9 +96,16 @@ public sealed class FieldBasemapTiles : IDisposable
             await _disk.TryWriteAsync(tile, bytes, ct).ConfigureAwait(false);
             return bytes;
         }
+        catch (ObjectDisposedException) when (Volatile.Read(ref _disposed) != 0)
+        {
+            return null;
+        }
         finally
         {
-            _gate.Release();
+            if (acquired)
+            {
+                ReleaseGateSafe();
+            }
         }
     }
 
@@ -103,30 +120,41 @@ public sealed class FieldBasemapTiles : IDisposable
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(RequestTimeout);
 
-        using var response = await http.GetAsync(url, cts.Token).ConfigureAwait(false);
+        using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
             return null;
         }
 
-        return await response.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false);
+        return await BasemapTileCache.ReadBoundedResponseAsync(response.Content, MaxTileResponseBytes, cts.Token).ConfigureAwait(false);
     }
 
     /// <summary>Verifies cached tiles and fetches missing tiles from an offline-capable source.</summary>
     public Task<OfflineAreaDownload> PrefetchAreaAsync(
         OfflineAreaPlan plan,
         IProgress<int>? progress = null,
-        CancellationToken cancellationToken = default) =>
-        OfflineAreaDownload.RunAsync(plan, EnsureCachedAsync, progress, cancellationToken);
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        var protectedTiles = new HashSet<TileCoordinate>(plan.Tiles);
+        return OfflineAreaDownload.RunAsync(
+            plan,
+            (tile, ct) => EnsureCachedAsync(tile, protectedTiles, ct),
+            progress,
+            cancellationToken);
+    }
 
     /// <summary>Whether the active tile source allows explicit downloads.</summary>
     public bool SupportsOfflineDownloads { get; }
 
-    private async ValueTask<bool> EnsureCachedAsync(TileCoordinate tile, CancellationToken cancellationToken)
+    private async ValueTask<bool> EnsureCachedAsync(
+        TileCoordinate tile,
+        IReadOnlySet<TileCoordinate> protectedTiles,
+        CancellationToken cancellationToken)
     {
         try
         {
-            if (await _disk.TryReadAsync(tile, _acceptRaster, cancellationToken).ConfigureAwait(false))
+            if (await _disk.TryReadAsync(tile, _acceptRaster, protectedTiles, cancellationToken).ConfigureAwait(false))
             {
                 return true;
             }
@@ -136,16 +164,31 @@ public sealed class FieldBasemapTiles : IDisposable
                 return false;
             }
 
-            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return false;
+            }
+
+            var acquired = false;
             try
             {
+                await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                acquired = true;
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    return false;
+                }
+
                 var bytes = await DownloadAsync(_offlineHttp, tile.Zoom, tile.X, tile.Y, cancellationToken).ConfigureAwait(false);
                 return bytes is not null && _acceptRaster(bytes)
-                    && await _disk.TryWriteAsync(tile, bytes, cancellationToken).ConfigureAwait(false);
+                    && await _disk.TryWriteAsync(tile, bytes, protectedTiles, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
-                _gate.Release();
+                if (acquired)
+                {
+                    ReleaseGateSafe();
+                }
             }
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
@@ -155,6 +198,27 @@ public sealed class FieldBasemapTiles : IDisposable
         }
     }
 
+    private void ReleaseGateSafe()
+    {
+        try
+        {
+            _gate.Release();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Disposed concurrently during shutdown.
+        }
+    }
+
     /// <inheritdoc />
-    public void Dispose() => _disposed = true;
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        _gate.Dispose();
+        _disk.Dispose();
+    }
 }

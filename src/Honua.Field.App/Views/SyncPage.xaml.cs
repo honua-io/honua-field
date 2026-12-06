@@ -101,7 +101,8 @@ public partial class SyncPage : ContentPage
             checkpointOrdinaryAddsAtDispatch: true,
             pulledScope: () => pullScope is { } scope && _ordinaryReplay.MatchesPullScope(scope) ? scope : null,
             audit: _audit,
-            auditUserId: CurrentAuditUserId);
+            auditUserId: CurrentAuditUserId,
+            persistBatch: _book.SaveBatchAsync);
         BindingContext = vm;
         var command = new Command(
             async () => await RunSyncAsync(),

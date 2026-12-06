@@ -284,21 +284,28 @@ public static class MauiProgram
 		builder.Services.AddHttpClient(FeatureAttachmentDownloadHttpClient, client => client.Timeout = ServerRequestTimeout)
 			.ConfigurePrimaryHttpMessageHandler(CreateScopedRestHandler);
 
-		// Ordinary phone feature operations use the authenticated native Honua pipeline.
-		builder.Services.AddSingleton<Func<OrdinaryReplayRequest, GeoServicesFeatureSync>>(sp => binding =>
-		{
-			var clients = sp.GetRequiredService<IHttpClientFactory>();
-			var handler = sp.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(GrpcHttpClient);
-			var grpc = new HttpClient(binding.Bind(handler))
+		// Ordinary phone feature operations reuse a scoped authenticated native Honua pipeline
+		// (HttpClient + GeoServicesFeatureSync + GrpcChannel) per (principal, origin) scope,
+		// preserving AllowAutoRedirect=false, UseCookies=false, SPKI pinning, and AuthHeaderHandler
+		// while disposing cleanly on session change or shutdown.
+		builder.Services.AddSingleton(sp => new ScopedFeatureSyncPool(
+			sp.GetRequiredService<IAuthSessionStore>(),
+			() =>
 			{
-				BaseAddress = settings.GrpcDevelopmentBaseAddress ?? settings.BaseUri,
-				Timeout = ServerRequestTimeout,
-			};
-			return new GeoServicesFeatureSync(
-				grpc, grpcHttp: grpc, grpcDevelopmentBaseAddress: settings.GrpcDevelopmentBaseAddress,
-				nativeOnly: true, signedDownloadHttp: clients.CreateClient(FeatureAttachmentDownloadHttpClient),
-				nativeReplay: binding);
-		});
+				var clients = sp.GetRequiredService<IHttpClientFactory>();
+				var handler = sp.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(GrpcHttpClient);
+				var grpc = new HttpClient(OrdinaryReplayRequest.BindAmbient(handler))
+				{
+					BaseAddress = settings.GrpcDevelopmentBaseAddress ?? settings.BaseUri,
+					Timeout = ServerRequestTimeout,
+				};
+				var signedDownload = clients.CreateClient(FeatureAttachmentDownloadHttpClient);
+				var sync = new GeoServicesFeatureSync(
+					grpc, grpcHttp: grpc, grpcDevelopmentBaseAddress: settings.GrpcDevelopmentBaseAddress,
+					nativeOnly: true, signedDownloadHttp: signedDownload,
+					useAmbientNativeReplay: true);
+				return new ScopedFeatureSyncChannel(sync, grpc, signedDownload);
+			}));
 		builder.Services.AddSingleton<Func<Task<SqliteSelectiveSyncStore>>>(_ => async () =>
 			new SqliteSelectiveSyncStore(dbPath, await databaseKey.GetOrCreateAsync().ConfigureAwait(false)));
 		builder.Services.AddSingleton<OrdinaryRecordReplay>();

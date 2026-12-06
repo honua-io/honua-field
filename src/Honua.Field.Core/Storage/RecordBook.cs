@@ -187,4 +187,18 @@ public sealed class RecordBook
         await InitializeAsync().ConfigureAwait(false);
         await _store!.SaveAsync(entry).ConfigureAwait(false);
     }
+
+    /// <summary>Persists the current state of multiple entries in one store batch.</summary>
+    /// <param name="entries">The entries to persist.</param>
+    public async Task SaveBatchAsync(IReadOnlyList<FieldRecordEntry> entries)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        if (entries.Count == 0)
+        {
+            return;
+        }
+
+        await InitializeAsync().ConfigureAwait(false);
+        await _store!.SaveBatchAsync(entries).ConfigureAwait(false);
+    }
 }

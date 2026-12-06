@@ -67,9 +67,59 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
         ArgumentNullException.ThrowIfNull(entry);
 
         var photos = entry.OrdinaryPhotos;
-        var expectedPhotos = entry.PersistedOrdinaryPhotos;
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = connection.BeginTransaction(deferred: false);
+        await SaveInTransactionAsync(connection, transaction, entry, photos, ct).ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        entry.AcceptPersistedOrdinaryPhotos(photos);
+        entry.AcceptPersistedOrdinaryAddState();
+    }
+
+    /// <inheritdoc />
+    public async Task SaveBatchAsync(IReadOnlyList<FieldRecordEntry> entries, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        if (entries.Count == 0)
+        {
+            return;
+        }
+
+        if (entries.Count == 1)
+        {
+            await SaveAsync(entries[0], ct).ConfigureAwait(false);
+            return;
+        }
+
+        var photosByEntry = new IReadOnlyList<OrdinaryFeaturePhoto>[entries.Count];
+        for (var i = 0; i < entries.Count; i++)
+        {
+            ArgumentNullException.ThrowIfNull(entries[i], $"{nameof(entries)}[{i}]");
+            photosByEntry[i] = entries[i].OrdinaryPhotos;
+        }
+
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: false);
+        for (var i = 0; i < entries.Count; i++)
+        {
+            await SaveInTransactionAsync(connection, transaction, entries[i], photosByEntry[i], ct).ConfigureAwait(false);
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        for (var i = 0; i < entries.Count; i++)
+        {
+            entries[i].AcceptPersistedOrdinaryPhotos(photosByEntry[i]);
+            entries[i].AcceptPersistedOrdinaryAddState();
+        }
+    }
+
+    private static async Task SaveInTransactionAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        FieldRecordEntry entry,
+        IReadOnlyList<OrdinaryFeaturePhoto> photos,
+        CancellationToken ct)
+    {
+        var expectedPhotos = entry.PersistedOrdinaryPhotos;
         await using (var previous = connection.CreateCommand())
         {
             previous.Transaction = transaction;
@@ -93,11 +143,11 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
             INSERT INTO {TableName}
                 (record_id, form_id, status, assigned_user_id, lat, lon, accuracy,
                  created_utc, submitted_utc, completed_utc, values_json,
-                 sync_state, remote_id, last_error, failed_attempts, last_synced_utc, version, published_submission_json, published_draft_json, ordinary_photos_json, ordinary_replay_scope_json, ordinary_add_checkpoint_id)
+                 sync_state, remote_id, last_error, failed_attempts, last_synced_utc, next_attempt_utc, version, published_submission_json, published_draft_json, ordinary_photos_json, ordinary_replay_scope_json, ordinary_add_checkpoint_id)
             VALUES
                 ($record_id, $form_id, $status, $assigned_user_id, $lat, $lon, $accuracy,
                  $created_utc, $submitted_utc, $completed_utc, $values_json,
-                 $sync_state, $remote_id, $last_error, $failed_attempts, $last_synced_utc, $version, $published_submission_json, $published_draft_json, $ordinary_photos_json, $ordinary_replay_scope_json, $ordinary_add_checkpoint_id)
+                 $sync_state, $remote_id, $last_error, $failed_attempts, $last_synced_utc, $next_attempt_utc, $version, $published_submission_json, $published_draft_json, $ordinary_photos_json, $ordinary_replay_scope_json, $ordinary_add_checkpoint_id)
             ON CONFLICT(record_id) DO UPDATE SET
                 form_id = excluded.form_id,
                 status = excluded.status,
@@ -114,6 +164,7 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
                 last_error = excluded.last_error,
                 failed_attempts = excluded.failed_attempts,
                 last_synced_utc = excluded.last_synced_utc,
+                next_attempt_utc = excluded.next_attempt_utc,
                 version = excluded.version,
                 published_submission_json = excluded.published_submission_json,
                 published_draft_json = excluded.published_draft_json,
@@ -141,6 +192,7 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
         command.Parameters.AddWithValue("$last_error", (object?)entry.LastError ?? DBNull.Value);
         command.Parameters.AddWithValue("$failed_attempts", entry.FailedAttempts);
         command.Parameters.AddWithValue("$last_synced_utc", ToStorage(entry.LastSyncedUtc));
+        command.Parameters.AddWithValue("$next_attempt_utc", ToStorage(entry.NextAttemptUtc));
         command.Parameters.AddWithValue("$version", entry.Version);
         command.Parameters.AddWithValue("$published_submission_json", entry.PublishedSubmission is { } submission
             ? JsonSerializer.Serialize(submission, RecordStoreJsonContext.Default.PublishedFormSubmission)
@@ -159,9 +211,6 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
             entry.SyncState == RecordSyncState.AddNeedsVerification && entry.OrdinaryAddCheckpointId is { } checkpointId
                 ? checkpointId : DBNull.Value);
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
-        entry.AcceptPersistedOrdinaryPhotos(photos);
-        entry.AcceptPersistedOrdinaryAddState();
     }
 
     private static OrdinaryFeaturePhoto[]? ReadOrdinaryPhotos(SqliteDataReader reader, int ordinal) =>
@@ -218,7 +267,7 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
         command.CommandText = $"""
             SELECT record_id, form_id, status, assigned_user_id, lat, lon, accuracy,
                    created_utc, submitted_utc, completed_utc, values_json,
-                   sync_state, remote_id, last_error, failed_attempts, last_synced_utc, version, published_submission_json, published_draft_json, ordinary_photos_json, ordinary_replay_scope_json
+                   sync_state, remote_id, last_error, failed_attempts, last_synced_utc, version, published_submission_json, published_draft_json, ordinary_photos_json, ordinary_replay_scope_json, next_attempt_utc
             FROM {TableName};
             """;
 
@@ -296,7 +345,8 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
             PublishedDraft = draft,
             OrdinaryReplayScope = ReadReplayScope(reader, 20)
         };
-        Rehydrate(entry, syncState, remoteId, lastError, failedAttempts, lastSyncedUtc);
+        var nextAttemptUtc = FromStorage(reader, 21);
+        Rehydrate(entry, syncState, remoteId, lastError, failedAttempts, lastSyncedUtc, nextAttemptUtc);
         entry.SetVersion(version);
         entry.RestoreOrdinaryPhotos(ReadOrdinaryPhotos(reader, 19));
         return entry;
@@ -313,7 +363,8 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
         string? remoteId,
         string? lastError,
         int failedAttempts,
-        DateTimeOffset? lastSyncedUtc)
+        DateTimeOffset? lastSyncedUtc,
+        DateTimeOffset? nextAttemptUtc = null)
     {
         // A retry or conflict can belong to a previously synced feature.
         // Its server identity survives every subsequent upload state.
@@ -348,7 +399,7 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
 
             case RecordSyncState.AddNeedsVerification:
             case RecordSyncState.AddRejected:
-                entry.RestoreSyncState(syncState, remoteId, lastError, failedAttempts, null, lastSyncedUtc);
+                entry.RestoreSyncState(syncState, remoteId, lastError, failedAttempts, null, lastSyncedUtc, nextAttemptUtc);
                 break;
             case RecordSyncState.SubmissionRejected:
             case RecordSyncState.Failed:
@@ -366,6 +417,7 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
                 else
                 {
                     entry.MarkFailed(lastError ?? "Upload failed.");
+                    entry.RestoreNextAttemptUtc(nextAttemptUtc);
                 }
 
                 break;
@@ -420,6 +472,14 @@ public sealed class SqliteRecordStore : SqliteStoreBase, IRecordStore
         await EnsureColumnAsync(command, "ordinary_photos_json", "TEXT NULL", ct).ConfigureAwait(false);
         await EnsureColumnAsync(command, "published_submission_json", "TEXT NULL", ct).ConfigureAwait(false);
         await EnsureColumnAsync(command, "published_draft_json", "TEXT NULL", ct).ConfigureAwait(false);
+        await EnsureColumnAsync(command, "next_attempt_utc", "TEXT NULL", ct).ConfigureAwait(false);
+        command.CommandText = $"""
+            CREATE INDEX IF NOT EXISTS idx_{TableName}_sync_state ON {TableName}(sync_state);
+            CREATE INDEX IF NOT EXISTS idx_{TableName}_form_id ON {TableName}(form_id);
+            CREATE INDEX IF NOT EXISTS idx_{TableName}_created_utc ON {TableName}(created_utc);
+            CREATE INDEX IF NOT EXISTS idx_{TableName}_remote_id ON {TableName}(remote_id);
+            """;
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
     }
 

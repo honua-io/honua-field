@@ -18,6 +18,12 @@ namespace Honua.Field.Core.Records;
 /// </remarks>
 public sealed class FieldRecordEntry
 {
+    /// <summary>Base delay after the first failed sync attempt before exponential backoff doubles it.</summary>
+    public static readonly TimeSpan InitialBackoffDelay = TimeSpan.FromSeconds(5);
+
+    /// <summary>Maximum exponential backoff delay between automatic retries of a failing record.</summary>
+    public static readonly TimeSpan MaxBackoffDelay = TimeSpan.FromMinutes(30);
+
     /// <summary>Creates an entry wrapping a record.</summary>
     /// <param name="record">The captured record.</param>
     /// <param name="syncState">Initial transport state. Defaults to <see cref="RecordSyncState.Local"/>.</param>
@@ -47,6 +53,29 @@ public sealed class FieldRecordEntry
 
     /// <summary>UTC time of the most recent upload attempt, when any.</summary>
     public DateTimeOffset? LastAttemptUtc { get; private set; }
+
+    /// <summary>
+    /// Earliest UTC time this record should be retried automatically after a failure,
+    /// computed using capped exponential backoff. Null when no failure backoff is active.
+    /// </summary>
+    public DateTimeOffset? NextAttemptUtc { get; private set; }
+
+    /// <summary>Computes capped exponential backoff delay for the given consecutive failure count.</summary>
+    public static TimeSpan CalculateBackoffDelay(int failedAttempts)
+    {
+        if (failedAttempts <= 0)
+        {
+            return TimeSpan.Zero;
+        }
+
+        var exponent = Math.Min(failedAttempts - 1, 16);
+        var seconds = InitialBackoffDelay.TotalSeconds * (1L << exponent);
+        return TimeSpan.FromSeconds(Math.Min(seconds, MaxBackoffDelay.TotalSeconds));
+    }
+
+    /// <summary>Whether this entry is eligible for automatic retry as of <paramref name="asOfUtc"/>.</summary>
+    public bool IsDueForRetry(DateTimeOffset asOfUtc) =>
+        NextAttemptUtc is null || asOfUtc >= NextAttemptUtc.Value;
 
     /// <summary>UTC time the record was last successfully synced, when any.</summary>
     public DateTimeOffset? LastSyncedUtc { get; private set; }
@@ -129,6 +158,7 @@ public sealed class FieldRecordEntry
         var previousState = SyncState;
         var previousError = LastError;
         var previousAttempt = LastAttemptUtc;
+        var previousNextAttempt = NextAttemptUtc;
         var previousCheckpointId = OrdinaryAddCheckpointId;
         var checkpointId = Guid.NewGuid();
         var recordId = Record.RecordId;
@@ -180,20 +210,21 @@ public sealed class FieldRecordEntry
             SyncState = previousState;
             LastError = previousError;
             LastAttemptUtc = previousAttempt;
+            NextAttemptUtc = previousNextAttempt;
         }
     }
 
-    public bool ApplyOrdinaryAddResult(Sync.FeatureSyncResult result)
+    public bool ApplyOrdinaryAddResult(Sync.FeatureSyncResult result, DateTimeOffset? attemptTimeUtc = null)
     {
         if (result.Success && result.ObjectId is > 0)
         {
-            MarkSynced(result.ObjectId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            MarkSynced(result.ObjectId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), attemptTimeUtc);
             return true;
         }
 
         if (!result.Success && (result.DefinitiveEditRejection || result.AddNotDispatched))
         {
-            MarkFailed(result.FailureDescription);
+            MarkFailed(result.FailureDescription, attemptTimeUtc);
             SyncState = RecordSyncState.AddRejected;
         }
 
@@ -226,6 +257,7 @@ public sealed class FieldRecordEntry
 
         SyncState = RecordSyncState.Pending;
         LastError = null;
+        NextAttemptUtc = null;
     }
 
     /// <summary>
@@ -262,6 +294,7 @@ public sealed class FieldRecordEntry
         // keyed to the existing server record.
         SyncState = RecordSyncState.PendingUpdate;
         LastError = null;
+        NextAttemptUtc = null;
     }
 
     /// <summary>
@@ -293,6 +326,7 @@ public sealed class FieldRecordEntry
         RestoreServerIdentity(remoteId, syncedAtUtc ?? DateTimeOffset.UtcNow);
         LastError = null;
         FailedAttempts = 0;
+        NextAttemptUtc = null;
     }
 
     internal void RestoreServerIdentity(string? remoteId, DateTimeOffset? lastSyncedUtc)
@@ -307,10 +341,12 @@ public sealed class FieldRecordEntry
     public void MarkFailed(string error, DateTimeOffset? attemptTimeUtc = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(error);
+        var attemptUtc = attemptTimeUtc ?? DateTimeOffset.UtcNow;
         SyncState = RecordSyncState.Failed;
         LastError = error;
-        LastAttemptUtc = attemptTimeUtc ?? DateTimeOffset.UtcNow;
+        LastAttemptUtc = attemptUtc;
         FailedAttempts++;
+        NextAttemptUtc = attemptUtc + CalculateBackoffDelay(FailedAttempts);
     }
 
     /// <summary>Parks a published submission after the server confirms a pre-edit rejection.</summary>
@@ -323,6 +359,7 @@ public sealed class FieldRecordEntry
 
         MarkFailed(error);
         SyncState = RecordSyncState.SubmissionRejected;
+        NextAttemptUtc = null;
     }
 
     /// <summary>
@@ -341,7 +378,8 @@ public sealed class FieldRecordEntry
 
     /// <summary>Rehydrates the stored sync state without attempting another upload.</summary>
     internal void RestoreSyncState(RecordSyncState state, string? remoteId, string? error,
-        int failedAttempts, DateTimeOffset? lastAttemptUtc, DateTimeOffset? lastSyncedUtc)
+        int failedAttempts, DateTimeOffset? lastAttemptUtc, DateTimeOffset? lastSyncedUtc,
+        DateTimeOffset? nextAttemptUtc = null)
     {
         SyncState = state;
         RemoteId = remoteId;
@@ -349,10 +387,17 @@ public sealed class FieldRecordEntry
         FailedAttempts = failedAttempts;
         LastAttemptUtc = lastAttemptUtc;
         LastSyncedUtc = lastSyncedUtc;
+        NextAttemptUtc = nextAttemptUtc
+            ?? (state is RecordSyncState.Failed or RecordSyncState.AddRejected
+                && failedAttempts > 0 && lastAttemptUtc is not null
+                ? lastAttemptUtc.Value + CalculateBackoffDelay(failedAttempts)
+                : null);
     }
 
     // Conflict details are recomputed by the next pull.
     internal void RestoreConflicted() => SyncState = RecordSyncState.Conflicted;
+
+    internal void RestoreNextAttemptUtc(DateTimeOffset? nextAttemptUtc) => NextAttemptUtc = nextAttemptUtc;
 
     /// <summary>Photos and their independent upload checkpoints.</summary>
     public IReadOnlyList<OrdinaryFeaturePhoto> OrdinaryPhotos { get; private set; } = [];
@@ -517,6 +562,7 @@ public sealed class FieldRecordEntry
 
         Conflict = null;
         LastError = null;
+        NextAttemptUtc = null;
 
         // A resolved conflict on a record that already exists on the server
         // (it carries a RemoteId) must upload as an UPDATE against that object id,

@@ -189,8 +189,12 @@ public sealed partial class GeoServicesFeatureSync : IDisposable
     private readonly HttpClient? _grpcHttp;
     private readonly bool _nativeOnly;
     private readonly OrdinaryReplayRequest? _nativeReplay;
+    private readonly bool _useAmbientNativeReplay;
     private readonly HttpClient? _signedDownloadHttp;
     private readonly Uri? _grpcDevelopmentBaseAddress;
+
+    private OrdinaryReplayRequest? ActiveNativeReplay =>
+        _nativeReplay ?? (_useAmbientNativeReplay ? OrdinaryReplayRequest.Current : null);
 
     /// <summary>Creates the sync client over a configured HTTP client.</summary>
     /// <param name="http">HTTP client (base address/auth headers set by the host).</param>
@@ -210,6 +214,10 @@ public sealed partial class GeoServicesFeatureSync : IDisposable
     /// <param name="nativeOnly">Require the native Honua service for all feature operations.</param>
     /// <param name="signedDownloadHttp">An anonymous client with redirects disabled for signed Honua attachment downloads.</param>
     /// <param name="nativeReplay">Optional per-operation replay authorization and checkpoint.</param>
+    /// <param name="useAmbientNativeReplay">
+    /// When true and <paramref name="nativeReplay"/> is null, reads the per-operation replay context from
+    /// <see cref="OrdinaryReplayRequest.EnterAmbient"/> so one sync instance and its gRPC channel can be reused across calls.
+    /// </param>
     public GeoServicesFeatureSync(
         HttpClient http,
         FeatureSyncRetryPolicy? retryPolicy = null,
@@ -219,13 +227,15 @@ public sealed partial class GeoServicesFeatureSync : IDisposable
         bool preferGrpc = true,
         bool nativeOnly = false,
         HttpClient? signedDownloadHttp = null,
-        OrdinaryReplayRequest? nativeReplay = null)
+        OrdinaryReplayRequest? nativeReplay = null,
+        bool useAmbientNativeReplay = false)
     {
         _http = http ?? throw new ArgumentNullException(nameof(http));
         _uploadHttp = uploadHttp ?? _http;
         _retry = retryPolicy ?? FeatureSyncRetryPolicy.Default;
         _nativeOnly = nativeOnly;
         _nativeReplay = nativeReplay;
+        _useAmbientNativeReplay = useAmbientNativeReplay;
         _signedDownloadHttp = signedDownloadHttp;
         _grpcHttp = (nativeOnly || preferGrpc) ? grpcHttp ?? _http : null;
         _grpcDevelopmentBaseAddress = grpcDevelopmentBaseAddress;

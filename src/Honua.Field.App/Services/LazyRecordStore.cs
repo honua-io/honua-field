@@ -23,6 +23,9 @@ public sealed class LazyRecordStore : IRecordStore
     public async Task SaveAsync(FieldRecordEntry entry, CancellationToken ct = default)
         => await (await GetStoreAsync(ct).ConfigureAwait(false)).SaveAsync(entry, ct).ConfigureAwait(false);
 
+    public async Task SaveBatchAsync(IReadOnlyList<FieldRecordEntry> entries, CancellationToken ct = default)
+        => await (await GetStoreAsync(ct).ConfigureAwait(false)).SaveBatchAsync(entries, ct).ConfigureAwait(false);
+
     public async Task<IReadOnlyList<FieldRecordEntry>> LoadAllAsync(CancellationToken ct = default)
         => await (await GetStoreAsync(ct).ConfigureAwait(false)).LoadAllAsync(ct).ConfigureAwait(false);
 

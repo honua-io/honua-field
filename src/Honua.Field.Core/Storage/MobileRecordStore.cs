@@ -243,7 +243,7 @@ public sealed class MobileRecordStore : IRecordStore
 
     private static void CopySyncState(FieldRecordEntry source, FieldRecordEntry target) =>
         target.RestoreSyncState(source.SyncState, source.RemoteId, source.LastError, source.FailedAttempts,
-            source.LastAttemptUtc, source.LastSyncedUtc);
+            source.LastAttemptUtc, source.LastSyncedUtc, source.NextAttemptUtc);
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<FieldRecordEntry>> LoadAllAsync(CancellationToken ct = default)
@@ -278,7 +278,8 @@ public sealed class MobileRecordStore : IRecordStore
                 JsonSerializer.SerializeToElement(conflict.ServerValues, SqliteRecordStore.ValuesJsonOptions),
                 conflict.FieldConflicts.Select(field => new MobileRecordConflictField(field.FieldId, field.Label)).ToArray()) : null,
             photos.Count == 0 ? null : photos.ToArray(), entry.OrdinaryReplayScope,
-            entry.SyncState == RecordSyncState.AddNeedsVerification ? entry.OrdinaryAddCheckpointId : null);
+            entry.SyncState == RecordSyncState.AddNeedsVerification ? entry.OrdinaryAddCheckpointId : null,
+            entry.NextAttemptUtc);
         return new OfflineDocument(record.RecordId, JsonSerializer.Serialize(data, MobileRecordJsonContext.Default.MobileRecordData));
     }
 
@@ -310,7 +311,7 @@ public sealed class MobileRecordStore : IRecordStore
             PublishedDraft = data.Draft,
             OrdinaryReplayScope = data.OrdinaryReplayScope
         };
-        entry.RestoreSyncState(data.SyncState, data.RemoteId, data.LastError, data.FailedAttempts, data.LastAttemptUtc, data.LastSyncedUtc);
+        entry.RestoreSyncState(data.SyncState, data.RemoteId, data.LastError, data.FailedAttempts, data.LastAttemptUtc, data.LastSyncedUtc, data.NextAttemptUtc);
         entry.SetVersion(data.Version);
         entry.RestoreOrdinaryPhotos(data.OrdinaryPhotos);
         if (entry.IsConflicted && data.Conflict is { } conflict)
@@ -345,7 +346,8 @@ internal sealed record MobileRecordData(
     int FailedAttempts, DateTimeOffset? LastSyncedUtc, int Version,
     PublishedFormSubmission? Submission, PublishedFormDraft? Draft, DateTimeOffset? LastAttemptUtc = null,
     MobileRecordConflictData? Conflict = null, OrdinaryFeaturePhoto[]? OrdinaryPhotos = null,
-    OrdinaryReplayScope? OrdinaryReplayScope = null, Guid? OrdinaryAddCheckpointId = null);
+    OrdinaryReplayScope? OrdinaryReplayScope = null, Guid? OrdinaryAddCheckpointId = null,
+    DateTimeOffset? NextAttemptUtc = null);
 
 [JsonSerializable(typeof(MobileRecordData))]
 [JsonSerializable(typeof(PublishedFormSubmission))]

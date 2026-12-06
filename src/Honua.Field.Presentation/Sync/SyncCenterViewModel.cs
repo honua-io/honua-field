@@ -59,6 +59,15 @@ public delegate Task<IReadOnlyList<FeatureSyncResult>> BatchRecordUploader(
 public delegate Task RecordStatePersister(FieldRecordEntry entry);
 
 /// <summary>
+/// Durably persists multiple entries' transport state in one batch/transaction
+/// after a bulk sync or pull conflict pass (typically
+/// <see cref="Core.Storage.RecordBook.SaveBatchAsync"/>).
+/// </summary>
+/// <param name="entries">The entries whose current state should be persisted.</param>
+/// <returns>A task that completes when the batch is durably written.</returns>
+public delegate Task BatchRecordStatePersister(IReadOnlyList<FieldRecordEntry> entries);
+
+/// <summary>
 /// Pulls the server's current features for the sync center. Implemented by the app
 /// over the platform transport (typically wrapping
 /// <see cref="GeoServicesFeatureSync.QueryAsync"/>); injected so the pull path is
@@ -83,6 +92,8 @@ public sealed class SyncCenterViewModel : ObservableObject
     private readonly BatchRecordUploader? _batchUploader;
     private readonly int _batchSize;
     private readonly RecordStatePersister? _persist;
+    private readonly BatchRecordStatePersister? _persistBatch;
+    private readonly TimeProvider _timeProvider;
     private readonly Func<FieldRecordEntry, Task<bool>>? _replayOrdinaryPhotos;
     private readonly Func<FieldRecordEntry, bool>? _canDispatchOrdinaryRecord;
     private readonly Func<bool>? _canDispatchOrdinaryAdd;
@@ -137,6 +148,11 @@ public sealed class SyncCenterViewModel : ObservableObject
     /// <param name="pulledScope">Returns the scope of the successful pull for remote object lookup.</param>
     /// <param name="audit">Optional audit sink recording sync push, pull, and delete outcomes.</param>
     /// <param name="auditUserId">Optional resolver for the current audit actor id.</param>
+    /// <param name="persistBatch">
+    /// Optional bulk persister that writes a batch of mutated entries in one transaction
+    /// instead of one store write per record. Falls back to <paramref name="persist"/> when null or on error.
+    /// </param>
+    /// <param name="timeProvider">Optional clock used to evaluate per-record exponential backoff.</param>
     public SyncCenterViewModel(
         IEnumerable<FieldRecordEntry> entries,
         RecordUploader uploader,
@@ -153,7 +169,9 @@ public sealed class SyncCenterViewModel : ObservableObject
         bool checkpointOrdinaryAddsAtDispatch = false,
         Func<OrdinaryReplayScope?>? pulledScope = null,
         IAuditSink? audit = null,
-        Func<string>? auditUserId = null)
+        Func<string>? auditUserId = null,
+        BatchRecordStatePersister? persistBatch = null,
+        TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(entries);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
@@ -161,6 +179,8 @@ public sealed class SyncCenterViewModel : ObservableObject
         _batchUploader = batchUploader;
         _batchSize = batchSize;
         _persist = persist;
+        _persistBatch = persistBatch;
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _replayOrdinaryPhotos = replayOrdinaryPhotos;
         _canDispatchOrdinaryRecord = canDispatchOrdinaryRecord;
         _checkpointOrdinaryAddsAtDispatch = checkpointOrdinaryAddsAtDispatch;
@@ -295,7 +315,24 @@ public sealed class SyncCenterViewModel : ObservableObject
                 return null;
             }
 
-            var merge = _pullService.Merge(_form, queryResult.Records, IndexFeatureLayerRecords(_entries, _form.FormId, scope));
+            var entriesByRecordId = new Dictionary<string, FieldRecordEntry>(_entries.Count, StringComparer.Ordinal);
+            var entriesByRemoteId = new Dictionary<long, FieldRecordEntry>();
+            var localRecordsByRemoteId = new Dictionary<long, FieldRecord>();
+            foreach (var candidate in _entries)
+            {
+                entriesByRecordId.TryAdd(candidate.Record.RecordId, candidate);
+                if (candidate.PublishedSubmission is null && candidate.Record.FormId == _form.FormId
+                    && (scope is null || MatchesScope(candidate, scope))
+                    && candidate.RemoteId is { } remoteId
+                    && long.TryParse(remoteId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var objectId))
+                {
+                    entriesByRemoteId[objectId] = candidate;
+                    localRecordsByRemoteId[objectId] = candidate.Record;
+                }
+            }
+
+            var merge = _pullService.Merge(_form, queryResult.Records, localRecordsByRemoteId);
+            var conflictedToPersist = new List<FieldRecordEntry>();
 
             foreach (var classification in merge.Classifications)
             {
@@ -308,24 +345,26 @@ public sealed class SyncCenterViewModel : ObservableObject
                 // (and a retry never re-pushes over it) and shows in the Conflicts
                 // box; bind the review to that entry so resolving it re-queues the
                 // merged record through the normal sync path.
-                var entry = FindEntry(classification.Local?.RecordId ?? classification.Conflict.RecordId);
+                var recordId = classification.Local?.RecordId ?? classification.Conflict.RecordId;
+                FieldRecordEntry? entry = null;
+                if (!string.IsNullOrEmpty(recordId))
+                {
+                    entriesByRecordId.TryGetValue(recordId, out entry);
+                }
+
+                if (entry is null)
+                {
+                    entriesByRemoteId.TryGetValue(classification.ObjectId, out entry);
+                }
+
                 if (entry is not null && (scope is null || MatchesScope(entry, scope)))
                 {
                     entry.MarkConflicted(classification.Conflict);
-                    if (_persist is not null)
-                    {
-                        try
-                        {
-                            await _persist(entry);
-                        }
-                        catch (Exception ex) when (ex is not OperationCanceledException)
-                        {
-                            HasUnsavedPullConflicts = true;
-                            _logger.LogError(ex, "Failed to save pulled conflict for record {RecordId}.", entry.Record.RecordId);
-                        }
-                    }
+                    conflictedToPersist.Add(entry);
                 }
             }
+
+            await PersistPullConflictsAsync(conflictedToPersist);
 
             Conflicts.Clear();
             foreach (var entry in _entries.Where(entry => entry.IsConflicted && entry.Conflict is not null))
@@ -356,15 +395,43 @@ public sealed class SyncCenterViewModel : ObservableObject
         }
     }
 
-    private FieldRecordEntry? FindEntry(string? recordId)
+    private async Task PersistPullConflictsAsync(IReadOnlyList<FieldRecordEntry> entries)
     {
-        if (string.IsNullOrEmpty(recordId))
+        if (entries.Count == 0 || (_persistBatch is null && _persist is null))
         {
-            return null;
+            return;
         }
 
-        return _entries.FirstOrDefault(e =>
-            string.Equals(e.Record.RecordId, recordId, StringComparison.Ordinal));
+        if (_persistBatch is not null)
+        {
+            try
+            {
+                await _persistBatch(entries);
+                return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "Failed to batch-save {ConflictCount} pulled conflict(s); retrying individually.", entries.Count);
+                if (_persist is null)
+                {
+                    HasUnsavedPullConflicts = true;
+                    return;
+                }
+            }
+        }
+
+        foreach (var entry in entries)
+        {
+            try
+            {
+                await _persist!(entry);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                HasUnsavedPullConflicts = true;
+                _logger.LogError(ex, "Failed to save pulled conflict for record {RecordId}.", entry.Record.RecordId);
+            }
+        }
     }
 
     /// <summary>Finds records synced through this form's feature layer. Published submissions own a separate target.</summary>
@@ -389,10 +456,21 @@ public sealed class SyncCenterViewModel : ObservableObject
     private static bool MatchesScope(FieldRecordEntry entry, OrdinaryReplayScope scope) =>
         entry.OrdinaryReplayScope?.Matches(scope.Target, scope.Principal, scope.NativeBaseUrl) == true;
 
-    /// <summary>Runs a sync pass over all pending records.</summary>
+    /// <summary>Runs a sync pass over all pending records that are due for upload.</summary>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The number of records successfully synced.</returns>
-    public async Task<int> SyncAsync(CancellationToken cancellationToken = default)
+    public Task<int> SyncAsync(CancellationToken cancellationToken = default) =>
+        SyncAsync(ignoreBackoff: false, cancellationToken);
+
+    /// <summary>Runs a sync pass over pending records, optionally bypassing per-record failure backoff.</summary>
+    /// <param name="ignoreBackoff">
+    /// When <see langword="false"/>, failed records whose <see cref="FieldRecordEntry.NextAttemptUtc"/>
+    /// has not elapsed are skipped so permanently failing records do not hammer the server.
+    /// Pass <see langword="true"/> for an explicit user-triggered force retry.
+    /// </param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The number of records successfully synced.</returns>
+    public async Task<int> SyncAsync(bool ignoreBackoff, CancellationToken cancellationToken = default)
     {
         if (IsSyncing)
         {
@@ -404,9 +482,17 @@ public sealed class SyncCenterViewModel : ObservableObject
         var pendingCount = 0;
         try
         {
-            var pending = _entries.Where(e => e.IsPendingUpload).ToList();
+            var now = _timeProvider.GetUtcNow();
+            var allPending = _entries.Where(e => e.IsPendingUpload).ToList();
+            var pending = ignoreBackoff
+                ? allPending
+                : allPending.Where(e => e.IsDueForRetry(now)).ToList();
+            var pendingSet = new HashSet<FieldRecordEntry>(pending, ReferenceEqualityComparer.Instance);
+            var deferredByBackoff = allPending.Count - pending.Count;
             pendingCount = _entries.Count(e => e.IsPendingUpload || e.HasPendingOrdinaryPhotos);
-            _logger.LogInformation("Starting sync pass for {PendingCount} pending record(s).", pendingCount);
+            _logger.LogInformation(
+                "Starting sync pass for {PendingCount} pending record(s) ({DeferredCount} deferred by backoff).",
+                pendingCount, deferredByBackoff);
 
             // Stay on the caller’s UI context when updating the bound outbox and command state.
             if (_batchUploader is not null)
@@ -441,7 +527,7 @@ public sealed class SyncCenterViewModel : ObservableObject
                     }
                 }
 
-                if (pending.Contains(entry))
+                if (pendingSet.Contains(entry))
                 {
                     synced -= complete ? 0 : 1;
                 }
@@ -526,7 +612,9 @@ public sealed class SyncCenterViewModel : ObservableObject
                 {
                     continue;
                 }
-                if (ordinaryAdd ? entry.ApplyOrdinaryAddResult(result) : ApplyResult(entry, result))
+
+                var attemptTimeUtc = _timeProvider.GetUtcNow();
+                if (ordinaryAdd ? entry.ApplyOrdinaryAddResult(result, attemptTimeUtc) : ApplyResult(entry, result, attemptTimeUtc))
                 {
                     synced++;
                     if (entry.Record.Status == RecordStatus.Deleted)
@@ -543,7 +631,7 @@ public sealed class SyncCenterViewModel : ObservableObject
                     ex.GetType().Name, entry.Record.RecordId);
                 if (!ordinaryAdd)
                 {
-                    entry.MarkFailed(ex.Message);
+                    entry.MarkFailed(ex.Message, _timeProvider.GetUtcNow());
                 }
             }
 
@@ -600,6 +688,8 @@ public sealed class SyncCenterViewModel : ObservableObject
                 continue;
             }
 
+            var attemptTimeUtc = _timeProvider.GetUtcNow();
+            var toPersist = new List<FieldRecordEntry>(chunk.Count);
             for (var i = 0; i < chunk.Count; i++)
             {
                 // Missing results leave the durable verification hold in place.
@@ -611,16 +701,18 @@ public sealed class SyncCenterViewModel : ObservableObject
                     continue;
                 }
 
-                if (chunk[i].ApplyOrdinaryAddResult(result))
+                if (chunk[i].ApplyOrdinaryAddResult(result, attemptTimeUtc))
                 {
                     synced++;
                 }
 
                 if (!chunk[i].RequiresServerVerification)
                 {
-                    await PersistAsync(chunk[i]);
+                    toPersist.Add(chunk[i]);
                 }
             }
+
+            await PersistBatchAsync(toPersist);
         }
 
         return synced;
@@ -631,18 +723,18 @@ public sealed class SyncCenterViewModel : ObservableObject
     /// and code through to <see cref="FieldRecordEntry.MarkFailed"/> (no null
     /// sentinel). Returns whether the upload succeeded.
     /// </summary>
-    private static bool ApplyResult(FieldRecordEntry entry, FeatureSyncResult result)
+    private static bool ApplyResult(FieldRecordEntry entry, FeatureSyncResult result, DateTimeOffset attemptTimeUtc)
     {
         if (result.Success)
         {
             // An update returns the same object id; preserve the existing RemoteId
             // when the server echoes none back.
             var remoteId = result.ObjectId?.ToString(CultureInfo.InvariantCulture) ?? entry.RemoteId;
-            entry.MarkSynced(remoteId);
+            entry.MarkSynced(remoteId, attemptTimeUtc);
             return true;
         }
 
-        entry.MarkFailed(result.FailureDescription);
+        entry.MarkFailed(result.FailureDescription, attemptTimeUtc);
 
         return false;
     }
@@ -666,6 +758,39 @@ public sealed class SyncCenterViewModel : ObservableObject
         {
             _logger.LogWarning(ex, "Could not prepare record {RecordId} for upload.", entry.Record.RecordId);
             return false;
+        }
+    }
+
+    private async Task PersistBatchAsync(IReadOnlyList<FieldRecordEntry> entries)
+    {
+        if (entries.Count == 0 || (_persistBatch is null && _persist is null))
+        {
+            return;
+        }
+
+        if (_persistBatch is not null)
+        {
+            try
+            {
+                await _persistBatch(entries);
+                return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Failed to batch-persist post-sync state for {EntryCount} record(s): {ExceptionType}.",
+                    entries.Count, ex.GetType().Name);
+                if (_persist is null)
+                {
+                    return;
+                }
+            }
+        }
+
+        foreach (var entry in entries)
+        {
+            await PersistAsync(entry);
         }
     }
 

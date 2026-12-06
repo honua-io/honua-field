@@ -14,6 +14,7 @@ using Honua.Field.Core.Storage;
 using Honua.Field.Core.Records;
 using Honua.Field.Core.Sync;
 using Honua.Field.Presentation.Auth;
+using Honua.Mobile.Sdk.Security;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -189,14 +190,17 @@ public static class MauiProgram
 		// Server client: auth handler + optional SPKI certificate pinning. Pinning is
 		// opt-in (configured pins only); with none set, platform TLS validation applies
 		// so self-hosted deployments aren't broken by a pin they didn't set.
-		var pinningCallback = CertificatePinning.CreateValidationCallback(settings.PinnedCertificateSpki);
+		var pinningCallback = HonuaCertificatePinning.CreateValidationCallback(settings.PinnedCertificateSpki);
+		var grpcBaseUri = settings.GrpcDevelopmentBaseAddress ?? settings.BaseUri;
+		var grpcPinningCallback = HonuaCertificatePinning.CreateRemoteCertificateValidationCallback(
+			settings.PinnedCertificateSpki,
+			pinnedHosts: [grpcBaseUri.Host]);
 		HttpClientHandler CreateScopedRestHandler()
 		{
 			var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
 			if (pinningCallback is not null)
 			{
-				handler.ServerCertificateCustomValidationCallback =
-					(request, certificate, chain, errors) => pinningCallback(request, certificate, chain, errors);
+				handler.ServerCertificateCustomValidationCallback = pinningCallback;
 			}
 
 			return handler;
@@ -212,20 +216,16 @@ public static class MauiProgram
 
 		builder.Services.AddHttpClient(GrpcHttpClient, client =>
 			{
-				client.BaseAddress = settings.GrpcDevelopmentBaseAddress ?? settings.BaseUri;
+				client.BaseAddress = grpcBaseUri;
 				client.Timeout = ServerRequestTimeout;
 			})
 			.AddHttpMessageHandler<AuthHeaderHandler>()
 			.ConfigurePrimaryHttpMessageHandler(() =>
 			{
 				var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false };
-				if (pinningCallback is not null)
+				if (grpcPinningCallback is not null)
 				{
-					handler.SslOptions.RemoteCertificateValidationCallback =
-						(_, certificate, _, errors) => CertificatePinning.IsTrusted(
-							certificate as System.Security.Cryptography.X509Certificates.X509Certificate2,
-							errors,
-							settings.PinnedCertificateSpki);
+					handler.SslOptions.RemoteCertificateValidationCallback = grpcPinningCallback;
 				}
 
 				return handler;

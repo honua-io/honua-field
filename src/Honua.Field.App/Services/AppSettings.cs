@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text.Json;
 using Honua.Field.Core.Maps;
 using Honua.Field.Core.Sync;
+using Honua.Mobile.Sdk.Security;
 
 namespace Honua.Field.App.Services;
 
@@ -41,7 +42,7 @@ public sealed record AppSettings
     /// <summary>
     /// Optional Base64 SPKI pins for the server certificate. When non-empty, the
     /// server TLS handshake is additionally pinned to these public keys (see
-    /// <see cref="CertificatePinning"/>); empty means standard platform validation.
+    /// <see cref="HonuaCertificatePinning"/>); empty means standard platform validation.
     /// </summary>
     public IReadOnlyList<string> PinnedCertificateSpki { get; init; } = Array.Empty<string>();
 

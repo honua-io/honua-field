@@ -5,6 +5,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using Honua.Field.Core.Sync;
+using Honua.Mobile.Sdk.Auth;
 
 namespace Honua.Field.Core.Enterprise;
 
@@ -38,7 +39,7 @@ public delegate Task<AuthSession?> SessionValidator(CancellationToken cancellati
 public sealed class AuthHeaderHandler : DelegatingHandler
 {
     /// <summary>The legacy API-key header used for the signed-out fallback.</summary>
-    public const string ApiKeyHeader = "X-API-Key";
+    public const string ApiKeyHeader = HonuaAuthHttpMessageHandler.ApiKeyHeader;
 
     private const string AnonymousPrincipal = "anonymous";
     private const string ReplayPrincipalHeader = "X-Honua-Local-Replay-Principal";

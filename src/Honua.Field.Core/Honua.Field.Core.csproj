@@ -28,6 +28,7 @@
     <PackageReference Include="Honua.Sdk.Grpc" />
     <PackageReference Include="Honua.Mobile.Offline" />
     <PackageReference Include="Honua.Mobile.Offline.Tasks" />
+    <PackageReference Include="Honua.Mobile.Sdk" />
     <!-- The Mobile dependency graph requires this package; the public feed supplies the pinned version. -->
     <PackageReference Include="Geospatial.Grpc" />
     <!-- SQLCipher-capable SQLite: the .Core package + the e_sqlcipher batteries

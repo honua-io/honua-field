@@ -23,7 +23,7 @@ Field syncs to, and its deployment is out of scope here.
 - **In transit:** HTTPS to the configured endpoint. Cleartext HTTP is rejected
   except for explicitly local-development addresses (`EndpointSecurity`).
 - **Optional SPKI certificate pinning:** set `PinnedCertificateSpki` in
-  `AppSettings` to pin the server's public-key hashes (`CertificatePinning`).
+  `AppSettings` to pin the server's public-key hashes (`HonuaCertificatePinning`).
   Pinning is opt-in — with none configured, platform TLS validation applies, so a
   self-hosted deployment is never broken by a pin it didn't set.
 - **Authentication:** credentials are exchanged for a short-lived bearer token at

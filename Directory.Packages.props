@@ -20,7 +20,7 @@
   -->
   <PropertyGroup>
     <HonuaSdkDotNetTrainVersion>6.4.0</HonuaSdkDotNetTrainVersion>
-    <HonuaMobileVersion>0.1.0-alpha.4</HonuaMobileVersion>
+    <HonuaMobileVersion>0.1.0-alpha.5</HonuaMobileVersion>
     <GeospatialGrpcVersion>1.6.0</GeospatialGrpcVersion>
     <MauiVersion>11.0.10</MauiVersion>
   </PropertyGroup>
@@ -35,6 +35,7 @@
     <PackageVersion Include="Honua.Mobile.Maui.Maps" Version="$(HonuaMobileVersion)" />
     <PackageVersion Include="Honua.Mobile.Offline" Version="$(HonuaMobileVersion)" />
     <PackageVersion Include="Honua.Mobile.Offline.Tasks" Version="$(HonuaMobileVersion)" />
+    <PackageVersion Include="Honua.Mobile.Sdk" Version="$(HonuaMobileVersion)" />
     <PackageVersion Include="Geospatial.Grpc" Version="$(GeospatialGrpcVersion)" />
   </ItemGroup>
 

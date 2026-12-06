@@ -3,6 +3,7 @@
 
 using Honua.Field.Core.Field.Forms;
 using Honua.Field.Core.Field.Sensors;
+using Honua.Mobile.Sdk.Sensors;
 using Honua.Sdk.Field.Forms;
 
 namespace Honua.Field.Core.Tests.Field.Sensors;

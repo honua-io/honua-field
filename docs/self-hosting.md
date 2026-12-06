@@ -112,7 +112,7 @@ identity.
 
 For a hardened or air-gapped deployment you can pin the server's TLS public key.
 Add one or more Base64 SPKI hashes to `server.pinnedCertificates`; they are
-applied by [`CertificatePinning`](../src/Honua.Field.Core/Sync/CertificatePinning.cs)
+applied by `HonuaCertificatePinning` (`Honua.Mobile.Sdk.Security`)
 **in addition to** platform validation. Pinning is **opt-in** — with none
 configured, standard platform TLS validation applies, so a self-hosted deployment
 is never broken by a pin it didn't set.

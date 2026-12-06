@@ -249,10 +249,7 @@ public sealed class BasemapTileCache : IDisposable
             return;
         }
 
-        if ((object?)_store is IDisposable disposableStore)
-        {
-            disposableStore.Dispose();
-        }
+        _store?.Dispose();
 
         _openGate.Dispose();
         _maintenanceGate.Dispose();

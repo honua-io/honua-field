@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Field.Core.Field.Forms;
+using Honua.Mobile.Sdk.Sensors.Nfc;
 using Honua.Sdk.Field.Forms;
 
 namespace Honua.Field.Core.Field.Sensors.Nfc;
@@ -24,7 +25,7 @@ public enum NfcTagSource
 }
 
 /// <summary>
-/// Binds a parsed NFC tag to a form field or a lookup key (BACKLOG I2). Parse-only
+/// Binds a parsed NFC tag to a form field or a lookup key. Parse-only
 /// and platform-neutral: a real reader produces the <see cref="NfcTagPayload"/>;
 /// this maps a chosen part of it into a field with type coercion, exactly the way
 /// <see cref="SensorFieldBinding"/> binds a sensor channel. The same string is the

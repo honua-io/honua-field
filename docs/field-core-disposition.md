@@ -6,7 +6,7 @@ The November 30 handoff flagged 69 Field Core files for an ownership decision. A
 | --- | --- |
 | Automation (26) | Field owns record events, rules and HTTP request semantics. Connect the record lifecycle to the Field router. Mobile Offline owns encrypted durable storage. Adapt the Field outbox to the published Mobile store only after duplicate enqueue, restart, encryption and migration of existing rows pass against the same Field contract. [Field router](../src/Honua.Field.Core/Automation/Webhooks/RecordAutomationRouter.cs) · [Field store](../src/Honua.Field.Core/Automation/Http/SqliteHttpOutboxStore.cs) · [Mobile store](https://github.com/honua-io/honua-mobile/blob/20733ee32296da08f11e53b7b028ed20784622fb/src/Honua.Mobile.Offline/GeoPackage/EncryptedDocumentOutboxStore.cs) |
 | Selective sync (3) | The merge already accepts a filter. Load the active layer’s persisted scope for both the Sync Center and paged inbox. Scope the lookup to the active account and deployment. Preserve full pulls for existing users with no configured scope, and honor explicitly disabled layers. [Merge](../src/Honua.Field.Core/Sync/FeaturePullService.cs) · [Sync Center](../src/Honua.Field.Presentation/Sync/SyncCenterViewModel.cs) · [Paged inbox](../src/Honua.Field.Core/Sync/PagedInboxPull.cs) |
-| Sensors (13) | Mobile owns the 11 reusable types behind sensor sources, transports, readings, replay and NFC decoding. Put the portable surface in Honua.Mobile.Sdk and platform adapters in Honua.Mobile.Maui. Field retains the two form bindings. Replay covers deterministic input. A hardware capture needs a platform transport. [Sensor epic](https://github.com/honua-io/honua-field/issues/8) |
+| Sensors (13) | Done (adopted via `Honua.Mobile.Sdk` 0.1.0-alpha.5). The 11 portable sensor sources, transports, readings, buffering, aggregation, units, replay, and NFC NDEF decoding types now come from `Honua.Mobile.Sdk.Sensors` and `Honua.Mobile.Sdk.Sensors.Nfc`; the 11 duplicated local files under `Field/Sensors/` have been removed. Field retains the two form bindings (`SensorFieldBinding.cs`, `NfcFieldBinding.cs`). [Sensor epic](https://github.com/honua-io/honua-field/issues/8) |
 | Provenance (10) | Done (adopted via `Honua.Sdk.Field` 6.4.0). Portable signature creation, verification, and hash-linked chain types now come from `Honua.Sdk.Field.Provenance`; the 10 duplicated local files under `Provenance/` and the direct `BouncyCastle.Cryptography` reference in `Honua.Field.Core` have been removed. Mobile owns native key custody and Field owns capture and presentation. [Field API](chain-of-custody.md) · [Provenance epic](https://github.com/honua-io/honua-field/issues/41) |
 | Measurement (2) | Done (adopted via `Honua.Sdk.Field` 6.4.0). `CameraScale` (with `CameraSensorGeometry`), `ReferenceScale`, and `PixelPoint` now come from `Honua.Sdk.Field.Measurement`; the duplicated local `CameraScale.cs` and `ReferenceScale.cs` files have been removed. |
 | Importers (6) | Done (adopted via `Honua.Sdk.Field` 6.4.0). `Survey123LayerImporter`, `FulcrumImporter`, `MigratedForm`, and `MigrationImportException` now come from `Honua.Sdk.Field.Migration`; the 6 duplicated local files under `Migration/` have been removed. [Migration guide](migration-from-external-forms.md) |
@@ -49,19 +49,19 @@ Each path is relative to `src/Honua.Field.Core`. Field adopts each receiving pro
 | [Sync/SelectiveSyncFilter.cs](../src/Honua.Field.Core/Sync/SelectiveSyncFilter.cs) | Field pull and merge |
 | [Sync/SelectiveSyncPlan.cs](../src/Honua.Field.Core/Sync/SelectiveSyncPlan.cs) | Field pull and merge |
 | [Sync/SelectiveSyncStore.cs](../src/Honua.Field.Core/Sync/SelectiveSyncStore.cs) | Field pull and merge |
-| [Field/Sensors/ISensorSource.cs](../src/Honua.Field.Core/Field/Sensors/ISensorSource.cs) | Mobile sensor API |
-| [Field/Sensors/ISensorTransport.cs](../src/Honua.Field.Core/Field/Sensors/ISensorTransport.cs) | Mobile sensor API |
-| [Field/Sensors/Nfc/NdefParser.cs](../src/Honua.Field.Core/Field/Sensors/Nfc/NdefParser.cs) | Mobile sensor API |
+| `Field/Sensors/ISensorSource.cs` | Done (adopted via `Honua.Mobile.Sdk` 0.1.0-alpha.5) |
+| `Field/Sensors/ISensorTransport.cs` | Done (adopted via `Honua.Mobile.Sdk` 0.1.0-alpha.5) |
+| `Field/Sensors/Nfc/NdefParser.cs` | Done (adopted via `Honua.Mobile.Sdk` 0.1.0-alpha.5) |
 | [Field/Sensors/Nfc/NfcFieldBinding.cs](../src/Honua.Field.Core/Field/Sensors/Nfc/NfcFieldBinding.cs) | Field form binding |
-| [Field/Sensors/Nfc/NfcTagPayload.cs](../src/Honua.Field.Core/Field/Sensors/Nfc/NfcTagPayload.cs) | Mobile sensor API |
-| [Field/Sensors/ReplaySensorTransport.cs](../src/Honua.Field.Core/Field/Sensors/ReplaySensorTransport.cs) | Mobile sensor API |
-| [Field/Sensors/SensorAggregator.cs](../src/Honua.Field.Core/Field/Sensors/SensorAggregator.cs) | Mobile sensor API |
-| [Field/Sensors/SensorEnums.cs](../src/Honua.Field.Core/Field/Sensors/SensorEnums.cs) | Mobile sensor API |
+| `Field/Sensors/Nfc/NfcTagPayload.cs` | Done (adopted via `Honua.Mobile.Sdk` 0.1.0-alpha.5) |
+| `Field/Sensors/ReplaySensorTransport.cs` | Done (adopted via `Honua.Mobile.Sdk` 0.1.0-alpha.5) |
+| `Field/Sensors/SensorAggregator.cs` | Done (adopted via `Honua.Mobile.Sdk` 0.1.0-alpha.5) |
+| `Field/Sensors/SensorEnums.cs` | Done (adopted via `Honua.Mobile.Sdk` 0.1.0-alpha.5) |
 | [Field/Sensors/SensorFieldBinding.cs](../src/Honua.Field.Core/Field/Sensors/SensorFieldBinding.cs) | Field form binding |
-| [Field/Sensors/SensorReading.cs](../src/Honua.Field.Core/Field/Sensors/SensorReading.cs) | Mobile sensor API |
-| [Field/Sensors/SensorReadingBuffer.cs](../src/Honua.Field.Core/Field/Sensors/SensorReadingBuffer.cs) | Mobile sensor API |
-| [Field/Sensors/SensorSource.cs](../src/Honua.Field.Core/Field/Sensors/SensorSource.cs) | Mobile sensor API |
-| [Field/Sensors/SensorUnits.cs](../src/Honua.Field.Core/Field/Sensors/SensorUnits.cs) | Mobile sensor API |
+| `Field/Sensors/SensorReading.cs` | Done (adopted via `Honua.Mobile.Sdk` 0.1.0-alpha.5) |
+| `Field/Sensors/SensorReadingBuffer.cs` | Done (adopted via `Honua.Mobile.Sdk` 0.1.0-alpha.5) |
+| `Field/Sensors/SensorSource.cs` | Done (adopted via `Honua.Mobile.Sdk` 0.1.0-alpha.5) |
+| `Field/Sensors/SensorUnits.cs` | Done (adopted via `Honua.Mobile.Sdk` 0.1.0-alpha.5) |
 | `Provenance/CaptureProvenance.cs` | Done (adopted via `Honua.Sdk.Field` 6.4.0) |
 | `Provenance/ContentHash.cs` | Done (adopted via `Honua.Sdk.Field` 6.4.0) |
 | `Provenance/Ed25519Signing.cs` | Done (adopted via `Honua.Sdk.Field` 6.4.0) |
@@ -89,3 +89,15 @@ Each path is relative to `src/Honua.Field.Core`. Field adopts each receiving pro
 | [Vision/StubSpatialDetector.cs](../src/Honua.Field.Core/Vision/StubSpatialDetector.cs) | Field scripted test and replay provider |
 | `Sync/ResumableUpload.cs` | Retired (replaced by native gRPC attachment upload) |
 | `Sync/ResumableUploadDriver.cs` | Retired (replaced by native gRPC attachment upload) |
+
+## Security, auth, and retained platform adapters
+
+Alongside the 69-file Core ownership sweep (all migrations completed across `Honua.Sdk` 6.4.0 and `Honua.Mobile` 0.1.0-alpha.5), the following transport and platform boundaries are explicitly accounted for:
+
+| File | Disposition |
+| --- | --- |
+| `Sync/CertificatePinning.cs` | Done (replaced by `Honua.Mobile.Sdk.Security.HonuaCertificatePinning` in `0.1.0-alpha.5`, including host-scoped `SocketsHttpHandler` SPKI pinning) |
+| [Sync/EndpointSecurity.cs](../src/Honua.Field.Core/Sync/EndpointSecurity.cs) | Retained thin Field policy wrapper over `HonuaEndpointSecurity`: enforces Release-build rejection of `http://10.0.2.2` (upstream `HonuaEndpointSecurity` permits `10.0.2.2` whenever `allowDevelopmentLoopback` is enabled) and supplies `DeploymentBaseAddress` |
+| [Enterprise/AuthHeaderHandler.cs](../src/Honua.Field.Core/Enterprise/AuthHeaderHandler.cs) | Retained Field replay-identity and session handler (`OrdinaryReplayRequest`, `X-Honua-Local-Replay-Principal`, `VerifiedReplicaDeployment`, and `AuthSessionManager.EnsureValidAsync` for shared-device sign-out isolation); shares `HonuaAuthHttpMessageHandler.ApiKeyHeader` |
+| [Export/GeoPackageExporter.cs](../src/Honua.Field.Core/Export/GeoPackageExporter.cs) | Intentionally retained native SQLCipher GeoPackage exporter (pure-managed CSV/GeoJSON/KML/Excel/Shapefile exporters adopted via `Honua.Sdk.Field.Export` 6.4.0) |
+| [Enterprise/FieldServerActorProfile.cs](../src/Honua.Field.Core/Enterprise/FieldServerActorProfile.cs) | Intentionally retained adapter for server RBAC `Roles` until the next `Honua.Sdk` release ships `Roles` on the shared session actor contract |

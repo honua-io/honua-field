@@ -128,7 +128,9 @@ public sealed class OrdinaryRecordReplay(
             {
                 foreach (var entry in entries)
                 {
-                    rollbacks.Add(await entry.CheckpointOrdinaryAddAsync(book.SaveAsync));
+                    // Rollback persistence must survive cancellation of the outer upload token
+                    // so un-dispatched records are not left durably held in AddNeedsVerification.
+                    rollbacks.Add(await entry.CheckpointOrdinaryAddAsync(e => book.SaveAsync(e)));
                 }
             }
             catch
@@ -173,7 +175,7 @@ public sealed class OrdinaryRecordReplay(
         using var lease = syncPool.Acquire(request);
         var sync = lease.Sync;
         return await OrdinaryPhotoReplay.ReplayAsync(entry, sync, scope.Target,
-            CaptureFiles.MediaDirectory, book.SaveAsync, cancellationToken).ConfigureAwait(false);
+            CaptureFiles.MediaDirectory, e => book.SaveAsync(e, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ScopedLayerDownload> OpenDownloadAsync(OrdinaryReplayScope scope, CancellationToken ct = default)

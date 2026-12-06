@@ -92,6 +92,13 @@ public partial class GeometryCapturePage
                     : "Receiver unavailable. Check Bluetooth permission, pairing and serial output, or use Add GPS vertex.");
             }
         }
+        catch (Exception)
+        {
+            if (!capture.IsCancellationRequested)
+            {
+                ShowGpsStatus("Receiver unavailable. Check Bluetooth permission, pairing and serial output, or use Add GPS vertex.");
+            }
+        }
         finally
         {
             _gpsCapture = null;

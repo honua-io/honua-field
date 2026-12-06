@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using Honua.Field.App.Capture;
 using Honua.Field.App.Maps;
 #if HONUA_FIELD_MAPVIEW
 using Honua.Mobile.Maui.Maps;
@@ -14,6 +15,9 @@ using Honua.Field.Core.Storage;
 using Honua.Field.Core.Records;
 using Honua.Field.Core.Sync;
 using Honua.Field.Presentation.Auth;
+using Honua.Field.Presentation.Diagnostics;
+using Honua.Field.Presentation.Forms;
+using Honua.Field.Presentation.Platform;
 using Honua.Mobile.Sdk.Security;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -361,6 +365,20 @@ public static class MauiProgram
 		builder.Services.AddSingleton(sp => new RecordRevertService(
 			sp.GetRequiredService<IRecordStore>(),
 			sp.GetRequiredService<IRecordHistoryStore>()));
+
+		// Release-safe local crash diagnostics sink + platform capture services.
+		builder.Services.AddSingleton<ICrashDiagnosticsSink>(sp => new LocalCrashDiagnosticsSink(
+			Path.Combine(FileSystem.AppDataDirectory, "diagnostics", "crash.log"),
+			sp.GetService<ILogger<LocalCrashDiagnosticsSink>>()));
+		builder.Services.AddSingleton<IFieldLocationService, MauiFieldLocationService>();
+		builder.Services.AddSingleton<IFieldMediaCaptureService, MauiFieldMediaCaptureService>();
+		builder.Services.AddSingleton<IFieldFilePickerService, MauiFieldFilePickerService>();
+		builder.Services.AddSingleton(sp => new FormCaptureCoordinator(
+			sp.GetRequiredService<IFieldLocationService>(),
+			sp.GetRequiredService<IFieldMediaCaptureService>(),
+			sp.GetRequiredService<IFieldFilePickerService>(),
+			timingMark: static stage => CaptureTiming.Mark(stage),
+			logger: sp.GetService<ILogger<FormCaptureCoordinator>>()));
 
 		// Shell tab pages resolved via constructor injection (no static service locator).
 		builder.Services.AddTransient<PublishedInspectionPages>();

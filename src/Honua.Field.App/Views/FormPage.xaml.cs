@@ -6,54 +6,58 @@ using Honua.Field.App.Capture;
 using Honua.Field.App.Services;
 using Honua.Field.Core.Ai;
 using Honua.Field.Core.Enterprise;
-using Honua.Field.Core.Field.Annotation;
 using Honua.Field.Core.Field.Capture;
 using Honua.Field.Core.Field.Related;
 using Honua.Field.Core.Records;
 using Honua.Field.Core.Storage;
 using Honua.Field.Core.Sync;
 using Honua.Field.Presentation.Forms;
+using Honua.Field.Presentation.Platform;
 using Honua.Sdk.Field.Records;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Field.App.Views;
 
 /// <summary>
-/// The dynamic form-capture page. It is a thin host: all behaviour lives in the
-/// bound <see cref="FormPageViewModel"/> (unit-tested in
-/// <c>Honua.Field.Presentation.Tests</c>), and the XAML renders each field via
-/// the <see cref="FieldWidgetTemplateSelector"/>. Media widgets dispatch to the
-/// device capture pipelines below by their <see cref="FieldViewModel.Widget"/>.
+/// Thin MAUI adapter for the dynamic form-capture screen. Form state lives in
+/// <see cref="FormPageViewModel"/> and capture/media/location/AI orchestration lives in
+/// <see cref="FormCaptureCoordinator"/> (unit-tested in <c>Honua.Field.Presentation.Tests</c>).
 /// </summary>
 public partial class FormPage : ContentPage
 {
+    private const string AnthropicApiKeyStorageKey = "anthropic_api_key";
+
     private readonly HttpClient _aiHttp;
     private readonly IRelatedRecordStore? _relatedStore;
     private readonly RecordBook? _book;
     private readonly Func<bool>? _locationScopeIsCurrent;
+    private readonly FormCaptureCoordinator _coordinator;
+    private CancellationTokenSource? _locationCaptureCts;
 
     /// <summary>Published inspection forms support offline location selection.</summary>
     public bool CanPickLocationOnMap => _locationScopeIsCurrent is not null;
+
     private Func<string, OrdinaryReplayScope?>? _captureChildScope;
 
     /// <summary>Creates the page for a form view-model.</summary>
-    /// <param name="viewModel">The form to capture.</param>
-    /// <param name="httpClientFactory">Factory supplying the configured AI HTTP client.</param>
-    /// <param name="relatedStore">Optional durable store for record-link relationships (BACKLOG F4).</param>
-    /// <param name="book">Optional record book used to persist newly created related child drafts.</param>
-    /// <param name="locationScopeIsCurrent">Checks the originating published form, server, and account.</param>
     public FormPage(
         FormPageViewModel viewModel,
         IHttpClientFactory httpClientFactory,
         IRelatedRecordStore? relatedStore = null,
         RecordBook? book = null,
-        Func<bool>? locationScopeIsCurrent = null)
+        Func<bool>? locationScopeIsCurrent = null,
+        FormCaptureCoordinator? coordinator = null)
     {
         ArgumentNullException.ThrowIfNull(httpClientFactory);
         _aiHttp = httpClientFactory.CreateClient(MauiProgram.AnthropicHttpClient);
         _relatedStore = relatedStore;
         _book = book;
         _locationScopeIsCurrent = locationScopeIsCurrent;
+        _coordinator = coordinator ?? new FormCaptureCoordinator(
+            new MauiFieldLocationService(),
+            new MauiFieldMediaCaptureService(),
+            new MauiFieldFilePickerService(),
+            timingMark: static stage => CaptureTiming.Mark(stage));
         InitializeComponent();
 #if IOS
         // Keep the floating Shell tab bar away from the editor actions. The
@@ -61,6 +65,29 @@ public partial class FormPage : ContentPage
         Shell.SetTabBarIsVisible(this, false);
 #endif
         BindingContext = viewModel;
+    }
+
+    protected override void OnDisappearing()
+    {
+        CancelLocationCapture();
+        base.OnDisappearing();
+    }
+
+    private void CancelLocationCapture()
+    {
+        var cts = Interlocked.Exchange(ref _locationCaptureCts, null);
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     /// <summary>Queues the finished field-site inspection and its captured photo files together.</summary>
@@ -134,6 +161,7 @@ public partial class FormPage : ContentPage
                 {
                     await Navigation.PopAsync();
                 }
+
                 if (onQueued is not null)
                 {
                     await onQueued(entry);
@@ -161,32 +189,34 @@ public partial class FormPage : ContentPage
 
         var editor = button.Parent as VisualElement ?? button;
         editor.IsEnabled = false;
+        using var cts = new CancellationTokenSource();
+        var previous = Interlocked.Exchange(ref _locationCaptureCts, cts);
         try
         {
-            var location = await Geolocation.Default.GetLocationAsync(
-                new GeolocationRequest(GeolocationAccuracy.High, TimeSpan.FromSeconds(15)));
-            if (location is null)
-            {
-                await DisplayAlert(field.Label, "A location fix is unavailable. Try again with a clear view of the sky.", "OK");
-                return;
-            }
+            previous?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
 
-            field.Value = ToGeotag(location).Location;
-        }
-        catch (PermissionException)
+        try
         {
-            await DisplayAlert(field.Label, "Allow location access in device settings to capture this field.", "OK");
+            var message = await _coordinator.CaptureLocationAsync(field, cts.Token);
+            if (message is not null)
+            {
+                await DisplayAlert(message.Title, message.Message, "OK");
+            }
         }
-        catch (FeatureNotEnabledException)
+        catch (OperationCanceledException)
         {
-            await DisplayAlert(field.Label, "Turn on device location services and try again.", "OK");
         }
-        catch (FeatureNotSupportedException)
+        catch (Exception ex)
         {
-            await DisplayAlert(field.Label, "Location capture is unavailable on this device.", "OK");
+            await DisplayAlert(field.Label, $"Could not capture location: {ex.Message}", "OK");
         }
         finally
         {
+            Interlocked.CompareExchange(ref _locationCaptureCts, null, cts);
             editor.IsEnabled = true;
         }
     }
@@ -200,18 +230,22 @@ public partial class FormPage : ContentPage
             return;
         }
 
-        if (!scopeIsCurrent())
-        {
-            await DisplayAlertAsync(field.Label, "Return to the original account and form to pick a location.", "OK");
-            return;
-        }
-
         button.IsEnabled = false;
         try
         {
+            if (!scopeIsCurrent())
+            {
+                await DisplayAlertAsync(field.Label, "Return to the original account and form to pick a location.", "OK");
+                return;
+            }
+
             var picker = services.GetRequiredService<GeometryCapturePage>();
             picker.ConfigureLocationPicker(field.Location, point => field.Value = point, scopeIsCurrent);
             await Navigation.PushAsync(picker);
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(field.Label, $"Could not open map picker: {ex.Message}", "OK");
         }
         finally
         {
@@ -246,12 +280,15 @@ public partial class FormPage : ContentPage
                     await CaptureAudioAsync(field);
                     break;
                 case CaptureWidgetKind.File:
-                    await PickFileAsync(field);
+                    await _coordinator.PickFileAsync(field);
                     break;
                 default:
                     await DisplayAlert(field.Label, $"{field.CaptureActionLabel} is not available yet.", "OK");
                     break;
             }
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (FeatureNotSupportedException)
         {
@@ -265,6 +302,10 @@ public partial class FormPage : ContentPage
         {
             await DisplayAlert(field.Label, ex.Message, "OK");
         }
+        catch (Exception ex)
+        {
+            await DisplayAlert("Capture", $"Capture failed: {ex.Message}", "OK");
+        }
     }
 
     private async void OnScanBarcode(object? sender, EventArgs e)
@@ -277,31 +318,24 @@ public partial class FormPage : ContentPage
         try
         {
             var action = await DisplayActionSheet("Scan barcode", "Cancel", null, "Scan with camera", "Choose image");
-            var image = action switch
+            var choice = action switch
             {
-                "Scan with camera" => MediaPicker.Default.IsCaptureSupported
-                    ? await MediaPicker.Default.CapturePhotoAsync()
-                    : await MediaPicker.Default.PickPhotoAsync(),
-                "Choose image" => await MediaPicker.Default.PickPhotoAsync(),
-                _ => null,
+                "Scan with camera" => MediaSourceChoice.CaptureNew,
+                "Choose image" => MediaSourceChoice.PickExisting,
+                _ => MediaSourceChoice.Cancel,
             };
 
-            if (image is null)
+            var message = await _coordinator.ScanBarcodeAsync(
+                field,
+                choice,
+                (path, _) => BarcodeDecoder.DecodeAsync(path));
+            if (message is not null)
             {
-                return;
+                await DisplayAlert(message.Title, message.Message, "OK");
             }
-
-            var path = await CaptureFiles.ImportAsync(image);
-            var code = await BarcodeDecoder.DecodeAsync(path);
-            TryDelete(path);
-
-            if (code is null)
-            {
-                await DisplayAlert(field.Label, "No barcode found in the image.", "OK");
-                return;
-            }
-
-            field.Value = code;
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (FeatureNotSupportedException)
         {
@@ -310,6 +344,10 @@ public partial class FormPage : ContentPage
         catch (PermissionException)
         {
             await DisplayAlert("Scan", "Permission was denied.", "OK");
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert("Scan", $"Barcode scan failed: {ex.Message}", "OK");
         }
     }
 
@@ -321,15 +359,22 @@ public partial class FormPage : ContentPage
             return;
         }
 
-        var related = vm.Session.GetRelated(field.FieldId);
-        var book = _book;
-        var relatedVm = new RelatedRecordsViewModel(related, _relatedStore, prepareChildSave: book is null ? null : child =>
+        try
         {
-            var scope = _captureChildScope?.Invoke(child.FormId);
-            return _ => book.AddSubmittedAsync(child, ordinaryReplayScope: scope);
-        });
-        relatedVm.Changed += (_, _) => vm.RefreshFields();
-        await Navigation.PushAsync(new RelatedRecordsPage(relatedVm));
+            var related = vm.Session.GetRelated(field.FieldId);
+            var book = _book;
+            var relatedVm = new RelatedRecordsViewModel(related, _relatedStore, prepareChildSave: book is null ? null : child =>
+            {
+                var scope = _captureChildScope?.Invoke(child.FormId);
+                return ct => book.AddSubmittedAsync(child, ordinaryReplayScope: scope, cancellationToken: ct);
+            });
+            relatedVm.Changed += (_, _) => vm.RefreshFields();
+            await Navigation.PushAsync(new RelatedRecordsPage(relatedVm));
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(field.Label, $"Could not open related records: {ex.Message}", "OK");
+        }
     }
 
     private async void OnAiFill(object? sender, EventArgs e)
@@ -339,35 +384,21 @@ public partial class FormPage : ContentPage
             return;
         }
 
-        var apiKey = await SecureStorage.Default.GetAsync("anthropic_api_key");
-        if (string.IsNullOrWhiteSpace(apiKey))
-        {
-            await DisplayAlert("AI fill", "Set an Anthropic API key first (secure storage 'anthropic_api_key').", "OK");
-            return;
-        }
-
         try
         {
-            var photo = MediaPicker.Default.IsCaptureSupported
-                ? await MediaPicker.Default.CapturePhotoAsync()
-                : await MediaPicker.Default.PickPhotoAsync();
-            if (photo is null)
+            var apiKey = await SecureStorage.Default.GetAsync(AnthropicApiKeyStorageKey);
+            var message = await _coordinator.FillFromPhotoAsync(
+                vm,
+                apiKey,
+                (path, key, form, ct) => new AnthropicPhotoToFieldsProvider(
+                    _aiHttp, new AnthropicPhotoToFieldsOptions { ApiKey = key }).ExtractAsync(path, form, ct));
+            if (message is not null)
             {
-                return;
+                await DisplayAlert(message.Title, message.Message, "OK");
             }
-
-            var path = await CaptureFiles.ImportAsync(photo);
-            var provider = new AnthropicPhotoToFieldsProvider(_aiHttp, new AnthropicPhotoToFieldsOptions { ApiKey = apiKey });
-            var result = await provider.ExtractAsync(path, vm.Session.Form);
-            TryDelete(path);
-
-            var outcome = new AiCaptureService().Apply(vm.Session, result);
-            vm.RefreshFields();
-            await DisplayAlert("AI fill",
-                outcome.Applied.Count > 0
-                    ? $"Filled {outcome.Applied.Count} field(s) from the photo."
-                    : $"No fields filled. {result.Unmapped}",
-                "OK");
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (Exception ex)
         {
@@ -378,129 +409,40 @@ public partial class FormPage : ContentPage
     private async Task CapturePhotoAsync(FieldViewModel field)
     {
         var action = await DisplayActionSheet("Add photo", "Cancel", null, "Take photo", "Choose from gallery");
-
-        // Only a photo taken now is geotagged with the device position; a gallery
-        // pick may have been taken elsewhere and earlier.
-        var capturedNow = action == "Take photo" && MediaPicker.Default.IsCaptureSupported;
-        FileResult? photo;
-        Location? cameraFix = null;
-        using (var camera = new CancellationTokenSource())
+        var choice = action switch
         {
-            var pendingFix = capturedNow && field.CapturesLocation
-                ? TryLocateWhileCameraOpenAsync(camera.Token)
-                : null;
-            try
+            "Take photo" => MediaSourceChoice.CaptureNew,
+            "Choose from gallery" => MediaSourceChoice.PickExisting,
+            _ => MediaSourceChoice.Cancel,
+        };
+
+        await _coordinator.CapturePhotoAsync(
+            field,
+            choice,
+            (path, _) => ImageCompressor.CompressAsync(path),
+            promptAnnotateAsync: compressed => MainThread.InvokeOnMainThreadAsync<AnnotatedPhotoCapture?>(async () =>
             {
-                photo = action switch
+                if (!await DisplayAlert("Photo", "Add markup to this photo?", "Annotate", "Skip"))
                 {
-                    "Take photo" when capturedNow => await MediaPicker.Default.CapturePhotoAsync(),
-                    "Take photo" or "Choose from gallery" => await MediaPicker.Default.PickPhotoAsync(),
-                    _ => null,
-                };
-                if (photo is null)
-                {
-                    return;
+                    return null;
                 }
 
-                if (capturedNow)
-                {
-                    CaptureTiming.Mark("camera-returned");
-                }
-            }
-            finally
-            {
-                await camera.CancelAsync();
-            }
-
-            if (pendingFix is not null)
-            {
-                cameraFix = await pendingFix;
-            }
-        }
-
-        var (geotag, geoMeta) = capturedNow ? await TryCaptureGeotagAsync(field, cameraFix) : (null, null);
-        CaptureTiming.Mark("geotag-finished");
-
-        // Land the original, downscale + re-encode (C8), and keep only the small copy.
-        var imported = await CaptureFiles.ImportAsync(photo);
-        var compressed = await ImageCompressor.CompressAsync(imported);
-        TryDelete(imported);
-        CaptureTiming.Mark("jpeg-ready");
-
-        var finalPath = compressed;
-        var contentType = "image/jpeg";
-        PhotoAnnotationOverlay? overlay = null;
-        var metadata = geoMeta ?? new MediaCaptureMetadata();
-
-        // Attach camera photos immediately. Workers can open Markup on the photo row.
-        if (!capturedNow && await DisplayAlert("Photo", "Add markup to this photo?", "Annotate", "Skip"))
-        {
-            var annotated = await PhotoAnnotationPage.CaptureResultAsync(Navigation, compressed);
-            if (annotated is not null)
-            {
-                finalPath = annotated.ImagePath;
-                contentType = "image/jpeg";
-                overlay = annotated.Overlay;
-                metadata = metadata with { OriginalLocalPath = compressed };
-            }
-        }
-
-        CaptureOrDiscard(
-            () => field.CaptureMedia(
-                finalPath,
-                contentType: contentType,
-                sizeBytes: TryGetFileSize(finalPath),
-                location: geotag,
-                metadata: metadata,
-                annotationOverlay: overlay),
-            finalPath,
-            compressed);
-        CaptureTiming.Mark("photo-attached");
+                var annotated = await PhotoAnnotationPage.CaptureResultAsync(Navigation, compressed);
+                return annotated is null ? null : new AnnotatedPhotoCapture(annotated.ImagePath, annotated.Overlay);
+            }));
     }
 
     private async Task CaptureVideoAsync(FieldViewModel field)
     {
         var action = await DisplayActionSheet("Add video", "Cancel", null, "Record video", "Choose from gallery");
-        var video = action switch
+        var choice = action switch
         {
-            "Record video" => await MediaPicker.Default.CaptureVideoAsync(),
-            "Choose from gallery" => await MediaPicker.Default.PickVideoAsync(),
-            _ => null,
+            "Record video" => MediaSourceChoice.CaptureNew,
+            "Choose from gallery" => MediaSourceChoice.PickExisting,
+            _ => MediaSourceChoice.Cancel,
         };
 
-        if (video is null)
-        {
-            return;
-        }
-
-        // As for photos, only a video recorded now gets the device position.
-        var (geotag, geoMeta) = action == "Record video" ? await TryCaptureGeotagAsync(field) : (null, null);
-        var imported = await CaptureFiles.ImportAsync(video);
-        CaptureOrDiscard(
-            () => field.CaptureMedia(
-                imported,
-                contentType: video.ContentType ?? "video/mp4",
-                sizeBytes: TryGetFileSize(imported),
-                location: geotag,
-                metadata: geoMeta),
-            imported);
-    }
-
-    private static async Task PickFileAsync(FieldViewModel field)
-    {
-        var file = await FilePicker.Default.PickAsync();
-        if (file is null)
-        {
-            return;
-        }
-
-        var path = await CaptureFiles.ImportAsync(file);
-        CaptureOrDiscard(
-            () => field.CaptureMedia(
-                path,
-                contentType: file.ContentType ?? "application/octet-stream",
-                sizeBytes: TryGetFileSize(path)),
-            path);
+        await _coordinator.CaptureVideoAsync(field, choice);
     }
 
     private async Task CaptureInkAsync(FieldViewModel field, string title)
@@ -508,15 +450,7 @@ public partial class FormPage : ContentPage
         var path = await InkCapturePage.CaptureAsync(Navigation, title);
         if (path is not null)
         {
-            var (geotag, geoMeta) = await TryCaptureGeotagAsync(field);
-            CaptureOrDiscard(
-                () => field.CaptureMedia(
-                    path,
-                    contentType: "image/png",
-                    sizeBytes: TryGetFileSize(path),
-                    location: geotag,
-                    metadata: geoMeta),
-                path);
+            await _coordinator.AttachInkAsync(field, path);
         }
     }
 
@@ -525,312 +459,106 @@ public partial class FormPage : ContentPage
         var result = await AudioRecorderPage.CaptureResultAsync(Navigation);
         if (result is not null)
         {
-            var (geotag, geoMeta) = await TryCaptureGeotagAsync(field);
-            var metadata = (geoMeta ?? new MediaCaptureMetadata()) with
-            {
-                DurationSeconds = result.Duration.TotalSeconds,
-            };
-            CaptureOrDiscard(
-                () => field.CaptureMedia(
-                    result.AudioPath,
-                    contentType: "audio/wav",
-                    sizeBytes: TryGetFileSize(result.AudioPath),
-                    location: geotag,
-                    metadata: metadata),
-                result.AudioPath);
+            await _coordinator.AttachAudioAsync(field, new RecordedAudioCapture(result.AudioPath, result.Duration));
         }
     }
 
     private async void OnAnnotateMediaItem(object? sender, EventArgs e)
     {
         if (sender is not Button { BindingContext: MediaAttachmentItemViewModel item }
-            || FindFieldForAttachment(item.AttachmentId) is not { } field)
+            || BindingContext is not FormPageViewModel vm
+            || FormCaptureCoordinator.FindFieldForAttachment(vm, item.AttachmentId) is not { } field)
         {
             return;
         }
 
-        var sourcePath = item.Metadata?.OriginalLocalPath ?? item.LocalPath;
-        if (!File.Exists(sourcePath))
-        {
-            await DisplayAlert("Markup", "The source image file could not be found.", "OK");
-            return;
-        }
-
-        var result = await PhotoAnnotationPage.CaptureResultAsync(Navigation, sourcePath, item.AnnotationOverlay);
-        if (result is null)
-        {
-            return;
-        }
-
-        var previousPath = item.LocalPath;
         try
         {
-            field.AnnotateMedia(
-                item.AttachmentId,
-                result.Overlay,
-                annotatedLocalPath: result.ImagePath,
-                annotatedContentType: "image/jpeg",
-                annotatedSizeBytes: TryGetFileSize(result.ImagePath));
-
-            if (!string.Equals(previousPath, sourcePath, StringComparison.Ordinal)
-                && !string.Equals(previousPath, result.ImagePath, StringComparison.Ordinal))
+            var sourcePath = item.Metadata?.OriginalLocalPath ?? item.LocalPath;
+            if (!File.Exists(sourcePath))
             {
-                TryDeleteRemovedEvidence(previousPath);
+                await DisplayAlert("Markup", "The source image file could not be found.", "OK");
+                return;
+            }
+
+            var result = await PhotoAnnotationPage.CaptureResultAsync(Navigation, sourcePath, item.AnnotationOverlay);
+            if (result is null)
+            {
+                return;
+            }
+
+            var message = _coordinator.ApplyMediaAnnotation(
+                vm,
+                field,
+                item,
+                sourcePath,
+                new AnnotatedPhotoCapture(result.ImagePath, result.Overlay));
+            if (message is not null)
+            {
+                await DisplayAlert(message.Title, message.Message, "OK");
             }
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException or IOException)
+        catch (Exception ex)
         {
-            TryDelete(result.ImagePath);
-            await DisplayAlert(field.Label, ex.Message, "OK");
+            await DisplayAlert(field.Label, $"Could not annotate image: {ex.Message}", "OK");
         }
     }
 
     private async void OnEditMediaCaption(object? sender, EventArgs e)
     {
         if (sender is not Button { BindingContext: MediaAttachmentItemViewModel item }
-            || FindFieldForAttachment(item.AttachmentId) is not { } field)
-        {
-            return;
-        }
-
-        var caption = await DisplayPromptAsync(
-            "Media note",
-            "Add or edit a caption for this attachment:",
-            "Save",
-            "Cancel",
-            initialValue: item.Caption ?? string.Empty);
-
-        if (caption is null)
+            || BindingContext is not FormPageViewModel vm
+            || FormCaptureCoordinator.FindFieldForAttachment(vm, item.AttachmentId) is not { } field)
         {
             return;
         }
 
         try
         {
-            field.UpdateMediaCaption(item.AttachmentId, caption);
+            var caption = await DisplayPromptAsync(
+                "Media note",
+                "Add or edit a caption for this attachment:",
+                "Save",
+                "Cancel",
+                initialValue: item.Caption ?? string.Empty);
+            if (caption is null)
+            {
+                return;
+            }
+
+            var message = FormCaptureCoordinator.UpdateMediaCaption(field, item.AttachmentId, caption);
+            if (message is not null)
+            {
+                await DisplayAlert(message.Title, message.Message, "OK");
+            }
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException)
+        catch (Exception ex)
         {
-            // The attachment can be removed while the prompt is open.
-            await DisplayAlert(field.Label, ex.Message, "OK");
+            await DisplayAlert(field.Label, $"Could not update caption: {ex.Message}", "OK");
         }
     }
 
     private async void OnRemoveMediaItem(object? sender, EventArgs e)
     {
         if (sender is not Button { BindingContext: MediaAttachmentItemViewModel item }
-            || FindFieldForAttachment(item.AttachmentId) is not { } field)
+            || BindingContext is not FormPageViewModel vm
+            || FormCaptureCoordinator.FindFieldForAttachment(vm, item.AttachmentId) is not { } field)
         {
             return;
         }
 
-        if (!await DisplayAlert("Remove attachment", $"Remove {item.AccessibleName}?", "Remove", "Cancel"))
-        {
-            return;
-        }
-
-        if (field.RemoveMedia(item.AttachmentId))
-        {
-            TryDeleteRemovedEvidence(item.LocalPath);
-            if (item.Metadata?.OriginalLocalPath is { } original)
-            {
-                TryDeleteRemovedEvidence(original);
-            }
-        }
-    }
-
-    private FieldViewModel? FindFieldForAttachment(string attachmentId)
-    {
-        if (BindingContext is not FormPageViewModel vm)
-        {
-            return null;
-        }
-
-        foreach (var field in vm.Fields)
-        {
-            if (field.HasAttachment(attachmentId))
-            {
-                return field;
-            }
-        }
-
-        foreach (var group in vm.RepeatGroups)
-        {
-            foreach (var instance in group.Instances)
-            {
-                foreach (var field in instance.Fields)
-                {
-                    if (field.HasAttachment(attachmentId))
-                    {
-                        return field;
-                    }
-                }
-            }
-        }
-
-        return null;
-    }
-
-    // A cached fix is used only when it is recent and precise; otherwise the
-    // geotag would record where the device was, not where the media was captured.
-    private static readonly TimeSpan MaxCachedFixAge = TimeSpan.FromSeconds(60);
-    private const double MaxCachedFixAccuracyMeters = 50;
-
-    private static async Task<Location?> TryLocateWhileCameraOpenAsync(CancellationToken token)
-    {
         try
         {
-            // Permission prompts belong to the foreground form after capture.
-            if (await Permissions.CheckStatusAsync<Permissions.LocationWhenInUse>() != PermissionStatus.Granted)
+            if (!await DisplayAlert("Remove attachment", $"Remove {item.AccessibleName}?", "Remove", "Cancel"))
             {
-                return null;
+                return;
             }
 
-            token.ThrowIfCancellationRequested();
-            var lastFix = await TryGetLastKnownFixAsync();
-            if (IsFreshFix(lastFix))
-            {
-                return lastFix;
-            }
-
-            token.ThrowIfCancellationRequested();
-            return await Geolocation.Default.GetLocationAsync(
-                new GeolocationRequest(GeolocationAccuracy.Medium, TimeSpan.FromSeconds(5)), token);
+            _coordinator.RemoveMediaItem(vm, field, item);
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"Camera location unavailable: {ex.GetType().Name}");
-            return null;
-        }
-    }
-
-    private static async Task<(FieldGeoPoint? Location, MediaCaptureMetadata? Metadata)> TryCaptureGeotagAsync(
-        FieldViewModel field, Location? cameraFix = null)
-    {
-        if (!field.CapturesLocation)
-        {
-            return (null, null);
-        }
-
-        try
-        {
-            var location = await TryGetLastKnownFixAsync();
-            if (IsFreshFix(cameraFix) && (!IsFreshFix(location) || cameraFix!.Timestamp > location!.Timestamp))
-            {
-                location = cameraFix;
-            }
-
-            if (!IsFreshFix(location))
-            {
-                location = await Geolocation.Default.GetLocationAsync(
-                    new GeolocationRequest(GeolocationAccuracy.Medium, TimeSpan.FromSeconds(5)));
-            }
-
-            return location is null ? (null, null) : ToGeotag(location);
-        }
-        catch (Exception ex)
-        {
-            // Geotagging is best-effort; missing GPS hardware, disabled location
-            // services or a denied permission must never block media capture.
-            System.Diagnostics.Debug.WriteLine($"Geotag unavailable: {ex.GetType().Name}: {ex.Message}");
-            return (null, null);
-        }
-    }
-
-    private static async Task<Location?> TryGetLastKnownFixAsync()
-    {
-        try
-        {
-            return await Geolocation.Default.GetLastKnownLocationAsync();
-        }
-        catch (Exception ex) when (ex is not PermissionException)
-        {
-            System.Diagnostics.Debug.WriteLine($"Cached location unavailable: {ex.GetType().Name}");
-            return null;
-        }
-    }
-
-    private static bool IsFreshFix(Location? location)
-    {
-        if (location is not { Accuracy: >= 0 and <= MaxCachedFixAccuracyMeters })
-        {
-            return false;
-        }
-
-        var age = DateTimeOffset.UtcNow - location.Timestamp;
-        return age >= TimeSpan.Zero && age <= MaxCachedFixAge;
-    }
-
-    private static (FieldGeoPoint Location, MediaCaptureMetadata Metadata) ToGeotag(Location location)
-    {
-        // Devices report an unknown accuracy or altitude as a negative or non-finite
-        // value; Core metadata validation rejects those, so they are dropped here.
-        // Course is the direction of travel, not the camera heading, so it is not
-        // recorded as BearingDegrees.
-        var accuracy = location.Accuracy is { } a && double.IsFinite(a) && a >= 0 ? a : (double?)null;
-        var altitude = location.Altitude is { } alt && double.IsFinite(alt) ? alt : (double?)null;
-        var geoPoint = new FieldGeoPoint(location.Latitude, location.Longitude, accuracy);
-        var metadata = new MediaCaptureMetadata
-        {
-            AltitudeMeters = altitude,
-            AccuracyMeters = accuracy,
-        };
-        return (geoPoint, metadata);
-    }
-
-    private static void CaptureOrDiscard(Action capture, params string[] producedFiles)
-    {
-        try
-        {
-            capture();
-        }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
-        {
-            // The field's policy rejected the capture (count, content type, size or
-            // metadata); the files made for it would otherwise stay on the device.
-            foreach (var path in producedFiles.Distinct(StringComparer.Ordinal))
-            {
-                TryDelete(path);
-            }
-
-            throw;
-        }
-    }
-
-    private static long? TryGetFileSize(string path)
-    {
-        try
-        {
-            return File.Exists(path) ? new FileInfo(path).Length : null;
-        }
-        catch (IOException)
-        {
-            return null;
-        }
-    }
-
-    private void TryDeleteRemovedEvidence(string path)
-    {
-        // An offline draft or outbox entry can still reference a file removed
-        // by the editor. Cleanup needs to account for all persisted references.
-        if (BindingContext is FormPageViewModel { CanDeleteRemovedEvidence: true })
-        {
-            TryDelete(path);
-        }
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch (IOException)
-        {
-            // Best-effort cleanup of the pre-compression original.
+            await DisplayAlert(field.Label, $"Could not remove attachment: {ex.Message}", "OK");
         }
     }
 }

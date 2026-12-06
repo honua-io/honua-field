@@ -9,18 +9,18 @@ using Honua.Field.Core.Maps;
 using Honua.Field.Core.Records;
 using Honua.Field.Core.Storage;
 using Honua.Field.Presentation.Geometry;
+using Honua.Field.Presentation.Platform;
 using Honua.Sdk.Field.Records;
 using Honua.Sdk.Geometry;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Accessibility;
 
 namespace Honua.Field.App.Views;
 
 /// <summary>
-/// Geometry capture over a live OpenStreetMap basemap (BACKLOG G1/G2/G4): pan by
-/// dragging, zoom with the +/– buttons, and tap to drop a vertex for a point,
-/// line, or polygon. The active renderer projects screen taps to geographic
-/// coordinates for the <see cref="MapCaptureViewModel"/> and its GeoJSON export.
+/// Thin MAUI map-surface adapter for geometry capture over a live basemap (BACKLOG G1/G2/G4).
+/// Capture state, scope validation, snap-target loading/download, GPS averaging, commit, and
+/// reopen orchestration live in <see cref="GeometryCaptureCoordinator"/> (unit-tested in
+/// <c>Honua.Field.Presentation.Tests</c>).
 /// </summary>
 public partial class GeometryCapturePage : ContentPage
 {
@@ -36,7 +36,9 @@ public partial class GeometryCapturePage : ContentPage
     private readonly Func<Task<CapturedGeometryStore>> _openCaptureStore;
     private readonly IAuthSessionStore _sessions;
     private readonly FieldBasemapTiles _tiles;
+    private readonly IFieldLocationService _locationService;
     private readonly CaptureGeometryOverlay _map;
+    private readonly GeometryCaptureCoordinator _coordinator;
 #if !HONUA_FIELD_MAPVIEW
     private const int TileInvalidateIntervalMs = 33; // ~30 Hz max coalesced tile redraws
     private const int MaxBackgroundCachedTiles = 32;
@@ -46,12 +48,7 @@ public partial class GeometryCapturePage : ContentPage
     private volatile bool _pageVisible;
 #endif
     private bool _reopening;
-    private Action<FieldGeoPoint>? _applyLocation;
-    private Func<bool>? _locationScopeIsCurrent;
     private bool _leavingPicker;
-    private MapCaptureViewModel _vm = new(CapturedGeometryType.Point);
-
-    private CaptureScope _draftScope;
     private CancellationTokenSource? _areaDownload;
     private PointF _gestureStart;
     private PointF _lastDrag;
@@ -59,15 +56,10 @@ public partial class GeometryCapturePage : ContentPage
     private int? _dragVertex;
     private bool _gestureActive;
     private CancellationTokenSource? _gpsCapture;
-    private int _snapRequest;
-    private string? _snapPrincipal;
-    private Uri? _snapDeployment;
-    private string? _snapForm;
-    private OrdinaryReplayScope? _snapScope;
-    private IReadOnlyList<SnapTarget> _savedSnapTargets = [];
-    private bool _hasDownloadedSnapTargets;
     private CancellationTokenSource? _snapDownload;
     private bool _snapDownloadCanceled;
+
+    private MapCaptureViewModel _vm => _coordinator.ViewModel;
 
     public GeometryCapturePage(
 #if HONUA_FIELD_MAPVIEW
@@ -75,9 +67,14 @@ public partial class GeometryCapturePage : ContentPage
 #else
         CompatibilityRasterTiles compatibilityTiles,
 #endif
-        FieldBasemapTiles tiles, AppSettings settings, RecordBook records,
-        IAuthSessionStore sessions, OrdinaryRecordReplay replay, Func<Task<DownloadedSnapCache>> openSnapCache,
-        Func<Task<CapturedGeometryStore>> openCaptureStore)
+        FieldBasemapTiles tiles,
+        AppSettings settings,
+        RecordBook records,
+        IAuthSessionStore sessions,
+        OrdinaryRecordReplay replay,
+        Func<Task<DownloadedSnapCache>> openSnapCache,
+        Func<Task<CapturedGeometryStore>> openCaptureStore,
+        IFieldLocationService locationService)
     {
         _openCaptureStore = openCaptureStore;
         _settings = settings;
@@ -86,7 +83,8 @@ public partial class GeometryCapturePage : ContentPage
         _openSnapCache = openSnapCache;
         _sessions = sessions;
         _tiles = tiles;
-        _draftScope = CurrentCaptureScope();
+        _locationService = locationService ?? throw new ArgumentNullException(nameof(locationService));
+        _coordinator = new GeometryCaptureCoordinator(CurrentCaptureScope());
         InitializeComponent();
         OfflineAreaButton.Text = OfflineAreaAction;
 
@@ -105,8 +103,7 @@ public partial class GeometryCapturePage : ContentPage
 
     internal void ConfigureLocationPicker(FieldGeoPoint? previous, Action<FieldGeoPoint> apply, Func<bool> scopeIsCurrent)
     {
-        _applyLocation = apply;
-        _locationScopeIsCurrent = scopeIsCurrent;
+        _coordinator.ConfigureLocationPicker(previous, apply, scopeIsCurrent);
         Title = "Pick location";
         TypePicker.IsVisible = OfflineAreaButton.IsVisible = GpsButton.IsVisible = SavedGeometryActions.IsVisible = false;
         ReceiverButton.IsVisible = false;
@@ -115,7 +112,6 @@ public partial class GeometryCapturePage : ContentPage
 
         if (previous is not null)
         {
-            _vm.AddVertex(previous);
             _map.Center = previous;
             ApplyMapCamera();
             Canvas.Invalidate();
@@ -126,10 +122,19 @@ public partial class GeometryCapturePage : ContentPage
 
     private async void OnCancelLocation(object? sender, EventArgs e)
     {
-        if (!_leavingPicker)
+        if (_leavingPicker)
         {
-            _leavingPicker = true;
+            return;
+        }
+
+        _leavingPicker = true;
+        try
+        {
             await Navigation.PopAsync();
+        }
+        catch (Exception)
+        {
+            _leavingPicker = false;
         }
     }
 
@@ -150,7 +155,6 @@ public partial class GeometryCapturePage : ContentPage
 
     private void OnTypeChanged(object? sender, EventArgs e)
     {
-        _draftScope = CurrentCaptureScope();
         StopGpsCapture();
         ShowGpsStatus(null);
         var type = TypePicker.SelectedIndex switch
@@ -161,8 +165,8 @@ public partial class GeometryCapturePage : ContentPage
         };
 
         ResetGesture();
-        DisableSnap();
-        _vm = new MapCaptureViewModel(type);
+        _coordinator.SwitchGeometryType(type, CurrentCaptureScope());
+        SyncSnapOverlay(null);
         _map.Vertices = _vm.Vertices;
         _map.IsPolygon = type == CapturedGeometryType.Polygon;
         Canvas.Invalidate();
@@ -249,10 +253,9 @@ public partial class GeometryCapturePage : ContentPage
 
         if (_gpsCapture is null)
         {
-            if (_vm.SnapEnabled && (_snapPrincipal != ActiveSnapPrincipal() || _snapDeployment != _settings.BaseUri
-                || _snapForm != _settings.FormId || (_snapScope is { } scope && !_replay.MatchesPullScope(scope))))
+            if (_coordinator.CheckSnapScope(ActiveSnapPrincipal(), _settings.BaseUri, _settings.FormId, _replay.MatchesPullScope) is { } staleMessage)
             {
-                DisableSnap("Account or layer changed. Enable snapping again.");
+                SyncSnapOverlay(staleMessage);
             }
 
             if (dragged && _dragVertex is { } index && !point.Equals(_gestureStart) &&
@@ -280,82 +283,49 @@ public partial class GeometryCapturePage : ContentPage
             return;
         }
 
-        if (_replay.CapturePullScope() is not { } scope)
-        {
-            ShowSnapStatus("Sign in to download features from the configured layer.");
-            return;
-        }
-
-        const int pageSize = 250;
-        const int maxFeatures = 5000;
-        const int maxVertices = 10000;
+        var scope = _replay.CapturePullScope();
         using var source = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         _snapDownload = source;
         _snapDownloadCanceled = false;
         DownloadSnapFeaturesButton.IsEnabled = false;
-        ShowSnapStatus("Downloading snap features…");
+        if (scope is not null)
+        {
+            ShowSnapStatus("Downloading snap features…");
+        }
+
         try
         {
-            List<SnapTarget> targets = [];
-            var vertexCount = 0;
-            var offset = 0;
-            while (true)
-            {
-                var page = await _replay.PullPageAsync(scope, offset, pageSize, source.Token);
-                foreach (var record in page.Records)
+            var result = await _coordinator.DownloadSnapFeaturesAsync(
+                scope,
+                (pullScope, offset, pageSize, ct) => _replay.PullPageAsync(pullScope, offset, pageSize, ct),
+                async (pullScope, targets, ct) =>
                 {
-                    foreach (var target in DownloadedFeatureSnapTargets.FromGeometry(record.Wgs84Geometry))
+                    var cache = await _openSnapCache();
+                    if (_replay.MatchesPullScope(pullScope))
                     {
-                        vertexCount += target.Vertices.Count;
-                        if (vertexCount > maxVertices)
-                        {
-                            throw new InvalidOperationException("The layer exceeds the 10,000-vertex download limit.");
-                        }
-
-                        targets.Add(target);
+                        await cache.SaveAsync(pullScope, targets, ct);
                     }
-                }
+                },
+                _replay.MatchesPullScope,
+                source.Token);
 
-                if (page.NextOffset > maxFeatures || (page.HasMore && page.NextOffset >= maxFeatures))
-                {
-                    throw new InvalidOperationException("The layer exceeds the 5,000-feature download limit.");
-                }
-
-                if (!page.HasMore)
-                {
-                    break;
-                }
-
-                offset = page.NextOffset;
-            }
-
-            var cache = await _openSnapCache();
-            if (!_replay.MatchesPullScope(scope))
-            {
-                return;
-            }
-
-            await cache.SaveAsync(scope, targets.ToArray(), source.Token);
-            if (!source.IsCancellationRequested && _replay.MatchesPullScope(scope))
-            {
-                DisableSnap(targets.Count == 0
-                    ? "No usable geometry was found in the configured layer."
-                    : "Snap features downloaded. Enable snapping to use them offline.");
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // Disappearing or backgrounding the editor cancels the download.
             if (!_snapDownloadCanceled)
             {
-                ShowSnapStatus("Snap feature download interrupted. Try again.");
+                if (result.Succeeded)
+                {
+                    SyncSnapOverlay(result.StatusMessage);
+                }
+                else if (result.StatusMessage is not null)
+                {
+                    ShowSnapStatus(result.StatusMessage);
+                }
             }
         }
-        catch (Exception ex)
+        catch (Exception)
         {
             if (!_snapDownloadCanceled)
             {
-                ShowSnapStatus(ex is InvalidOperationException ? ex.Message : "Could not download snap features. Try again.");
+                ShowSnapStatus("Could not download snap features. Try again.");
             }
         }
         finally
@@ -372,61 +342,51 @@ public partial class GeometryCapturePage : ContentPage
             return;
         }
 
-        if (_vm.SnapEnabled)
+        if (_coordinator.SnapEnabled)
         {
             DisableSnap();
             return;
         }
 
-        if (ActiveSnapPrincipal() is not { } principal)
-        {
-            ShowSnapStatus("Sign in to use saved inspection points or downloaded features.");
-            return;
-        }
-
         SnapButton.IsEnabled = false;
-        var request = ++_snapRequest;
-        var scope = _replay.CapturePullScope();
-        var deployment = _settings.BaseUri;
-        var form = _settings.FormId;
         try
         {
-            await _records.InitializeAsync();
-            var downloaded = scope is null ? [] : await ReadDownloadedSnapTargetsAsync(scope);
-            if (request != _snapRequest || principal != ActiveSnapPrincipal()
-                || deployment != _settings.BaseUri || form != _settings.FormId
-                || (scope is not null && !_replay.MatchesPullScope(scope)))
+            var result = await _coordinator.EnableSnapAsync(
+                ActiveSnapPrincipal(),
+                _settings.BaseUri,
+                _settings.FormId,
+                _replay.CapturePullScope(),
+                async ct =>
+                {
+                    await _records.InitializeAsync(ct);
+                    return _records.All;
+                },
+                ReadDownloadedSnapTargetsAsync,
+                ActiveSnapPrincipal,
+                () => _settings.BaseUri,
+                () => _settings.FormId,
+                _replay.MatchesPullScope);
+
+            if (result.AbortedStale)
             {
                 return;
             }
 
-            var saved = SavedInspectionSnapTargets.Select(_records.All, deployment, form, principal);
-            IReadOnlyList<SnapTarget> targets = [.. saved, .. downloaded];
-            if (targets.Count == 0)
+            if (result.Enabled)
             {
-                ShowSnapStatus("Save an inspection with a location or download snap features first.");
-                return;
+                _map.SnapTargets = _coordinator.SnapTargets;
+                Canvas.Invalidate();
+                SnapButton.Text = "Disable snapping";
             }
 
-            _snapPrincipal = principal;
-            _snapDeployment = deployment;
-            _snapForm = form;
-            _snapScope = scope;
-            _savedSnapTargets = saved;
-            _hasDownloadedSnapTargets = downloaded.Length > 0;
-            _vm.SetSnapTargets(targets);
-            _vm.SnapEnabled = true;
-            _map.SnapTargets = targets;
-            Canvas.Invalidate();
-            SnapButton.Text = "Disable snapping";
-            ShowSnapStatus("Zoom in and tap or drag within 5 m of a marked point or edge.");
+            if (result.StatusMessage is not null)
+            {
+                ShowSnapStatus(result.StatusMessage);
+            }
         }
         catch (Exception)
         {
-            if (request == _snapRequest)
-            {
-                ShowSnapStatus("Could not load snap targets. Try again.");
-            }
+            ShowSnapStatus("Could not load snap targets. Try again.");
         }
         finally
         {
@@ -434,11 +394,11 @@ public partial class GeometryCapturePage : ContentPage
         }
     }
 
-    private async Task<SnapTarget[]> ReadDownloadedSnapTargetsAsync(OrdinaryReplayScope scope)
+    private async Task<SnapTarget[]> ReadDownloadedSnapTargetsAsync(OrdinaryReplayScope scope, CancellationToken ct)
     {
         try
         {
-            return await (await _openSnapCache()).ReadAsync(scope);
+            return await (await _openSnapCache()).ReadAsync(scope, ct);
         }
         catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or System.Text.Json.JsonException)
         {
@@ -454,35 +414,23 @@ public partial class GeometryCapturePage : ContentPage
 
     private void DisableSnap(string? message = null)
     {
-        _snapRequest++;
-        _snapPrincipal = null;
-        _snapDeployment = null;
-        _snapForm = null;
-        _snapScope = null;
-        _savedSnapTargets = [];
-        _hasDownloadedSnapTargets = false;
-        _vm.SnapEnabled = false;
-        _vm.SetSnapTargets(null);
-        _map.SnapTargets = [];
+        _coordinator.DisableSnap();
+        SyncSnapOverlay(message);
+    }
+
+    private void SyncSnapOverlay(string? message)
+    {
+        _map.SnapTargets = _coordinator.SnapTargets;
         Canvas.Invalidate();
-        SnapButton.Text = "Enable snapping";
+        SnapButton.Text = _coordinator.SnapEnabled ? "Disable snapping" : "Enable snapping";
         ShowSnapStatus(message);
     }
 
     private void ShowSnapResult(SnapResult result)
     {
-        if (_vm.SnapEnabled)
+        if (_coordinator.FormatSnapResult(result) is { } message)
         {
-            ShowSnapStatus(result.Kind switch
-            {
-                SnapKind.Edge => "Snapped to a downloaded feature edge.",
-                SnapKind.Vertex when _savedSnapTargets.Any(target =>
-                    target.Vertices[0].Latitude == result.Point.Latitude &&
-                    target.Vertices[0].Longitude == result.Point.Longitude) =>
-                    "Snapped to a saved inspection point.",
-                SnapKind.Vertex => "Snapped to a downloaded feature vertex.",
-                _ => _hasDownloadedSnapTargets ? "No snap target within 5 m." : "No saved inspection point within 5 m.",
-            });
+            ShowSnapStatus(message);
         }
     }
 
@@ -642,6 +590,10 @@ public partial class GeometryCapturePage : ContentPage
         {
             OfflineAreaStatus.Text = "Could not check the offline area. Retry when storage and connection are available.";
         }
+        catch (Exception)
+        {
+            OfflineAreaStatus.Text = "Could not check the offline area. Try again.";
+        }
         finally
         {
             _areaDownload = null;
@@ -673,71 +625,92 @@ public partial class GeometryCapturePage : ContentPage
     private async void OnDone(object? sender, EventArgs e)
     {
         StopGpsCapture();
-        if (!VerifyDraftScope())
+        if (_coordinator.IsLocationPicker && _leavingPicker)
         {
             return;
         }
 
-        if (_vm.TopologyWarning is not null)
-        {
-            UpdateStatus();
-            return;
-        }
-
-        if (!_vm.IsComplete)
-        {
-            StatusLabel.Text = $"{_vm.GeometryType} needs more vertices.";
-            return;
-        }
-
-        if (_applyLocation is { } apply)
-        {
-            if (!_leavingPicker)
-            {
-                _leavingPicker = true;
-                apply(_vm.Vertices[0]);
-                await Navigation.PopAsync();
-            }
-
-            return;
-        }
-
-        var scope = CurrentCaptureScope();
-        var capture = new CapturedGeometry(_vm.GeometryType, [.. _vm.Vertices], _map.Center, _map.Zoom);
-        var geoJson = _vm.ToGeoJson();
         try
         {
-            await (await _openCaptureStore()).SaveAsync(scope, capture);
-            if (scope == CurrentCaptureScope())
+            var result = await _coordinator.CommitAsync(
+                CurrentCaptureScope(),
+                _map.Center,
+                _map.Zoom,
+                async (scope, capture, ct) => await (await _openCaptureStore()).SaveAsync(scope, capture, ct),
+                CurrentCaptureScope);
+
+            if (result.ScopeInvalidated)
             {
-                await DisplayAlertAsync("Geometry captured", geoJson, "OK");
+                ApplyScopeResetUi(result.StatusMessage);
+                return;
+            }
+
+            if (!result.Succeeded)
+            {
+                UpdateStatus();
+                if (result.StatusMessage is not null)
+                {
+                    StatusLabel.Text = result.StatusMessage;
+                }
+
+                return;
+            }
+
+            if (result.PickedLocation is not null)
+            {
+                _leavingPicker = true;
+                await Navigation.PopAsync();
+                return;
+            }
+
+            if (result.GeoJson is not null)
+            {
+                await DisplayAlertAsync("Geometry captured", result.GeoJson, "OK");
             }
         }
         catch (Exception ex) when (IsCaptureStorageError(ex))
         {
             StatusLabel.Text = "Could not save geometry on this device.";
         }
+        catch (Exception)
+        {
+            _leavingPicker = false;
+            StatusLabel.Text = "Could not complete geometry capture. Try again.";
+        }
     }
 
     private bool VerifyDraftScope()
     {
-        if (_locationScopeIsCurrent is { } scopeIsCurrent && (!scopeIsCurrent() || _draftScope != CurrentCaptureScope()))
-        {
-            OnClear(this, EventArgs.Empty);
-            DisableSnap();
-            DoneButton.IsEnabled = false;
-            StatusLabel.Text = "Account, form or layer changed. Cancel and return to the original inspection.";
-            return false;
-        }
-
-        if (_draftScope == CurrentCaptureScope())
+        var (outcome, statusMessage) = _coordinator.VerifyDraftScope(CurrentCaptureScope());
+        if (outcome == ScopeVerificationOutcome.Valid)
         {
             return true;
         }
 
-        OnTypeChanged(TypePicker, EventArgs.Empty);
-        StatusLabel.Text = "Account or layer changed. Start a new capture.";
+        ApplyScopeResetUi(statusMessage, outcome);
         return false;
+    }
+
+    private void ApplyScopeResetUi(string? statusMessage, ScopeVerificationOutcome? outcome = null)
+    {
+        StopGpsCapture();
+        ShowGpsStatus(null);
+        ResetGesture();
+        SyncSnapOverlay(null);
+        _map.Vertices = _vm.Vertices;
+        _map.IsPolygon = _vm.GeometryType == CapturedGeometryType.Polygon;
+        Canvas.Invalidate();
+        UpdateStatus();
+
+        if (outcome == ScopeVerificationOutcome.LocationPickerInvalidated || _coordinator.IsLocationPicker)
+        {
+            DoneButton.IsEnabled = false;
+        }
+
+        if (statusMessage is not null)
+        {
+            StatusLabel.Text = statusMessage;
+        }
     }
 
     private CaptureScope CurrentCaptureScope() => new(_settings.BaseUri.AbsoluteUri, _settings.ServiceId,
@@ -754,44 +727,58 @@ public partial class GeometryCapturePage : ContentPage
             return;
         }
 
-        var scope = CurrentCaptureScope();
         _reopening = true;
         Workspace.IsEnabled = false;
         ResetGesture();
         StopGpsCapture();
         try
         {
-            var saved = await (await _openCaptureStore()).ReadAsync(scope);
-            if (scope != CurrentCaptureScope())
+            var result = await _coordinator.ReopenAsync(
+                CurrentCaptureScope(),
+                async (scope, ct) => await (await _openCaptureStore()).ReadAsync(scope, ct),
+                CurrentCaptureScope);
+
+            if (result.ScopeChanged)
             {
                 return;
             }
 
-            if (saved is null)
+            if (!result.Succeeded || result.Saved is not { } saved)
             {
-                StatusLabel.Text = "No geometry saved for this account and layer.";
+                if (result.StatusMessage is not null)
+                {
+                    StatusLabel.Text = result.StatusMessage;
+                }
+
                 return;
             }
 
-            if (TypePicker.SelectedIndex == (int)saved.Type)
+            // Re-sync the picker UI without discarding the vertices already restored by the coordinator.
+            if (TypePicker.SelectedIndex != (int)saved.Type)
             {
-                OnTypeChanged(TypePicker, EventArgs.Empty);
-            }
-            else
-            {
-                TypePicker.SelectedIndex = (int)saved.Type;
+                TypePicker.SelectedIndexChanged -= OnTypeChanged;
+                try
+                {
+                    TypePicker.SelectedIndex = (int)saved.Type;
+                }
+                finally
+                {
+                    TypePicker.SelectedIndexChanged += OnTypeChanged;
+                }
             }
 
-            foreach (var vertex in saved.Vertices)
-            {
-                _vm.AddVertex(vertex);
-            }
-
+            SyncSnapOverlay(null);
+            _map.Vertices = _vm.Vertices;
+            _map.IsPolygon = saved.Type == CapturedGeometryType.Polygon;
             _map.Center = saved.Center;
             SetZoom(saved.Zoom);
             UpdateStatus();
         }
         catch (Exception ex) when (IsCaptureStorageError(ex))
+        {
+            StatusLabel.Text = "Could not reopen geometry on this device.";
+        }
+        catch (Exception)
         {
             StatusLabel.Text = "Could not reopen geometry on this device.";
         }
@@ -859,114 +846,43 @@ public partial class GeometryCapturePage : ContentPage
         ResetGesture();
         using var capture = new CancellationTokenSource();
         _gpsCapture = capture;
-        var vm = _vm;
-        var geolocation = Geolocation.Default;
-        var finished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var started = false;
-        var startedAt = DateTimeOffset.MaxValue;
-
-        void OnLocationChanged(object? source, GeolocationLocationChangedEventArgs update)
-        {
-            var location = update.Location;
-            var receivedAt = DateTimeOffset.UtcNow;
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                if (capture.IsCancellationRequested || finished.Task.IsCompleted || location.Timestamp < startedAt ||
-                    !vm.TryAddDeviceGpsSample(
-                        location.Latitude, location.Longitude, location.Accuracy, location.Timestamp, receivedAt))
-                {
-                    return;
-                }
-
-                ShowGpsProgress(vm);
-                if (vm.AveragingSampleCount == MapCaptureViewModel.RequiredDeviceSamples)
-                {
-                    finished.TrySetResult(true);
-                }
-            });
-        }
-
-        void OnListeningFailed(object? source, GeolocationListeningFailedEventArgs error)
-            => finished.TrySetResult(false);
-
-        vm.BeginGpsAveraging();
         GpsButton.Text = "Cancel GPS";
         ReceiverButton.IsEnabled = false;
-        ShowGpsProgress(vm);
         try
         {
-            var permission = await Permissions.CheckStatusAsync<Permissions.LocationWhenInUse>();
-            if (permission != PermissionStatus.Granted)
+            var result = await _coordinator.CaptureGpsVertexAsync(
+                _locationService,
+                progress => MainThread.BeginInvokeOnMainThread(() =>
+                {
+                    if (_gpsCapture == capture && !capture.IsCancellationRequested)
+                    {
+                        ShowGpsStatus(progress);
+                    }
+                }),
+                cancellationToken: capture.Token);
+
+            if (result.Succeeded && result.AddedVertex is { } added)
             {
-                capture.Token.ThrowIfCancellationRequested();
-                permission = await Permissions.RequestAsync<Permissions.LocationWhenInUse>();
+                _map.Center = added;
+                ApplyMapCamera();
+                Canvas.Invalidate();
+                UpdateStatus();
             }
 
-            capture.Token.ThrowIfCancellationRequested();
-            if (permission != PermissionStatus.Granted)
+            if (!result.Cancelled && result.StatusMessage is not null)
             {
-                ShowGpsStatus("Location permission is required. Enable precise location and retry.");
-                return;
+                ShowGpsStatus(result.StatusMessage);
             }
-
-            startedAt = DateTimeOffset.UtcNow;
-            geolocation.LocationChanged += OnLocationChanged;
-            geolocation.ListeningFailed += OnListeningFailed;
-            started = await geolocation.StartListeningForegroundAsync(
-                new GeolocationListeningRequest(GeolocationAccuracy.Best, TimeSpan.FromSeconds(1)));
-            capture.Token.ThrowIfCancellationRequested();
-            if (!started || !await finished.Task.WaitAsync(TimeSpan.FromSeconds(25), capture.Token))
+        }
+        catch (Exception)
+        {
+            if (!capture.IsCancellationRequested)
             {
                 ShowGpsStatus("Could not receive GPS fixes. Check location settings and retry.");
-                return;
             }
-
-            capture.Token.ThrowIfCancellationRequested();
-            vm.CommitAveragedVertex();
-            _map.Center = vm.Vertices[^1];
-            ApplyMapCamera();
-            Canvas.Invalidate();
-            UpdateStatus();
-            ShowGpsStatus($"GPS vertex added. Estimated accuracy {vm.Vertices[^1].AccuracyMeters:F1} m.");
-        }
-        catch (TimeoutException)
-        {
-            ShowGpsStatus("GPS accuracy was too low or fixes stopped. Move into the open and retry.");
-        }
-        catch (PermissionException)
-        {
-            if (!capture.IsCancellationRequested)
-            {
-                ShowGpsStatus("Location permission is required. Enable precise location and retry.");
-            }
-        }
-        catch (FeatureNotEnabledException)
-        {
-            if (!capture.IsCancellationRequested)
-            {
-                ShowGpsStatus("Device location is off. Turn it on and retry.");
-            }
-        }
-        catch (FeatureNotSupportedException)
-        {
-            if (!capture.IsCancellationRequested)
-            {
-                ShowGpsStatus("This device does not support GPS capture.");
-            }
-        }
-        catch (OperationCanceledException) when (capture.IsCancellationRequested)
-        {
         }
         finally
         {
-            geolocation.LocationChanged -= OnLocationChanged;
-            geolocation.ListeningFailed -= OnListeningFailed;
-            if (started)
-            {
-                geolocation.StopListeningForeground();
-            }
-
-            vm.CancelGpsAveraging();
             _gpsCapture = null;
             GpsButton.Text = "Add GPS vertex";
             ReceiverButton.IsEnabled = GpsButton.IsEnabled = true;
@@ -985,9 +901,6 @@ public partial class GeometryCapturePage : ContentPage
         ShowGpsStatus(null);
     }
 
-    private void ShowGpsProgress(MapCaptureViewModel vm)
-        => ShowGpsStatus($"Hold still for GPS fixes ({vm.AveragingSampleCount}/{MapCaptureViewModel.RequiredDeviceSamples}).");
-
     private void ShowGpsStatus(string? text)
     {
         GpsStatus.Text = text;
@@ -1001,19 +914,12 @@ public partial class GeometryCapturePage : ContentPage
         var warningChanged = !string.Equals(TopologyWarningLabel.Text, warning, StringComparison.Ordinal);
         TopologyWarningLabel.Text = warning;
         TopologyWarningLabel.IsVisible = warning is not null;
-        DoneButton.IsEnabled = warning is null && (_applyLocation is null || _vm.IsComplete);
+        DoneButton.IsEnabled = _coordinator.CanCommit;
         if (warningChanged && warning is not null)
         {
             SemanticScreenReader.Default.Announce(warning);
         }
 
-        if (_applyLocation is not null)
-        {
-            StatusLabel.Text = _vm.Vertices.Count == 0 ? "Tap the map to pick a location."
-                : Honua.Field.Core.Field.Capture.MediaCaptureMetadata.FormatGeotag(_vm.Vertices[0]);
-            return;
-        }
-
-        StatusLabel.Text = $"{_vm.GeometryType}: {_vm.Vertices.Count} vertex(es){(_vm.IsComplete ? " ✓" : string.Empty)}";
+        StatusLabel.Text = _coordinator.FormatStatusText();
     }
 }

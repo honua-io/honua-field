@@ -30,6 +30,7 @@ public partial class InboxPage : ContentPage
     private readonly IRelatedRecordStore _relatedStore;
     private readonly AppSettings _settings;
     private readonly IAuthSessionStore _sessions;
+    private readonly FormCaptureCoordinator? _formCoordinator;
     private InboxViewModel? _viewModel;
 
     public InboxPage(
@@ -39,7 +40,8 @@ public partial class InboxPage : ContentPage
         AppSettings settings,
         IAuthSessionStore sessions,
         Core.Storage.AssignedWorkPilot? pilot = null,
-        PublishedInspectionPages? inspections = null)
+        PublishedInspectionPages? inspections = null,
+        FormCaptureCoordinator? formCoordinator = null)
     {
         _book = book ?? throw new ArgumentNullException(nameof(book));
         _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
@@ -48,6 +50,7 @@ public partial class InboxPage : ContentPage
         _sessions = sessions;
         _pilot = pilot;
         _inspections = inspections;
+        _formCoordinator = formCoordinator;
         InitializeComponent();
     }
 
@@ -96,7 +99,7 @@ public partial class InboxPage : ContentPage
         _viewModel?.Start(assignment, recordId);
 
         var viewModel = new FormPageViewModel(session);
-        var page = new FormPage(viewModel, _httpClientFactory, _relatedStore, _book);
+        var page = new FormPage(viewModel, _httpClientFactory, _relatedStore, _book, coordinator: _formCoordinator);
         page.OnOrdinarySubmission(_settings.Target, _sessions, assignment.Location, relatedTarget: _settings.GetRelatedTarget,
             nativeBaseUrl: _settings.GrpcDevelopmentBaseAddress?.AbsoluteUri);
         await Navigation.PushAsync(page);

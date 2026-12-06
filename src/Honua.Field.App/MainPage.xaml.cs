@@ -33,6 +33,7 @@ public partial class MainPage : ContentPage
     private readonly IRelatedRecordStore _relatedStore;
 
     private readonly PublishedInspectionPages _inspections;
+    private readonly FormCaptureCoordinator _formCoordinator;
     private (Uri Server, string FormId, PublishedFormPackage Package)? _onlineForm;
 
     private static string CachePath(Uri server, string formId) => Path.Combine(FileSystem.AppDataDirectory,
@@ -45,7 +46,8 @@ public partial class MainPage : ContentPage
         OrdinaryRecordReplay ordinaryReplay,
         IAuthSessionStore sessions,
         IRelatedRecordStore relatedStore,
-        PublishedInspectionPages inspections)
+        PublishedInspectionPages inspections,
+        FormCaptureCoordinator formCoordinator)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _book = book ?? throw new ArgumentNullException(nameof(book));
@@ -54,6 +56,7 @@ public partial class MainPage : ContentPage
         _sessions = sessions;
         _relatedStore = relatedStore ?? throw new ArgumentNullException(nameof(relatedStore));
         _inspections = inspections;
+        _formCoordinator = formCoordinator ?? throw new ArgumentNullException(nameof(formCoordinator));
         InitializeComponent();
     }
 
@@ -84,7 +87,7 @@ public partial class MainPage : ContentPage
     {
         var session = SampleForms.CreateFieldSiteSession(Guid.NewGuid().ToString("n"));
         var viewModel = new FormPageViewModel(session);
-        var page = new FormPage(viewModel, _httpClientFactory, _relatedStore, _book);
+        var page = new FormPage(viewModel, _httpClientFactory, _relatedStore, _book, coordinator: _formCoordinator);
         var target = _settings.Target;
         page.OnOrdinarySubmission(target, _sessions, onQueued: OnQueuedAsync, relatedTarget: _settings.GetRelatedTarget,
             nativeBaseUrl: _settings.GrpcDevelopmentBaseAddress?.AbsoluteUri);
@@ -97,7 +100,7 @@ public partial class MainPage : ContentPage
         var viewModel = new FormPageViewModel(session);
         viewModel.SubmitSucceeded += (_, record) =>
             StatusLabel.Text = $"Capture kit: {record.Media.Count} attachment(s), asset tag “{record.Values.GetValueOrDefault("asset_tag")}”.";
-        await Navigation.PushAsync(new FormPage(viewModel, _httpClientFactory, _relatedStore, _book));
+        await Navigation.PushAsync(new FormPage(viewModel, _httpClientFactory, _relatedStore, _book, coordinator: _formCoordinator));
     }
 
     private async void OnSmartFormClicked(object? sender, EventArgs e)
@@ -106,7 +109,7 @@ public partial class MainPage : ContentPage
         var viewModel = new FormPageViewModel(session);
         viewModel.SubmitSucceeded += (_, record) =>
             StatusLabel.Text = $"Smart form submitted — total {record.Values.GetValueOrDefault("total")}.";
-        await Navigation.PushAsync(new FormPage(viewModel, _httpClientFactory, _relatedStore, _book));
+        await Navigation.PushAsync(new FormPage(viewModel, _httpClientFactory, _relatedStore, _book, coordinator: _formCoordinator));
     }
 
     private async void OnDownloadFormClicked(object? sender, EventArgs e)

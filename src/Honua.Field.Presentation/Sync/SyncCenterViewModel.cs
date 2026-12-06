@@ -115,44 +115,60 @@ public sealed class SyncCenterViewModel : ObservableObject
     /// <param name="entries">Tracked records.</param>
     /// <param name="uploader">Uploads a single record.</param>
     public SyncCenterViewModel(IEnumerable<FieldRecordEntry> entries, RecordUploader uploader)
-        : this(entries, uploader, null, null)
+        : this(entries, new SyncCenterDependencies
+        {
+            Uploader = uploader ?? throw new ArgumentNullException(nameof(uploader)),
+        })
     {
+    }
+
+    /// <summary>
+    /// Creates the sync center using a structured <see cref="SyncCenterDependencies"/> bag.
+    /// </summary>
+    /// <param name="entries">Tracked records.</param>
+    /// <param name="dependencies">Transport, persistence, replay, and observability collaborators.</param>
+    public SyncCenterViewModel(
+        IEnumerable<FieldRecordEntry> entries,
+        SyncCenterDependencies dependencies)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        ArgumentNullException.ThrowIfNull(dependencies);
+        ArgumentNullException.ThrowIfNull(dependencies.Uploader);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(dependencies.BatchSize);
+        _uploader = dependencies.Uploader;
+        _batchUploader = dependencies.BatchUploader;
+        _batchSize = dependencies.BatchSize;
+        _persist = dependencies.Persist;
+        _persistBatch = dependencies.PersistBatch;
+        _timeProvider = dependencies.TimeProvider ?? TimeProvider.System;
+        _replayOrdinaryPhotos = dependencies.ReplayOrdinaryPhotos;
+        _canDispatchOrdinaryRecord = dependencies.CanDispatchOrdinaryRecord;
+        _checkpointOrdinaryAddsAtDispatch = dependencies.CheckpointOrdinaryAddsAtDispatch;
+        _pulledScope = dependencies.PulledScope;
+        _puller = dependencies.Puller;
+        _form = dependencies.Form;
+        _replayPublished = dependencies.ReplayPublished;
+        _canDispatchOrdinaryAdd = dependencies.CanDispatchOrdinaryAdd;
+        _audit = dependencies.Audit;
+        _auditUserId = dependencies.AuditUserId;
+        _logger = dependencies.Logger ?? NullLogger<SyncCenterViewModel>.Instance;
+        _entries = entries.ToList();
+        Pending = new ObservableCollection<FieldRecordEntry>(_entries.Where(e => e.IsPendingUpload || e.HasPendingOrdinaryPhotos));
+        Conflicts = new ObservableCollection<ConflictReviewViewModel>(_entries
+            .Where(entry => entry.IsConflicted && entry.Conflict is not null)
+            .Select(entry => new ConflictReviewViewModel(entry)));
+        NewFromServer = new ObservableCollection<PullClassification>();
+        _summary = SyncSummary.From(_entries);
+        SyncCommand = new RelayCommand(() => _ = SyncAsync(), () => !IsSyncing && Summary.HasPendingWork);
+        PullCommand = new RelayCommand(() => _ = PullAsync(), () => CanPull);
     }
 
     /// <summary>
     /// Creates the sync center with a pull path so the outbox can both push edits
     /// and pull the server's current features, feeding real conflicts into review.
+    /// Prefer <see cref="SyncCenterViewModel(IEnumerable{FieldRecordEntry}, SyncCenterDependencies)"/>
+    /// for new call sites.
     /// </summary>
-    /// <param name="entries">Tracked records.</param>
-    /// <param name="uploader">Uploads a single record.</param>
-    /// <param name="puller">Pulls the server's current features.</param>
-    /// <param name="form">Form definition used to diff local vs server records.</param>
-    /// <param name="persist">
-    /// Optional sink that durably persists an entry's transport state after each
-    /// upload, so a synced record is not re-uploaded (and duplicated) after a
-    /// restart. When null, state changes are in-memory only.
-    /// </param>
-    /// <param name="batchUploader">
-    /// Optional bulk uploader; when supplied, new-record adds are sent in batched
-    /// <c>applyEdits</c> round-trips (chunked at <paramref name="batchSize"/>) instead
-    /// of one HTTP request per record. Server updates still go one-at-a-time through
-    /// <paramref name="uploader"/>. When null, every record uses <paramref name="uploader"/>.
-    /// </param>
-    /// <param name="batchSize">Maximum records per batch round-trip (defaults to <see cref="DefaultBatchSize"/>).</param>
-    /// <param name="logger">Optional structured logger.</param>
-    /// <param name="replayPublished">Optional published-form replay handler.</param>
-    /// <param name="canDispatchOrdinaryAdd">Whether the device can attempt an ordinary add now.</param>
-    /// <param name="replayOrdinaryPhotos">Optional replay handler for acknowledged ordinary features with pending photos.</param>
-    /// <param name="canDispatchOrdinaryRecord">Optional check that the current target is valid for an ordinary record.</param>
-    /// <param name="checkpointOrdinaryAddsAtDispatch">Whether the uploader performs the durable add checkpoint at transport dispatch.</param>
-    /// <param name="pulledScope">Returns the scope of the successful pull for remote object lookup.</param>
-    /// <param name="audit">Optional audit sink recording sync push, pull, and delete outcomes.</param>
-    /// <param name="auditUserId">Optional resolver for the current audit actor id.</param>
-    /// <param name="persistBatch">
-    /// Optional bulk persister that writes a batch of mutated entries in one transaction
-    /// instead of one store write per record. Falls back to <paramref name="persist"/> when null or on error.
-    /// </param>
-    /// <param name="timeProvider">Optional clock used to evaluate per-record exponential backoff.</param>
     public SyncCenterViewModel(
         IEnumerable<FieldRecordEntry> entries,
         RecordUploader uploader,
@@ -172,35 +188,27 @@ public sealed class SyncCenterViewModel : ObservableObject
         Func<string>? auditUserId = null,
         BatchRecordStatePersister? persistBatch = null,
         TimeProvider? timeProvider = null)
+        : this(entries, new SyncCenterDependencies
+        {
+            Uploader = uploader ?? throw new ArgumentNullException(nameof(uploader)),
+            Puller = puller,
+            Form = form,
+            Persist = persist,
+            PersistBatch = persistBatch,
+            BatchUploader = batchUploader,
+            BatchSize = batchSize,
+            Logger = logger,
+            ReplayPublished = replayPublished,
+            CanDispatchOrdinaryAdd = canDispatchOrdinaryAdd,
+            ReplayOrdinaryPhotos = replayOrdinaryPhotos,
+            CanDispatchOrdinaryRecord = canDispatchOrdinaryRecord,
+            CheckpointOrdinaryAddsAtDispatch = checkpointOrdinaryAddsAtDispatch,
+            PulledScope = pulledScope,
+            Audit = audit,
+            AuditUserId = auditUserId,
+            TimeProvider = timeProvider,
+        })
     {
-        ArgumentNullException.ThrowIfNull(entries);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
-        _uploader = uploader ?? throw new ArgumentNullException(nameof(uploader));
-        _batchUploader = batchUploader;
-        _batchSize = batchSize;
-        _persist = persist;
-        _persistBatch = persistBatch;
-        _timeProvider = timeProvider ?? TimeProvider.System;
-        _replayOrdinaryPhotos = replayOrdinaryPhotos;
-        _canDispatchOrdinaryRecord = canDispatchOrdinaryRecord;
-        _checkpointOrdinaryAddsAtDispatch = checkpointOrdinaryAddsAtDispatch;
-        _pulledScope = pulledScope;
-        _puller = puller;
-        _form = form;
-        _replayPublished = replayPublished;
-        _canDispatchOrdinaryAdd = canDispatchOrdinaryAdd;
-        _audit = audit;
-        _auditUserId = auditUserId;
-        _logger = logger ?? NullLogger<SyncCenterViewModel>.Instance;
-        _entries = entries.ToList();
-        Pending = new ObservableCollection<FieldRecordEntry>(_entries.Where(e => e.IsPendingUpload || e.HasPendingOrdinaryPhotos));
-        Conflicts = new ObservableCollection<ConflictReviewViewModel>(_entries
-            .Where(entry => entry.IsConflicted && entry.Conflict is not null)
-            .Select(entry => new ConflictReviewViewModel(entry)));
-        NewFromServer = new ObservableCollection<PullClassification>();
-        _summary = SyncSummary.From(_entries);
-        SyncCommand = new RelayCommand(() => _ = SyncAsync(), () => !IsSyncing && Summary.HasPendingWork);
-        PullCommand = new RelayCommand(() => _ = PullAsync(), () => CanPull);
     }
 
     /// <summary>Aggregate counts for the status header.</summary>

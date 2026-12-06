@@ -82,27 +82,32 @@ public partial class SyncPage : ContentPage
     {
         OrdinaryReplayScope? pullScope = null;
         var vm = new SyncCenterViewModel(
-            _book.All, _ordinaryReplay.UploadAsync,
-            ct =>
+            _book.All,
+            new SyncCenterDependencies
             {
-                pullScope = _ordinaryReplay.CapturePullScope();
-                return pullScope is { } scope
-                    ? _ordinaryReplay.PullAsync(scope, ct)
-                    : Task.FromResult(FeatureQueryResult.Fail("Sign in before pulling records."));
-            },
-            SampleForms.FieldSite(), _book.SaveAsync,
-            _ordinaryReplay.UploadBatchAsync,
-            logger: _logger,
-            replayPublished: (entry, ct) => _publishedReplay.ReplayAsync(entry, ct),
-            canDispatchOrdinaryAdd: HasNetworkAccess,
-            replayOrdinaryPhotos: entry => HasNetworkAccess()
-                ? _ordinaryReplay.ReplayPhotosAsync(entry) : Task.FromResult(false),
-            canDispatchOrdinaryRecord: _ordinaryReplay.CanReplay,
-            checkpointOrdinaryAddsAtDispatch: true,
-            pulledScope: () => pullScope is { } scope && _ordinaryReplay.MatchesPullScope(scope) ? scope : null,
-            audit: _audit,
-            auditUserId: CurrentAuditUserId,
-            persistBatch: _book.SaveBatchAsync);
+                Uploader = _ordinaryReplay.UploadAsync,
+                Puller = ct =>
+                {
+                    pullScope = _ordinaryReplay.CapturePullScope();
+                    return pullScope is { } scope
+                        ? _ordinaryReplay.PullAsync(scope, ct)
+                        : Task.FromResult(FeatureQueryResult.Fail("Sign in before pulling records."));
+                },
+                Form = SampleForms.FieldSite(),
+                Persist = entry => _book.SaveAsync(entry),
+                PersistBatch = entries => _book.SaveBatchAsync(entries),
+                BatchUploader = _ordinaryReplay.UploadBatchAsync,
+                Logger = _logger,
+                ReplayPublished = (entry, ct) => _publishedReplay.ReplayAsync(entry, ct),
+                CanDispatchOrdinaryAdd = HasNetworkAccess,
+                ReplayOrdinaryPhotos = entry => HasNetworkAccess()
+                    ? _ordinaryReplay.ReplayPhotosAsync(entry) : Task.FromResult(false),
+                CanDispatchOrdinaryRecord = _ordinaryReplay.CanReplay,
+                CheckpointOrdinaryAddsAtDispatch = true,
+                PulledScope = () => pullScope is { } scope && _ordinaryReplay.MatchesPullScope(scope) ? scope : null,
+                Audit = _audit,
+                AuditUserId = CurrentAuditUserId,
+            });
         BindingContext = vm;
         var command = new Command(
             async () => await RunSyncAsync(),
@@ -233,7 +238,7 @@ public partial class SyncPage : ContentPage
     {
         if (BindingContext is SyncCenterViewModel { HasReviewableConflicts: true } vm)
         {
-            await Navigation.PushAsync(new ConflictReviewPage(vm.Conflicts.ToList(), _book.SaveAsync));
+            await Navigation.PushAsync(new ConflictReviewPage(vm.Conflicts.ToList(), entry => _book.SaveAsync(entry)));
         }
     }
 

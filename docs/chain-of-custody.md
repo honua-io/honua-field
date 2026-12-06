@@ -8,7 +8,7 @@ proves, how to verify it, and its current limits.
 ## What is signed
 
 At capture, Field can bind a **capture provenance manifest**
-(`Honua.Field.Core.Provenance.CaptureProvenance`) to the captured media:
+(`Honua.Sdk.Field.Provenance.CaptureProvenance`) to the captured media:
 
 - a **SHA-256 hash of the content** (`ContentHash`) — the photo/file bytes;
 - the **capture time** (UTC);
@@ -41,7 +41,7 @@ altered, not just that it was.
 ## Verifying the full capture→edit→sync chain
 
 For the multi-step history (a capture followed by signed edits and a sync),
-`Honua.Field.Core.Provenance.ProvenanceChainVerifier` walks the hash-linked chain
+`Honua.Sdk.Field.Provenance.ProvenanceChainVerifier` walks the hash-linked chain
 and checks every step's signature, sequence, and prior-hash link, plus (optionally)
 that the current bytes still match the head content hash.
 
@@ -53,10 +53,10 @@ that the current bytes still match the head content hash.
 > prove internal consistency **only** and must not be used as a standalone
 > legal/compliance verdict.
 >
-> For an identity-bound verdict, call the overloads that take a trusted-key allowlist:
-> `VerifyChain(chain, trustedSignerKeys)` (and `Verify(chain, bytes, trustedSignerKeys)`),
+> For an identity-bound verdict, call the overloads that take `ProvenanceTrustOptions`:
+> `VerifyChain(chain, trust)` (and `Verify(chain, bytes, trust)`),
 > which require the genesis capture's signer key to be a **registered device/authority
-> key** — pass `requireEveryStepTrusted: true` to require it of every step. A chain
+> key** — set `ProvenanceTrustPolicy.EveryStep` to require it of every step. A chain
 > whose genesis (or, when required, any) signer is outside the allowlist returns
 > `UntrustedSigner` instead of `Valid`.
 

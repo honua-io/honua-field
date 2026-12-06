@@ -37,7 +37,7 @@ the published package and keeps its version with each offline draft.
 When the original XLSForm isn't on hand, import the **published feature-layer
 schema** instead — the JSON a FeatureServer layer's metadata endpoint returns:
 
-- `Honua.Field.Core.Migration.Survey123LayerImporter.Import(layerSchemaJson, formId?)`
+- `Honua.Sdk.Field.Migration.Survey123LayerImporter.Import(layerSchemaJson, formId?)`
   maps the layer's `fields` (GeoServices REST field types, `alias` → label, `nullable:false`
   → required) into a `FormDefinition`.
 - A field carrying a **coded-value `domain`** becomes a single-choice field whose
@@ -54,7 +54,7 @@ App-schema exports use a different format from XLSForm, but their field model (t
 signature, date, location, repeatable sections) maps cleanly onto the same
 `FormDefinition`. Import the app-schema export directly:
 
-- `Honua.Field.Core.Migration.FulcrumImporter.ImportForm(appSchemaJson, formId?)`
+- `Honua.Sdk.Field.Migration.FulcrumImporter.ImportForm(appSchemaJson, formId?)`
   maps the app's `elements` (`TextField`, `ChoiceField`, `YesNoField`,
   `PhotoField`, …) into a `FormDefinition`, carrying `choices`, `required`, and a
   `location` field for the record position.
@@ -88,7 +88,7 @@ Bring historical records in as `FieldRecord`s:
 ## Exporting back out
 
 Field exports the captured record set to every common interchange format, so you
-are never locked in (`Honua.Field.Core.Export`):
+are never locked in (`Honua.Sdk.Field.Export`, plus `Honua.Field.Core.Export.GeoPackageExporter` for native SQLite GeoPackage output):
 
 | Format | API | Notes |
 | --- | --- | --- |

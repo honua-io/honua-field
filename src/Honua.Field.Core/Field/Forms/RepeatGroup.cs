@@ -56,7 +56,7 @@ public sealed class RepeatGroup
 
         foreach (var row in seededRows)
         {
-            Add(row.Values, row.RepeatRowId);
+            Add(row.Values, row.RepeatRowId, seededMedia: row.Media);
         }
     }
 
@@ -137,7 +137,8 @@ public sealed class RepeatGroup
     private RepeatInstance Add(
         IReadOnlyDictionary<string, object?>? seed,
         string? repeatRowId,
-        IReadOnlyDictionary<string, object?>? defaults = null)
+        IReadOnlyDictionary<string, object?>? defaults = null,
+        IReadOnlyList<FieldMediaAttachment>? seededMedia = null)
     {
         var rowId = ResolveUniqueRowId(repeatRowId);
         var record = new FieldRecord { RecordId = rowId, FormId = _instanceForm.FormId };
@@ -159,6 +160,31 @@ public sealed class RepeatGroup
         }
 
         var instance = new RepeatInstance(SectionId, rowId, FormSession.OpenPublished(_instanceForm, record, repeatBounds: null, _expressions, _parent));
+        if (seededMedia is { Count: > 0 })
+        {
+            var knownFields = new HashSet<string>(_section.Fields.Select(f => f.FieldId), StringComparer.OrdinalIgnoreCase);
+            foreach (var media in seededMedia)
+            {
+                if (string.IsNullOrWhiteSpace(media.FieldId) || !knownFields.Contains(media.FieldId))
+                {
+                    continue;
+                }
+
+                instance.AddMedia(new CapturedMediaAttachment
+                {
+                    AttachmentId = media.AttachmentId,
+                    FieldId = media.FieldId,
+                    LocalPath = string.IsNullOrWhiteSpace(media.FileName) ? media.AttachmentId : media.FileName,
+                    MediaType = media.MediaType,
+                    ContentType = media.ContentType,
+                    SizeBytes = media.SizeBytes,
+                    CaptureLocation = media.CaptureLocation,
+                    CapturedAtUtc = media.CapturedAtUtc,
+                    RequiresFaceBlur = media.RequiresFaceBlur,
+                });
+            }
+        }
+
         _instances.Add(instance);
         return instance;
     }
@@ -239,7 +265,8 @@ public sealed class RepeatGroup
             var rowId = RepeatRowIdentity.IsValid(persistedId)
                 ? persistedId!
                 : RepeatRowIdentity.CreateLegacyRowId(recordId, sectionId, index);
-            result.Add(new SeededRepeatRow(rowId, values));
+            var media = row.Media is { Count: > 0 } ? row.Media.ToList() : [];
+            result.Add(new SeededRepeatRow(rowId, values, media));
         }
 
         return result;
@@ -253,4 +280,7 @@ public sealed class RepeatGroup
     };
 }
 
-internal sealed record SeededRepeatRow(string RepeatRowId, IReadOnlyDictionary<string, object?> Values);
+internal sealed record SeededRepeatRow(
+    string RepeatRowId,
+    IReadOnlyDictionary<string, object?> Values,
+    IReadOnlyList<FieldMediaAttachment> Media);

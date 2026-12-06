@@ -150,6 +150,16 @@ public sealed class RepeatRowEvidenceIdentityTests
         Assert.Equal([rowC.RepeatRowId, rowA.RepeatRowId, rowD.RepeatRowId], reopenedGroup.Instances.Select(r => r.RepeatRowId));
         Assert.Equal("leak", reopenedGroup.GetInstance(rowC.RepeatRowId).GetValue("defectKind"));
         Assert.Equal("crack", reopenedGroup.GetInstance(rowA.RepeatRowId).GetValue("defectKind"));
+
+        // Persisted repeat-row media is restored on FormSession.Open and survives subsequent Validate().
+        var restoredMediaC = Assert.Single(reopened.GetRepeatMedia("defects", rowC.RepeatRowId, "defectPhoto"));
+        Assert.Equal("att-c", restoredMediaC.AttachmentId);
+        Assert.Equal(new RepeatRowEvidenceKey("defects", rowC.RepeatRowId, "defectPhoto"), restoredMediaC.RepeatEvidenceKey);
+        var restoredMediaA = Assert.Single(reopened.GetRepeatMedia("defects", rowA.RepeatRowId, "defectPhoto"));
+        Assert.Equal("att-a", restoredMediaA.AttachmentId);
+        Assert.True(reopened.Validate().IsValid);
+        Assert.Equal("att-c", Assert.Single(reopened.Record.Repeats["defects"][0].Media).AttachmentId);
+        Assert.Equal("att-a", Assert.Single(reopened.Record.Repeats["defects"][1].Media).AttachmentId);
     }
 
     [Fact]
@@ -593,7 +603,7 @@ public sealed class RepeatRowEvidenceIdentityTests
     }
 
     [Fact]
-    public async Task Assigned_inspection_capture_preserves_repeat_row_identity_in_staged_evidence()
+    public async Task Assigned_inspection_capture_fails_closed_for_repeat_row_evidence_until_task_transport_supports_it()
     {
         var dir = Directory.CreateTempSubdirectory();
         try
@@ -647,14 +657,11 @@ public sealed class RepeatRowEvidenceIdentityTests
                 ExpiresAtUtc = DateTimeOffset.UtcNow.AddHours(1),
             });
             await pilot.SynchronizeAsync(online: true);
-            await AssignedInspectionCapture.QueueAsync(pilot, sessions.Current!, task, 9, 4, submission, Guid.NewGuid());
 
-            var queued = Assert.Single((await pilot.ReadAsync("worker")).Commands);
-            var stagedRef = Assert.Single(queued.Attachments);
-            using var parsed = JsonDocument.Parse(stagedRef.LocalId);
-            Assert.Equal("defectPhoto", parsed.RootElement.GetProperty("FieldId").GetString());
-            Assert.Equal("defects", parsed.RootElement.GetProperty("RepeatFieldId").GetString());
-            Assert.Equal(row.RepeatRowId, parsed.RootElement.GetProperty("RepeatRowId").GetString());
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                AssignedInspectionCapture.QueueAsync(pilot, sessions.Current!, task, 9, 4, submission, Guid.NewGuid()));
+            Assert.Contains("repeat rows", error.Message);
+            Assert.Empty((await pilot.ReadAsync("worker")).Commands);
         }
         finally
         {

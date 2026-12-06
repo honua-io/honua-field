@@ -16,12 +16,16 @@ namespace Honua.Field.Core.Sync;
 /// <summary>Uses the versioned SDK's worker-scoped replica and feature clients.</summary>
 public sealed class SdkReplicaSiteTransport(Func<Func<DateTimeOffset, CancellationToken, Task>?, HttpClient> openHttp, GeoServicesTarget target) : IReplicaSiteTransport
 {
+    private const long MaxReceiptResponseBytes = 64L * 1024;
+    private const long MinUnixTimeMilliseconds = -62135596800000L;
+    private const long MaxUnixTimeMilliseconds = 253402300799999L;
+
     public async Task<ReplicaSiteSnapshot> DownloadSiteAsync(long objectId, ReplicaSiteEdit? previous, CancellationToken ct)
     {
         using var http = openHttp(null);
         var replicas = new ReplicaSyncClient(http);
         if (previous is { ObjectIdField: not null })
-            return await RefreshAsync(replicas, previous, ct).ConfigureAwait(false);
+            return await RefreshAsync(http, replicas, previous, ct).ConfigureAwait(false);
 
         var features = new HonuaFeatureServerClient(http,
             new HonuaFeatureServerClientOptions { RootAddress = new Uri(target.BaseUrl, UriKind.Absolute) });
@@ -47,7 +51,7 @@ public sealed class SdkReplicaSiteTransport(Func<Func<DateTimeOffset, Cancellati
         }
     }
 
-    private async Task<ReplicaSiteSnapshot> RefreshAsync(ReplicaSyncClient replicas, ReplicaSiteEdit edit, CancellationToken ct)
+    private async Task<ReplicaSiteSnapshot> RefreshAsync(HttpClient http, ReplicaSyncClient replicas, ReplicaSiteEdit edit, CancellationToken ct)
     {
         var isHeld = edit.State == ReplicaSiteState.Held;
         var name = isHeld ? null : edit.SiteName;
@@ -81,32 +85,37 @@ public sealed class SdkReplicaSiteTransport(Func<Func<DateTimeOffset, Cancellati
             if (!page.ExceededTransferLimit)
             {
                 if (isHeld && !sawObjectChange)
-                    return await DownloadAuthoritativeSnapshotAsync(replicas, edit.ObjectId, edit.ObjectIdField!, ct).ConfigureAwait(false);
+                    name = await QueryAuthoritativeSiteNameAsync(http, edit.ObjectId, edit.ObjectIdField!, ct).ConfigureAwait(false);
                 return new(edit.ReplicaId, generation, name, edit.ObjectIdField!);
             }
         }
     }
 
-    private async Task<ReplicaSiteSnapshot> DownloadAuthoritativeSnapshotAsync(
-        ReplicaSyncClient replicas, long objectId, string idField, CancellationToken ct)
+    private async Task<string?> QueryAuthoritativeSiteNameAsync(
+        HttpClient http, long objectId, string idField, CancellationToken ct)
     {
-        var snapshot = await replicas.CreateFeatureReplicaAsync(new ReplicaFeatureRequest
-        {
-            ServiceId = target.ServiceId, ReplicaName = $"field-site-{Guid.NewGuid():N}",
-            LayerId = target.LayerId, ObjectId = objectId, ObjectIdField = idField,
-        }, ct).ConfigureAwait(false);
-        try
-        {
-            if (snapshot.ExceededTransferLimit)
-                throw new InvalidOperationException("The replica must include the complete selected site.");
-            var siteName = snapshot.FeatureJson is null ? null : ReadSiteName(snapshot.FeatureJson, idField, objectId);
-            return new(snapshot.ReplicaId, snapshot.ServerGen, siteName, idField);
-        }
-        catch (InvalidOperationException)
-        {
-            await replicas.UnRegisterReplicaAsync(target.ServiceId, snapshot.ReplicaId, ct).ConfigureAwait(false);
-            throw;
-        }
+        var serviceSegment = HonuaPathSegment.Escape(target.ServiceId, nameof(target.ServiceId));
+        var outFields = Uri.EscapeDataString($"{idField},site_name");
+        var url = $"rest/services/{serviceSegment}/FeatureServer/{target.LayerId}/query?objectIds={objectId}&outFields={outFields}&returnGeometry=false&f=json";
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url, UriKind.Relative));
+        request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+            throw new ReplicaSyncException($"Authoritative site lookup failed with status {(int)response.StatusCode}.", response.StatusCode, null);
+
+        using var document = await ReadBoundedJsonAsync(response, MaxReceiptResponseBytes, ct).ConfigureAwait(false);
+        var root = document.RootElement;
+        ThrowIfGeoServicesError(root, response.StatusCode, "Authoritative site lookup");
+        if (!root.TryGetProperty("features", out var features) || features.ValueKind != JsonValueKind.Array)
+            throw new ReplicaSyncException("Authoritative site lookup did not return a features array.");
+
+        var count = features.GetArrayLength();
+        if (count == 0)
+            return null;
+        if (count > 1)
+            throw new ReplicaSyncException("Authoritative site lookup returned multiple features for one object ID.");
+
+        return ReadSiteName(features[0].GetRawText(), idField, objectId);
     }
 
     private static string ReadSiteName(string json, string idField, long objectId, string? previousName = null)
@@ -198,9 +207,52 @@ public sealed class SdkReplicaSiteTransport(Func<Func<DateTimeOffset, Cancellati
                 serverErrorCode: null);
         }
 
-        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
+        using var document = await ReadBoundedJsonAsync(response, MaxReceiptResponseBytes, ct).ConfigureAwait(false);
         return ParseConflictReceipt(document.RootElement, response.StatusCode, edit);
+    }
+
+    private static async Task<JsonDocument> ReadBoundedJsonAsync(
+        HttpResponseMessage response, long maxBytes, CancellationToken ct)
+    {
+        if (response.Content.Headers.ContentLength is { } declared && declared > maxBytes)
+            throw new ReplicaSyncException($"Response declared {declared} bytes, exceeding the {maxBytes}-byte limit.", response.StatusCode, null);
+
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[4096];
+        long total = 0;
+        int read;
+        while ((read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false)) > 0)
+        {
+            total += read;
+            if (total > maxBytes)
+                throw new ReplicaSyncException($"Response exceeded the {maxBytes}-byte limit.", response.StatusCode, null);
+            buffer.Write(chunk, 0, read);
+        }
+
+        try
+        {
+            return JsonDocument.Parse(buffer.GetBuffer().AsMemory(0, (int)buffer.Length));
+        }
+        catch (JsonException ex)
+        {
+            throw new ReplicaSyncException("Replica server returned malformed JSON.", ex);
+        }
+    }
+
+    private static void ThrowIfGeoServicesError(JsonElement root, HttpStatusCode statusCode, string operation)
+    {
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("error", out var error) || error.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        var code = error.TryGetProperty("code", out var codeEl) && codeEl.ValueKind == JsonValueKind.Number && codeEl.TryGetInt32(out var parsedCode)
+            ? parsedCode : (int?)null;
+        var message = error.TryGetProperty("message", out var msgEl) && msgEl.ValueKind == JsonValueKind.String
+            ? msgEl.GetString() : "Unknown server error";
+        throw new ReplicaSyncException($"{operation} error: {message}", statusCode, code);
     }
 
     private ReplicaSiteConflictReceipt ParseConflictReceipt(JsonElement root, HttpStatusCode statusCode, ReplicaSiteEdit edit)
@@ -208,14 +260,7 @@ public sealed class SdkReplicaSiteTransport(Func<Func<DateTimeOffset, Cancellati
         if (root.ValueKind != JsonValueKind.Object)
             throw new ReplicaSyncException("Replica conflict receipt payload was not a JSON object.");
 
-        if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
-        {
-            var code = error.TryGetProperty("code", out var codeEl) && codeEl.ValueKind == JsonValueKind.Number && codeEl.TryGetInt32(out var parsedCode)
-                ? parsedCode : (int?)null;
-            var message = error.TryGetProperty("message", out var msgEl) && msgEl.ValueKind == JsonValueKind.String
-                ? msgEl.GetString() : "Unknown server error";
-            throw new ReplicaSyncException($"Replica conflict receipt error: {message}", statusCode, code);
-        }
+        ThrowIfGeoServicesError(root, statusCode, "Replica conflict receipt");
 
         var names = new HashSet<string>(StringComparer.Ordinal);
         if (!root.EnumerateObject().All(p => names.Add(p.Name)) ||
@@ -244,6 +289,9 @@ public sealed class SdkReplicaSiteTransport(Func<Func<DateTimeOffset, Cancellati
         if (resolvedEl.GetBoolean() != (status == ReplicaSiteConflictStatus.Resolved))
             throw new ReplicaSyncException("Replica conflict receipt status and resolved flag disagreed.");
 
+        ValidateRequiredEpochMs(root, "detectedAt");
+        ValidateOptionalResolvedEpochMs(root, status);
+
         long? resolvedGen = null;
         if (root.TryGetProperty("resolvedServerGeneration", out var genEl) && genEl.ValueKind != JsonValueKind.Null)
         {
@@ -253,5 +301,25 @@ public sealed class SdkReplicaSiteTransport(Func<Func<DateTimeOffset, Cancellati
         }
 
         return new(edit.ConflictId!, edit.ReplicaId, objectId, status, resolvedGen);
+    }
+
+    private static void ValidateRequiredEpochMs(JsonElement root, string propertyName)
+    {
+        if (!root.TryGetProperty(propertyName, out var el) || el.ValueKind != JsonValueKind.Number ||
+            !el.TryGetInt64(out var ms) || ms < MinUnixTimeMilliseconds || ms > MaxUnixTimeMilliseconds)
+        {
+            throw new ReplicaSyncException($"Replica conflict receipt did not include a valid '{propertyName}' timestamp.");
+        }
+    }
+
+    private static void ValidateOptionalResolvedEpochMs(JsonElement root, ReplicaSiteConflictStatus status)
+    {
+        if (!root.TryGetProperty("resolvedAt", out var el) || el.ValueKind == JsonValueKind.Null)
+            return;
+
+        if (status != ReplicaSiteConflictStatus.Resolved)
+            throw new ReplicaSyncException("An unresolved conflict receipt must not report a resolvedAt timestamp.");
+
+        ValidateRequiredEpochMs(root, "resolvedAt");
     }
 }

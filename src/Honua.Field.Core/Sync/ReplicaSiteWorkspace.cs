@@ -237,6 +237,14 @@ public sealed class ReplicaSiteWorkspace(
         return WithSiteLockAsync(edit.ObjectId, () => DownloadAsync(edit.ObjectId, edit, ct), ct);
     }
 
+    /// <summary>Returns whether any held-conflict sites are stored in the current scope.</summary>
+    public async Task<bool> HasHeldConflictsAsync(CancellationToken ct = default)
+    {
+        EnsureScope();
+        var heldSites = await ReadHeldAsync(ct).ConfigureAwait(false);
+        return heldSites.Count > 0;
+    }
+
     /// <summary>Checks every held-conflict site in the current scope and reopens those whose exact conflict ID was resolved.</summary>
     public async Task<ReplicaConflictReconciliationResult> ReconcileHeldConflictsAsync(CancellationToken ct = default)
     {

@@ -347,6 +347,7 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
 
         var summary = await Open().ReconcileHeldConflictsAsync();
         Assert.Equal(new ReplicaConflictReconciliationResult(3, 1, 1, 1), summary);
+        Assert.True(await Open().HasHeldConflictsAsync());
 
         var updated1 = await Open().OpenSiteAsync(101);
         Assert.Equal(ReplicaSiteState.Ready, updated1.State);

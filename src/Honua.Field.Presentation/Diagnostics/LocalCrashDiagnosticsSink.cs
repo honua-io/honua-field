@@ -59,19 +59,19 @@ public sealed class LocalCrashDiagnosticsSink : ICrashDiagnosticsSink
 
         try
         {
+            // Log scrubbed text only; never forward the raw Exception object to logging
+            // providers that might render unredacted exception messages or inner exceptions.
             if (isTerminating)
             {
                 _logger.LogCritical(
-                    exception,
-                    "Fatal unhandled exception from {Source} ({ExceptionType}): {Message}",
-                    effectiveSource, exceptionType, scrubbedMessage);
+                    "Fatal unhandled exception from {Source} ({ExceptionType}): {Message} {Details}",
+                    effectiveSource, exceptionType, scrubbedMessage, scrubbedStack);
             }
             else
             {
                 _logger.LogError(
-                    exception,
-                    "Unhandled exception from {Source} ({ExceptionType}): {Message}",
-                    effectiveSource, exceptionType, scrubbedMessage);
+                    "Unhandled exception from {Source} ({ExceptionType}): {Message} {Details}",
+                    effectiveSource, exceptionType, scrubbedMessage, scrubbedStack);
             }
         }
         catch

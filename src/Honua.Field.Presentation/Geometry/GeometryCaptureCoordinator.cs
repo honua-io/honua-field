@@ -242,10 +242,10 @@ public sealed class GeometryCaptureCoordinator
         var request = ++_snapRequest;
         try
         {
-            var records = await loadRecordsAsync(cancellationToken).ConfigureAwait(false);
+            var records = await loadRecordsAsync(cancellationToken);
             var downloaded = scope is null
                 ? []
-                : await readDownloadedAsync(scope, cancellationToken).ConfigureAwait(false);
+                : await readDownloadedAsync(scope, cancellationToken);
 
             if (request != _snapRequest
                 || principal != currentPrincipalProvider()
@@ -410,7 +410,7 @@ public sealed class GeometryCaptureCoordinator
 
         var capture = new CapturedGeometry(ViewModel.GeometryType, [.. ViewModel.Vertices], center, zoom);
         var geoJson = ViewModel.ToGeoJson();
-        await saveAsync(currentScope, capture, cancellationToken).ConfigureAwait(false);
+        await saveAsync(currentScope, capture, cancellationToken);
         return currentScope == latestScopeProvider()
             ? new GeometryCommitResult(true, ScopeInvalidated: false, GeoJson: geoJson)
             : new GeometryCommitResult(true, ScopeInvalidated: true);
@@ -426,7 +426,7 @@ public sealed class GeometryCaptureCoordinator
         ArgumentNullException.ThrowIfNull(readAsync);
         ArgumentNullException.ThrowIfNull(latestScopeProvider);
 
-        var saved = await readAsync(currentScope, cancellationToken).ConfigureAwait(false);
+        var saved = await readAsync(currentScope, cancellationToken);
         if (currentScope != latestScopeProvider())
         {
             return new GeometryReopenResult(false, ScopeChanged: true);
@@ -499,11 +499,11 @@ public sealed class GeometryCaptureCoordinator
 
         try
         {
-            var permission = await locationService.CheckPermissionAsync(cancellationToken).ConfigureAwait(false);
+            var permission = await locationService.CheckPermissionAsync(cancellationToken);
             if (permission != FieldLocationPermissionStatus.Granted)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                permission = await locationService.RequestPermissionAsync(cancellationToken).ConfigureAwait(false);
+                permission = await locationService.RequestPermissionAsync(cancellationToken);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -519,7 +519,14 @@ public sealed class GeometryCaptureCoordinator
                 TimeSpan.FromSeconds(1),
                 OnReading,
                 OnFailed,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken);
+
+            // Record active listening immediately so finally stops the platform listener
+            // even if cancellation arrived while StartListeningAsync was pending.
+            if (startStatus == FieldLocationFailureKind.None)
+            {
+                listening = true;
+            }
 
             cancellationToken.ThrowIfCancellationRequested();
             if (startStatus != FieldLocationFailureKind.None)
@@ -536,9 +543,8 @@ public sealed class GeometryCaptureCoordinator
                 });
             }
 
-            listening = true;
             var effectiveTimeout = timeout ?? DefaultGpsTimeout;
-            if (!await finished.Task.WaitAsync(effectiveTimeout, cancellationToken).ConfigureAwait(false))
+            if (!await finished.Task.WaitAsync(effectiveTimeout, cancellationToken))
             {
                 return new GpsVertexCaptureResult(false, false,
                     StatusMessage: "Could not receive GPS fixes. Check location settings and retry.");

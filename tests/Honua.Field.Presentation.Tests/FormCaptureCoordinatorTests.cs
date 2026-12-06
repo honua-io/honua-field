@@ -611,6 +611,61 @@ public class FormCaptureCoordinatorTests
     }
 
     [Fact]
+    public async Task CapturePhoto_preserves_caller_synchronization_context_for_annotation_prompt()
+    {
+        var media = new FakeMediaCaptureService
+        {
+            NextPickPhoto = new CapturedMediaFile("/tmp/ctx-raw.jpg", "image/jpeg"),
+        };
+        var files = new FakeFileOperations();
+        files.Files["/tmp/ctx-raw.jpg"] = 1000;
+        files.Files["/tmp/ctx-comp.jpg"] = 500;
+        var coordinator = new FormCaptureCoordinator(new FakeLocationService(), media, new FakeFilePickerService(), files);
+        var field = BuildViewModel().Fields.Single(f => f.FieldId == "photo");
+
+        var previousContext = SynchronizationContext.Current;
+        var trackingContext = new TrackingSynchronizationContext();
+        SynchronizationContext.SetSynchronizationContext(trackingContext);
+        try
+        {
+            SynchronizationContext? callbackContext = null;
+            await coordinator.CapturePhotoAsync(
+                field,
+                MediaSourceChoice.PickExisting,
+                (_, _) => Task.Run(() => "/tmp/ctx-comp.jpg"),
+                _ =>
+                {
+                    callbackContext = SynchronizationContext.Current;
+                    return Task.FromResult<AnnotatedPhotoCapture?>(null);
+                });
+
+            Assert.Same(trackingContext, callbackContext);
+            Assert.Equal(1, field.MediaCount);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+        }
+    }
+
+    private sealed class TrackingSynchronizationContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            var previous = Current;
+            SetSynchronizationContext(this);
+            try
+            {
+                d(state);
+            }
+            finally
+            {
+                SetSynchronizationContext(previous);
+            }
+        }
+    }
+
+    [Fact]
     public void PhysicalFieldFileOperations_handles_existing_and_missing_files()
     {
         var temp = Path.Combine(Path.GetTempPath(), $"honua-fileops-{Guid.NewGuid():N}.tmp");

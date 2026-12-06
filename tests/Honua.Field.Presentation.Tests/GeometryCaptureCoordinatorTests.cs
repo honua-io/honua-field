@@ -392,4 +392,22 @@ public class GeometryCaptureCoordinatorTests
         Assert.False(canceled.Succeeded);
         Assert.True(canceled.Cancelled);
     }
+
+    [Fact]
+    public async Task CaptureGpsVertexAsync_stops_listener_when_cancelled_while_start_is_pending()
+    {
+        var coordinator = new GeometryCaptureCoordinator(ScopeA);
+        using var cts = new CancellationTokenSource();
+        var loc = new StreamingLocationService
+        {
+            OnStarted = (_, _) => cts.Cancel(),
+        };
+
+        var result = await coordinator.CaptureGpsVertexAsync(loc, _ => { }, cancellationToken: cts.Token);
+
+        Assert.False(result.Succeeded);
+        Assert.True(result.Cancelled);
+        Assert.Equal(1, loc.StopCalls);
+        Assert.False(coordinator.ViewModel.IsAveraging);
+    }
 }

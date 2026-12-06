@@ -420,7 +420,7 @@ public partial class FormPage : ContentPage
             field,
             choice,
             (path, _) => ImageCompressor.CompressAsync(path),
-            promptAnnotateAsync: async compressed =>
+            promptAnnotateAsync: compressed => MainThread.InvokeOnMainThreadAsync<AnnotatedPhotoCapture?>(async () =>
             {
                 if (!await DisplayAlert("Photo", "Add markup to this photo?", "Annotate", "Skip"))
                 {
@@ -429,7 +429,7 @@ public partial class FormPage : ContentPage
 
                 var annotated = await PhotoAnnotationPage.CaptureResultAsync(Navigation, compressed);
                 return annotated is null ? null : new AnnotatedPhotoCapture(annotated.ImagePath, annotated.Overlay);
-            });
+            }));
     }
 
     private async Task CaptureVideoAsync(FieldViewModel field)

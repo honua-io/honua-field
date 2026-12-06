@@ -19,11 +19,11 @@ public class LocalCrashDiagnosticsSinkTests
 
     private sealed class RecordingLogger : ILogger<LocalCrashDiagnosticsSink>
     {
-        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public List<(LogLevel Level, Exception? Exception, string Message)> Entries { get; } = [];
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-            => Entries.Add((logLevel, formatter(state, exception)));
+            => Entries.Add((logLevel, exception, formatter(state, exception)));
     }
 
     [Fact]
@@ -48,6 +48,7 @@ public class LocalCrashDiagnosticsSinkTests
             Assert.Equal(2, logger.Entries.Count);
             Assert.Equal(LogLevel.Error, logger.Entries[0].Level);
             Assert.Equal(LogLevel.Critical, logger.Entries[1].Level);
+            Assert.All(logger.Entries, entry => Assert.Null(entry.Exception));
             Assert.DoesNotContain("eyJhbGciOiJIUzI1NiJ9", logger.Entries[0].Message);
 
             var lines = File.ReadAllLines(logPath);

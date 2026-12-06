@@ -128,7 +128,9 @@ public sealed class OrdinaryRecordReplay(
             {
                 foreach (var entry in entries)
                 {
-                    rollbacks.Add(await entry.CheckpointOrdinaryAddAsync(e => book.SaveAsync(e, ct)));
+                    // Rollback persistence must survive cancellation of the outer upload token
+                    // so un-dispatched records are not left durably held in AddNeedsVerification.
+                    rollbacks.Add(await entry.CheckpointOrdinaryAddAsync(e => book.SaveAsync(e)));
                 }
             }
             catch

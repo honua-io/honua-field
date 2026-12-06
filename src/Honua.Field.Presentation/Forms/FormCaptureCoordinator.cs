@@ -91,7 +91,7 @@ public sealed class FormCaptureCoordinator
         var result = await _locationService.GetCurrentLocationAsync(
             FieldLocationAccuracy.High,
             LocationFieldTimeout,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken);
 
         if (result.Succeeded)
         {
@@ -147,8 +147,8 @@ public sealed class FormCaptureCoordinator
             try
             {
                 photo = capturedNow
-                    ? await _mediaCaptureService.CapturePhotoAsync(cancellationToken).ConfigureAwait(false)
-                    : await _mediaCaptureService.PickPhotoAsync(cancellationToken).ConfigureAwait(false);
+                    ? await _mediaCaptureService.CapturePhotoAsync(cancellationToken)
+                    : await _mediaCaptureService.PickPhotoAsync(cancellationToken);
                 if (photo is null)
                 {
                     return;
@@ -161,17 +161,17 @@ public sealed class FormCaptureCoordinator
             }
             finally
             {
-                await camera.CancelAsync().ConfigureAwait(false);
+                await camera.CancelAsync();
             }
 
             if (pendingFix is not null)
             {
-                cameraFix = await pendingFix.ConfigureAwait(false);
+                cameraFix = await pendingFix;
             }
         }
 
         var (geotag, geoMeta) = capturedNow
-            ? await TryCaptureGeotagAsync(field, cameraFix, cancellationToken).ConfigureAwait(false)
+            ? await TryCaptureGeotagAsync(field, cameraFix, cancellationToken)
             : (null, null);
         _timingMark?.Invoke("geotag-finished");
 
@@ -179,7 +179,7 @@ public sealed class FormCaptureCoordinator
         string compressed;
         try
         {
-            compressed = await compressAsync(photo.LocalPath, cancellationToken).ConfigureAwait(false);
+            compressed = await compressAsync(photo.LocalPath, cancellationToken);
         }
         finally
         {
@@ -198,7 +198,7 @@ public sealed class FormCaptureCoordinator
             AnnotatedPhotoCapture? annotated;
             try
             {
-                annotated = await promptAnnotateAsync(compressed).ConfigureAwait(false);
+                annotated = await promptAnnotateAsync(compressed);
             }
             catch
             {
@@ -240,15 +240,15 @@ public sealed class FormCaptureCoordinator
         }
 
         var video = choice == MediaSourceChoice.CaptureNew
-            ? await _mediaCaptureService.CaptureVideoAsync(cancellationToken).ConfigureAwait(false)
-            : await _mediaCaptureService.PickVideoAsync(cancellationToken).ConfigureAwait(false);
+            ? await _mediaCaptureService.CaptureVideoAsync(cancellationToken)
+            : await _mediaCaptureService.PickVideoAsync(cancellationToken);
         if (video is null)
         {
             return;
         }
 
         var (geotag, geoMeta) = choice == MediaSourceChoice.CaptureNew
-            ? await TryCaptureGeotagAsync(field, cancellationToken: cancellationToken).ConfigureAwait(false)
+            ? await TryCaptureGeotagAsync(field, cancellationToken: cancellationToken)
             : (null, null);
 
         CaptureOrDiscard(
@@ -265,7 +265,7 @@ public sealed class FormCaptureCoordinator
     public async Task PickFileAsync(FieldViewModel field, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(field);
-        var file = await _filePickerService.PickFileAsync(cancellationToken).ConfigureAwait(false);
+        var file = await _filePickerService.PickFileAsync(cancellationToken);
         if (file is null)
         {
             return;
@@ -285,7 +285,7 @@ public sealed class FormCaptureCoordinator
         ArgumentNullException.ThrowIfNull(field);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-        var (geotag, geoMeta) = await TryCaptureGeotagAsync(field, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var (geotag, geoMeta) = await TryCaptureGeotagAsync(field, cancellationToken: cancellationToken);
         CaptureOrDiscard(
             () => field.CaptureMedia(
                 path,
@@ -305,7 +305,7 @@ public sealed class FormCaptureCoordinator
         ArgumentNullException.ThrowIfNull(field);
         ArgumentNullException.ThrowIfNull(recording);
 
-        var (geotag, geoMeta) = await TryCaptureGeotagAsync(field, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var (geotag, geoMeta) = await TryCaptureGeotagAsync(field, cancellationToken: cancellationToken);
         var metadata = (geoMeta ?? new MediaCaptureMetadata()) with
         {
             DurationSeconds = recording.Duration.TotalSeconds,
@@ -339,8 +339,8 @@ public sealed class FormCaptureCoordinator
         }
 
         var image = choice == MediaSourceChoice.CaptureNew && _mediaCaptureService.IsCaptureSupported
-            ? await _mediaCaptureService.CapturePhotoAsync(cancellationToken).ConfigureAwait(false)
-            : await _mediaCaptureService.PickPhotoAsync(cancellationToken).ConfigureAwait(false);
+            ? await _mediaCaptureService.CapturePhotoAsync(cancellationToken)
+            : await _mediaCaptureService.PickPhotoAsync(cancellationToken);
 
         if (image is null)
         {
@@ -350,7 +350,7 @@ public sealed class FormCaptureCoordinator
         string? code;
         try
         {
-            code = await decodeBarcodeAsync(image.LocalPath, cancellationToken).ConfigureAwait(false);
+            code = await decodeBarcodeAsync(image.LocalPath, cancellationToken);
         }
         finally
         {
@@ -386,8 +386,8 @@ public sealed class FormCaptureCoordinator
         }
 
         var photo = _mediaCaptureService.IsCaptureSupported
-            ? await _mediaCaptureService.CapturePhotoAsync(cancellationToken).ConfigureAwait(false)
-            : await _mediaCaptureService.PickPhotoAsync(cancellationToken).ConfigureAwait(false);
+            ? await _mediaCaptureService.CapturePhotoAsync(cancellationToken)
+            : await _mediaCaptureService.PickPhotoAsync(cancellationToken);
         if (photo is null)
         {
             return null;
@@ -396,7 +396,7 @@ public sealed class FormCaptureCoordinator
         FieldExtractionResult result;
         try
         {
-            result = await extractAsync(photo.LocalPath, apiKey, viewModel.Session.Form, cancellationToken).ConfigureAwait(false);
+            result = await extractAsync(photo.LocalPath, apiKey, viewModel.Session.Form, cancellationToken);
         }
         finally
         {

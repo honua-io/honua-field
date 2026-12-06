@@ -44,6 +44,12 @@ public sealed class FieldViewModel : ObservableObject
     /// <summary>Stable field identifier.</summary>
     public string FieldId { get; }
 
+    /// <summary>Repeatable section identifier when this field belongs to a repeat row; otherwise <see langword="null"/>.</summary>
+    public string? RepeatFieldId => (_host as RepeatInstance)?.SectionId;
+
+    /// <summary>Stable repeat-row identifier when this field belongs to a repeat row; otherwise <see langword="null"/>.</summary>
+    public string? RepeatRowId => (_host as RepeatInstance)?.RepeatRowId;
+
     /// <summary>Field label.</summary>
     public string Label => State.Field.Label;
 
@@ -299,6 +305,7 @@ public sealed class FieldViewModel : ObservableObject
                 attachment = annotationOverlay.ApplyTo(attachment);
             }
 
+            attachment = RepeatRowIdentity.StampForHost(_host, attachment);
             _host.AddMedia(attachment);
         }
 

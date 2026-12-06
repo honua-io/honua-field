@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json;
 using Honua.Sdk.Field.Forms;
 using Honua.Sdk.Field.Records;
 
@@ -8,7 +9,7 @@ namespace Honua.Field.Core.Field.Forms;
 
 /// <summary>
 /// A repeatable section and the rows captured against it. The group owns the list of
-/// <see cref="RepeatInstance"/> rows, lets the UI add and remove them, and
+/// <see cref="RepeatInstance"/> rows, lets the UI add, reorder, and remove them, and
 /// persists them back into the parent record so they travel with it through
 /// validation, export, and sync.
 /// </summary>
@@ -18,6 +19,8 @@ namespace Honua.Field.Core.Field.Forms;
 /// are part of the portable SDK record contract and round-trip through
 /// serialization, sync, and export rather than relying on a product-side
 /// convention in the flat <see cref="FieldRecord.Values"/> bag.
+/// Each row is assigned a stable client-generated <see cref="RepeatInstance.RepeatRowId"/>
+/// that is preserved across edits, reorders, deletions, drafts, retries, and corrections.
 /// </remarks>
 public sealed class RepeatGroup
 {
@@ -27,12 +30,11 @@ public sealed class RepeatGroup
     private readonly PublishedXlsFormExpressions? _expressions;
     private readonly FormSession? _parent;
     private readonly IReadOnlyDictionary<string, object?>? _defaults;
-    private int _nextOrdinal;
 
     internal RepeatGroup(
         FormDefinition parentForm,
         FormSection section,
-        IEnumerable<IReadOnlyDictionary<string, object?>> seededRows,
+        IEnumerable<SeededRepeatRow> seededRows,
         RepeatBounds? bounds = null,
         PublishedXlsFormExpressions? expressions = null,
         FormSession? parent = null,
@@ -54,7 +56,7 @@ public sealed class RepeatGroup
 
         foreach (var row in seededRows)
         {
-            Add(row);
+            Add(row.Values, row.RepeatRowId, seededMedia: row.Media);
         }
     }
 
@@ -75,9 +77,53 @@ public sealed class RepeatGroup
 
     /// <summary>Adds a new row with any configured published defaults and returns it.</summary>
     /// <returns>The new row.</returns>
-    public RepeatInstance AddInstance() => Add(seed: null, _defaults);
+    public RepeatInstance AddInstance() => Add(seed: null, repeatRowId: null, _defaults);
 
-    internal RepeatInstance AddRestoredInstance() => Add(seed: null);
+    internal RepeatInstance AddRestoredInstance(string? repeatRowId = null) => Add(seed: null, repeatRowId);
+
+    /// <summary>Finds a row by its stable <see cref="RepeatInstance.RepeatRowId"/>.</summary>
+    /// <param name="repeatRowId">Stable row identifier.</param>
+    /// <returns>The matching row, or <see langword="null"/> if not present.</returns>
+    public RepeatInstance? FindInstance(string repeatRowId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(repeatRowId);
+        return _instances.FirstOrDefault(i => string.Equals(i.RepeatRowId, repeatRowId, StringComparison.Ordinal));
+    }
+
+    /// <summary>Gets a row by its stable <see cref="RepeatInstance.RepeatRowId"/>.</summary>
+    /// <param name="repeatRowId">Stable row identifier.</param>
+    /// <returns>The matching row.</returns>
+    /// <exception cref="KeyNotFoundException">Thrown when no row with <paramref name="repeatRowId"/> exists.</exception>
+    public RepeatInstance GetInstance(string repeatRowId)
+        => FindInstance(repeatRowId)
+            ?? throw new KeyNotFoundException($"Repeat section '{SectionId}' has no row '{repeatRowId}'.");
+
+    /// <summary>
+    /// Moves a row to <paramref name="targetIndex"/> without altering its stable
+    /// <see cref="RepeatInstance.RepeatRowId"/> or its attached evidence.
+    /// </summary>
+    /// <param name="repeatRowId">Stable row identifier.</param>
+    /// <param name="targetIndex">Zero-based destination index within <see cref="Instances"/>.</param>
+    /// <returns><see langword="true"/> if the row was moved; <see langword="false"/> when not found or already at <paramref name="targetIndex"/>.</returns>
+    public bool MoveInstance(string repeatRowId, int targetIndex)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(repeatRowId);
+        if (targetIndex < 0 || targetIndex >= _instances.Count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(targetIndex), "Target index must be within the group's row count.");
+        }
+
+        var currentIndex = _instances.FindIndex(i => string.Equals(i.RepeatRowId, repeatRowId, StringComparison.Ordinal));
+        if (currentIndex < 0 || currentIndex == targetIndex)
+        {
+            return false;
+        }
+
+        var instance = _instances[currentIndex];
+        _instances.RemoveAt(currentIndex);
+        _instances.Insert(targetIndex, instance);
+        return true;
+    }
 
     /// <summary>Removes a row by its instance id.</summary>
     /// <param name="instanceId">Row identifier.</param>
@@ -85,21 +131,26 @@ public sealed class RepeatGroup
     public bool RemoveInstance(string instanceId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(instanceId);
-        return _instances.RemoveAll(i => string.Equals(i.InstanceId, instanceId, StringComparison.Ordinal)) > 0;
+        return _instances.RemoveAll(i => string.Equals(i.RepeatRowId, instanceId, StringComparison.Ordinal)) > 0;
     }
 
     private RepeatInstance Add(
         IReadOnlyDictionary<string, object?>? seed,
-        IReadOnlyDictionary<string, object?>? defaults = null)
+        string? repeatRowId,
+        IReadOnlyDictionary<string, object?>? defaults = null,
+        IReadOnlyList<FieldMediaAttachment>? seededMedia = null)
     {
-        var instanceId = $"{SectionId}#{_nextOrdinal++}";
-        var record = new FieldRecord { RecordId = instanceId, FormId = _instanceForm.FormId };
+        var rowId = ResolveUniqueRowId(repeatRowId);
+        var record = new FieldRecord { RecordId = rowId, FormId = _instanceForm.FormId };
 
         if (seed is not null)
         {
             foreach (var pair in seed)
             {
-                record.Values[pair.Key] = pair.Value;
+                if (!string.Equals(pair.Key, RepeatRowIdentity.RowIdValueKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    record.Values[pair.Key] = pair.Value;
+                }
             }
         }
 
@@ -108,9 +159,46 @@ public sealed class RepeatGroup
             FormSession.ApplyResolvedDefaults(_instanceForm, record, defaults);
         }
 
-        var instance = new RepeatInstance(instanceId, FormSession.OpenPublished(_instanceForm, record, repeatBounds: null, _expressions, _parent));
+        var instance = new RepeatInstance(SectionId, rowId, FormSession.OpenPublished(_instanceForm, record, repeatBounds: null, _expressions, _parent));
+        if (seededMedia is { Count: > 0 })
+        {
+            var knownFields = new HashSet<string>(_section.Fields.Select(f => f.FieldId), StringComparer.OrdinalIgnoreCase);
+            foreach (var media in seededMedia)
+            {
+                if (string.IsNullOrWhiteSpace(media.FieldId) || !knownFields.Contains(media.FieldId))
+                {
+                    continue;
+                }
+
+                instance.AddMedia(new CapturedMediaAttachment
+                {
+                    AttachmentId = media.AttachmentId,
+                    FieldId = media.FieldId,
+                    LocalPath = string.IsNullOrWhiteSpace(media.FileName) ? media.AttachmentId : media.FileName,
+                    MediaType = media.MediaType,
+                    ContentType = media.ContentType,
+                    SizeBytes = media.SizeBytes,
+                    CaptureLocation = media.CaptureLocation,
+                    CapturedAtUtc = media.CapturedAtUtc,
+                    RequiresFaceBlur = media.RequiresFaceBlur,
+                });
+            }
+        }
+
         _instances.Add(instance);
         return instance;
+    }
+
+    private string ResolveUniqueRowId(string? requested)
+    {
+        var candidate = requested?.Trim();
+        if (RepeatRowIdentity.IsValid(candidate)
+            && !_instances.Any(i => string.Equals(i.RepeatRowId, candidate, StringComparison.Ordinal)))
+        {
+            return candidate!;
+        }
+
+        return RepeatRowIdentity.CreateRowId();
     }
 
     /// <summary>Writes the rows back into the parent record's native repeat store.</summary>
@@ -127,9 +215,19 @@ public sealed class RepeatGroup
         }
 
         parent.Repeats[SectionId] = _instances
-            .Select(i => new FieldRepeatInstance
+            .Select(i =>
             {
-                Values = new Dictionary<string, object?>(i.SnapshotValues(), StringComparer.OrdinalIgnoreCase),
+                var values = new Dictionary<string, object?>(i.SnapshotValues(), StringComparer.OrdinalIgnoreCase)
+                {
+                    [RepeatRowIdentity.RowIdValueKey] = i.RepeatRowId,
+                };
+                var repeatInstance = new FieldRepeatInstance { Values = values };
+                foreach (var media in i.SnapshotSdkMedia())
+                {
+                    repeatInstance.Media.Add(media);
+                }
+
+                return repeatInstance;
             })
             .ToList<FieldRepeatInstance>();
     }
@@ -137,16 +235,52 @@ public sealed class RepeatGroup
     /// <summary>Reads previously-persisted rows for a section from a parent record.</summary>
     /// <param name="parent">Parent record.</param>
     /// <param name="sectionId">Repeatable section id.</param>
-    /// <returns>The stored rows, or an empty sequence.</returns>
-    internal static IEnumerable<IReadOnlyDictionary<string, object?>> ReadRows(FieldRecord parent, string sectionId)
+    /// <returns>The stored rows with their stable or deterministic fallback identities, or an empty sequence.</returns>
+    internal static IReadOnlyList<SeededRepeatRow> ReadRows(FieldRecord parent, string sectionId)
     {
-        if (parent.Repeats.TryGetValue(sectionId, out var rows) && rows is not null)
+        if (!parent.Repeats.TryGetValue(sectionId, out var rows) || rows is null)
         {
-            return rows
-                .Select(r => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>(r.Values, StringComparer.OrdinalIgnoreCase))
-                .ToList();
+            return [];
         }
 
-        return [];
+        var result = new List<SeededRepeatRow>(rows.Count);
+        var recordId = string.IsNullOrWhiteSpace(parent.RecordId) ? "legacy-record" : parent.RecordId;
+        for (var index = 0; index < rows.Count; index++)
+        {
+            var row = rows[index];
+            var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            string? persistedId = null;
+
+            foreach (var pair in row.Values)
+            {
+                if (string.Equals(pair.Key, RepeatRowIdentity.RowIdValueKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    persistedId = ExtractRowId(pair.Value);
+                    continue;
+                }
+
+                values[pair.Key] = pair.Value;
+            }
+
+            var rowId = RepeatRowIdentity.IsValid(persistedId)
+                ? persistedId!
+                : RepeatRowIdentity.CreateLegacyRowId(recordId, sectionId, index);
+            var media = row.Media is { Count: > 0 } ? row.Media.ToList() : [];
+            result.Add(new SeededRepeatRow(rowId, values, media));
+        }
+
+        return result;
     }
+
+    private static string? ExtractRowId(object? value) => value switch
+    {
+        string text when !string.IsNullOrWhiteSpace(text) => text.Trim(),
+        JsonElement { ValueKind: JsonValueKind.String } json when !string.IsNullOrWhiteSpace(json.GetString()) => json.GetString()!.Trim(),
+        _ => null,
+    };
 }
+
+internal sealed record SeededRepeatRow(
+    string RepeatRowId,
+    IReadOnlyDictionary<string, object?> Values,
+    IReadOnlyList<FieldMediaAttachment> Media);

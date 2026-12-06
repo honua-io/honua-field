@@ -88,6 +88,14 @@ public static class AssignedInspectionCapture
                 throw new FileNotFoundException("The captured photo is unavailable.");
             }
 
+            var hasRepeatIdentity =
+                (row.TryGetProperty("repeatFieldId", out var repeatField) && repeatField.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(repeatField.GetString()))
+                || (row.TryGetProperty("repeatRowId", out var repeatRow) && repeatRow.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(repeatRow.GetString()));
+            if (hasRepeatIdentity)
+            {
+                throw new InvalidOperationException("Assigned inspections do not yet support evidence captured inside repeat rows.");
+            }
+
             var item = new AssignedEvidenceFile(row.GetProperty("fieldId").GetString()!, file.FileName, file.ContentType);
             attachments.Add(new(JsonSerializer.Serialize(item, AssignedEvidenceJson.Default.AssignedEvidenceFile)));
         }

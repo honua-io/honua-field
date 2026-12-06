@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Field.Core.Field.Forms;
+using Honua.Mobile.Sdk.Sensors;
 using Honua.Sdk.Field.Forms;
 
 namespace Honua.Field.Core.Field.Sensors;
@@ -42,7 +43,7 @@ public readonly record struct SensorBindingResult(
 }
 
 /// <summary>
-/// Binds a sensor channel to a form field (BACKLOG I3): it aggregates the
+/// Binds a sensor channel to a form field: it aggregates the
 /// channel's rolling window, rejects readings older than a staleness threshold,
 /// converts the reading's unit to the field's unit, coerces the result to the
 /// field's value type, and writes it into the <see cref="FormSession"/>. This is

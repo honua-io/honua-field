@@ -107,7 +107,7 @@ unknown outcome, the outbox holds the record for verification.
 | Role-based on-device authorization | ✅ | [`DeviceAuthorization`](../src/Honua.Field.Core/Enterprise/DeviceAuthorization.cs) + capability map |
 | Tamper-evident audit trail | ✅ | [`SqliteAuditStore`](../src/Honua.Field.Core/Enterprise/SqliteAuditStore.cs) — encrypted, exportable |
 | SSO (OIDC / SAML) | 🔭 | `AuthSession` carries the model; interactive flow planned ([#7](https://github.com/honua-io/honua-field/issues/7)) |
-| Certificate pinning (SPKI) | ✅ | [`CertificatePinning`](../src/Honua.Field.Core/Sync/CertificatePinning.cs) — opt-in |
+| Certificate pinning (SPKI) | ✅ | `HonuaCertificatePinning` (`Honua.Mobile.Sdk.Security`) — opt-in |
 
 ## Deployment posture
 

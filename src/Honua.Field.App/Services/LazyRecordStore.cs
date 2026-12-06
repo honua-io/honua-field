@@ -11,11 +11,12 @@ namespace Honua.Field.App.Services;
 /// <see cref="RecordBook"/> and <see cref="Core.History.RecordRevertService"/> share
 /// one encrypted SQLite store without blocking startup.
 /// </summary>
-public sealed class LazyRecordStore : IRecordStore
+public sealed class LazyRecordStore : IRecordStore, IDisposable, IAsyncDisposable
 {
     private readonly Func<Task<IRecordStore>> _factory;
     private readonly SemaphoreSlim _initGate = new(1, 1);
     private IRecordStore? _inner;
+    private int _disposed;
 
     public LazyRecordStore(Func<Task<IRecordStore>> factory)
         => _factory = factory ?? throw new ArgumentNullException(nameof(factory));
@@ -34,6 +35,7 @@ public sealed class LazyRecordStore : IRecordStore
 
     internal async Task<IRecordStore> GetStoreAsync(CancellationToken ct = default)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         var existing = Volatile.Read(ref _inner);
         if (existing is not null)
         {
@@ -43,6 +45,7 @@ public sealed class LazyRecordStore : IRecordStore
         await _initGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
             existing = Volatile.Read(ref _inner);
             if (existing is not null)
             {
@@ -57,6 +60,55 @@ public sealed class LazyRecordStore : IRecordStore
         finally
         {
             _initGate.Release();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        _initGate.Wait();
+        try
+        {
+            if (Interlocked.Exchange(ref _inner, null) is IDisposable disposable)
+            {
+                disposable.Dispose();
+            }
+        }
+        finally
+        {
+            _initGate.Release();
+            _initGate.Dispose();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        await _initGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var inner = Interlocked.Exchange(ref _inner, null);
+            if (inner is IAsyncDisposable asyncDisposable)
+            {
+                await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+            }
+            else if (inner is IDisposable disposable)
+            {
+                disposable.Dispose();
+            }
+        }
+        finally
+        {
+            _initGate.Release();
+            _initGate.Dispose();
         }
     }
 }

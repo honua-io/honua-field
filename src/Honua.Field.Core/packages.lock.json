@@ -14,24 +14,38 @@
       },
       "Honua.Mobile.Offline": {
         "type": "Direct",
-        "requested": "[0.1.0-alpha.4, )",
-        "resolved": "0.1.0-alpha.4",
-        "contentHash": "g8tc8Bt1fvbIZt+oNUmS4E23Td54MdyMDQW8K/xMYa3IJBZwaX8sLMq8a0Kj0JnwJDf8yVn2A28Q/FOiROJN2w==",
+        "requested": "[0.1.0-alpha.5, )",
+        "resolved": "0.1.0-alpha.5",
+        "contentHash": "6rH6VJPK6vyifgR+q1I4e97Gjsipv/WQfWI0s7x0R92RU9/eXHMA+4jka7eAY/QPFMP/I6lRYU3v2Z18i9AVHQ==",
         "dependencies": {
-          "Honua.Mobile.Sdk": "0.1.0-alpha.4",
-          "Honua.Sdk.Abstractions": "6.3.0",
-          "Honua.Sdk.Offline": "6.3.0",
+          "Honua.Mobile.Sdk": "0.1.0-alpha.5",
+          "Honua.Sdk.Abstractions": "6.4.0",
+          "Honua.Sdk.Geometry": "6.4.0",
+          "Honua.Sdk.Offline": "6.4.0",
           "Microsoft.Data.Sqlite.Core": "10.0.10"
         }
       },
       "Honua.Mobile.Offline.Tasks": {
         "type": "Direct",
-        "requested": "[0.1.0-alpha.4, )",
-        "resolved": "0.1.0-alpha.4",
-        "contentHash": "iVJJjV29rZfZtAGUUlA+CfoaL122LOyEQLMaSHBuU2/LYml2hzhuSrtGb0SpZBuizg4FCeRzTr76tQQZVQPQsw==",
+        "requested": "[0.1.0-alpha.5, )",
+        "resolved": "0.1.0-alpha.5",
+        "contentHash": "/mnGjxZi26HQ4JHZgg7HfWFNA/dslMutByV5e5XcHpRke281ja6R+hv97P/DuSETJgvMyzcV9PKMGScT3r3BnA==",
         "dependencies": {
-          "Honua.Mobile.Offline": "0.1.0-alpha.4",
-          "Honua.Sdk.Field": "6.3.0"
+          "Honua.Mobile.Offline": "0.1.0-alpha.5",
+          "Honua.Sdk.Field": "6.4.0"
+        }
+      },
+      "Honua.Mobile.Sdk": {
+        "type": "Direct",
+        "requested": "[0.1.0-alpha.5, )",
+        "resolved": "0.1.0-alpha.5",
+        "contentHash": "VTVvlRdf+XAd80xDeJMMgELkpxgw51f8xxnBpvUJpQ8++tppLE7tsu8mEMbXZsv0RFk3apEMBnK1pjRMOOxCKg==",
+        "dependencies": {
+          "Honua.Sdk.Abstractions": "6.4.0",
+          "Honua.Sdk.GeoServices": "6.4.0",
+          "Honua.Sdk.Grpc": "6.4.0",
+          "Honua.Sdk.OgcFeatures": "6.4.0",
+          "Honua.Sdk.Scenes": "6.4.0"
         }
       },
       "Honua.Sdk.Field": {
@@ -152,18 +166,6 @@
           "Grpc.Core.Api": "2.76.0"
         }
       },
-      "Honua.Mobile.Sdk": {
-        "type": "Transitive",
-        "resolved": "0.1.0-alpha.4",
-        "contentHash": "CQf1YXaP5P9/lcK9BEqqZBIVTw+tQsOxmdaEURWORGrOxfnH1lS/i68/jAxgaNEba/Eu1A3U0sFlrMxWr/4IEA==",
-        "dependencies": {
-          "Honua.Sdk.Abstractions": "6.3.0",
-          "Honua.Sdk.GeoServices": "6.3.0",
-          "Honua.Sdk.Grpc": "6.3.0",
-          "Honua.Sdk.OgcFeatures": "6.3.0",
-          "Honua.Sdk.Scenes": "6.3.0"
-        }
-      },
       "Honua.Sdk.Abstractions": {
         "type": "Transitive",
         "resolved": "6.4.0",
@@ -171,11 +173,11 @@
       },
       "Honua.Sdk.OgcFeatures": {
         "type": "Transitive",
-        "resolved": "6.3.0",
-        "contentHash": "uL7QgrnThaQ8EAkFR0lFULwYlU/feeYc5xf6agKQIW3UYm5vqtIDyxkW3Jg60FRYI4HWf+xL7WNbj2+M7Nekhg==",
+        "resolved": "6.4.0",
+        "contentHash": "E68bVgcw5SO8ELzt2z+99BbKezh1wQaeFDLiaxFGupnnocl9BHFuVyhDqSTqDFhl7wFEoBqsdHxvV8F9WaU/yA==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "6.3.0",
-          "Honua.Sdk.Geometry": "6.3.0",
+          "Honua.Sdk.Abstractions": "6.4.0",
+          "Honua.Sdk.Geometry": "6.4.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }
@@ -192,10 +194,10 @@
       },
       "Honua.Sdk.Scenes": {
         "type": "Transitive",
-        "resolved": "6.3.0",
-        "contentHash": "6qXPi0NsgiSFiYIZp2bYGfZgjGuc0LnvIH+rtEz/NNXNYVjq5ZGPiXpXmJXxfR/POyfRDcjlzbTQWO4hLIXNQw==",
+        "resolved": "6.4.0",
+        "contentHash": "4drGquN6PF2RayCqEZSnH5jMMz9PZXpsZSPzIL3bTvZ7S9QZbhzP1zmjXwR6q6RsCn9HxQrlYFIhdnQXC+3yAg==",
         "dependencies": {
-          "Honua.Sdk.Abstractions": "6.3.0",
+          "Honua.Sdk.Abstractions": "6.4.0",
           "Microsoft.Extensions.Http": "10.0.7",
           "Microsoft.Extensions.Http.Resilience": "10.5.0"
         }

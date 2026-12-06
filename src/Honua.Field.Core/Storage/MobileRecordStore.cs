@@ -13,7 +13,7 @@ using Honua.Sdk.Field.Records;
 namespace Honua.Field.Core.Storage;
 
 /// <summary>Persists Field records and their replay state in the encrypted Mobile SDK store.</summary>
-public sealed class MobileRecordStore : IRecordStore
+public sealed class MobileRecordStore : IRecordStore, IDisposable, IAsyncDisposable
 {
     private const string Collection = "honua-field-records-v1";
     private readonly GeoPackageSyncStore _store;
@@ -29,15 +29,29 @@ public sealed class MobileRecordStore : IRecordStore
     {
         var legacy = await SqliteRecordStore.OpenEncryptedAsync(path, key, ct).ConfigureAwait(false);
         var store = new GeoPackageSyncStore(new GeoPackageSyncStoreOptions { DatabasePath = path, EncryptionKey = key });
-        await store.InitializeAsync(ct).ConfigureAwait(false);
-        if (!await store.IsDocumentCollectionImportedAsync(Collection, ct).ConfigureAwait(false))
+        try
         {
-            var entries = await legacy.LoadAllAsync(ct).ConfigureAwait(false);
-            await store.ImportDocumentCollectionAsync(Collection, entries.Select(ToDocument).ToArray(), ct).ConfigureAwait(false);
-        }
+            await store.InitializeAsync(ct).ConfigureAwait(false);
+            if (!await store.IsDocumentCollectionImportedAsync(Collection, ct).ConfigureAwait(false))
+            {
+                var entries = await legacy.LoadAllAsync(ct).ConfigureAwait(false);
+                await store.ImportDocumentCollectionAsync(Collection, entries.Select(ToDocument).ToArray(), ct).ConfigureAwait(false);
+            }
 
-        return new MobileRecordStore(store);
+            return new MobileRecordStore(store);
+        }
+        catch
+        {
+            await store.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
+
+    /// <inheritdoc />
+    public void Dispose() => _store.Dispose();
+
+    /// <inheritdoc />
+    public ValueTask DisposeAsync() => _store.DisposeAsync();
 
     /// <inheritdoc />
     public async Task SaveAsync(FieldRecordEntry entry, CancellationToken ct = default)

@@ -1,22 +1,23 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using Honua.Mobile.Sdk.Security;
+
 namespace Honua.Field.Core.Sync;
 
 /// <summary>
-/// Transport-security policy for server endpoints: HTTPS is required, with
-/// cleartext HTTP permitted only for local-development loopback hosts (and in
-/// DEBUG builds or with explicit opt-in, the Android emulator's host alias
-/// <c>10.0.2.2</c>). Enforced at configuration load so a misconfigured plaintext
-/// endpoint fails fast rather than leaking credentials and field data over the network.
+/// Field transport-security policy wrapper over <see cref="HonuaEndpointSecurity"/>:
+/// HTTPS is required, with cleartext HTTP permitted only for local-development
+/// loopback hosts (and in DEBUG builds or with explicit opt-in, the Android emulator's
+/// host alias <c>10.0.2.2</c>). Enforced at configuration load so a misconfigured
+/// plaintext endpoint fails fast rather than leaking credentials and field data over
+/// the network.
 /// </summary>
 public static class EndpointSecurity
 {
     // 10.0.2.2 is the Android emulator's alias for the host machine's loopback,
     // but on physical devices on a 10.0.0.0/8 network it is a routable RFC 1918 LAN host.
     // Permit it by default only in DEBUG builds; Release builds require real loopback or HTTPS.
-    private const string AndroidEmulatorLoopbackHost = "10.0.2.2";
-
 #if DEBUG
     private const bool DefaultAllowEmulatorHostAlias = true;
 #else
@@ -39,9 +40,9 @@ public static class EndpointSecurity
     public static bool IsDevelopmentLoopback(Uri uri, bool allowEmulatorHostAlias)
     {
         ArgumentNullException.ThrowIfNull(uri);
-        return uri.IsLoopback
-            || (allowEmulatorHostAlias
-                && string.Equals(uri.Host, AndroidEmulatorLoopbackHost, StringComparison.OrdinalIgnoreCase));
+        return allowEmulatorHostAlias
+            ? HonuaEndpointSecurity.IsDevelopmentLoopback(uri)
+            : uri.IsAbsoluteUri && uri.IsLoopback;
     }
 
     /// <summary>Whether the endpoint is acceptable: HTTPS, or cleartext only on a dev loopback.</summary>
@@ -60,8 +61,15 @@ public static class EndpointSecurity
     public static bool IsTransportSecure(Uri uri, bool allowEmulatorHostAlias)
     {
         ArgumentNullException.ThrowIfNull(uri);
-        return string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
-            || IsDevelopmentLoopback(uri, allowEmulatorHostAlias);
+        if (allowEmulatorHostAlias)
+        {
+            return HonuaEndpointSecurity.IsTransportSecure(uri, allowDevelopmentLoopback: true);
+        }
+
+        return HonuaEndpointSecurity.IsTransportSecure(uri, allowDevelopmentLoopback: false)
+            || (uri.IsAbsoluteUri
+                && string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                && uri.IsLoopback);
     }
 
     /// <summary>Returns a directory base URI for deployment-relative requests.</summary>

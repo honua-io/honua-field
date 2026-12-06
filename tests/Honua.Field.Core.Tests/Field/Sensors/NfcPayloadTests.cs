@@ -4,6 +4,7 @@
 using System.Text;
 using Honua.Field.Core.Field.Forms;
 using Honua.Field.Core.Field.Sensors.Nfc;
+using Honua.Mobile.Sdk.Sensors.Nfc;
 using Honua.Sdk.Field.Forms;
 
 namespace Honua.Field.Core.Tests.Field.Sensors;

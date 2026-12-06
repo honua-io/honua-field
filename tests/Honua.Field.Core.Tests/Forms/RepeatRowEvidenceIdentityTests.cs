@@ -299,13 +299,27 @@ public sealed class RepeatRowEvidenceIdentityTests
             Assert.Equal(bytes2, await File.ReadAllBytesAsync(row2Binding.Attachment.File.LocalPath));
 
             // Negative correlation checks: rejected, mismatched, or incomplete receipts throw.
-            Assert.Throws<InvalidOperationException>(() => replay.CorrelateReceiptAttachments(receipt with { Status = "rejected" }));
-            Assert.Throws<InvalidOperationException>(() => replay.CorrelateReceiptAttachments(receipt with
+            Assert.Throws<InvalidOperationException>(() => replay.CorrelateReceiptAttachments(new PublishedFormSubmissionReceipt
             {
+                Status = "rejected",
+                FormId = "pole-inspection",
+                FormVersion = 4,
+                AttachmentOutcomes = receipt.AttachmentOutcomes,
+            }));
+            Assert.Throws<InvalidOperationException>(() => replay.CorrelateReceiptAttachments(new PublishedFormSubmissionReceipt
+            {
+                Status = "accepted",
+                FormId = "pole-inspection",
+                FormVersion = 4,
+                TargetFeatureId = 42,
                 AttachmentOutcomes = [new PublishedFormAttachmentOutcome("photo-row-1", "defectPhoto", "accepted", 101, null, false)],
             }));
-            Assert.Throws<InvalidOperationException>(() => replay.CorrelateReceiptAttachments(receipt with
+            Assert.Throws<InvalidOperationException>(() => replay.CorrelateReceiptAttachments(new PublishedFormSubmissionReceipt
             {
+                Status = "accepted",
+                FormId = "pole-inspection",
+                FormVersion = 4,
+                TargetFeatureId = 42,
                 AttachmentOutcomes =
                 [
                     new PublishedFormAttachmentOutcome("photo-row-1", "otherField", "accepted", 101, null, false),

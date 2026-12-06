@@ -233,6 +233,38 @@ class DeviceMetricsTests(unittest.TestCase):
         self.assertAlmostEqual(4 / 0.55, result["windowFramesPerSecond"])
         self.assertEqual([1_100_000_000, 1_650_000_000], result["gestureMonotonicNs"][0])
         self.assertEqual(5.0, result["p95WindowFrameMs"])
+        self.assertEqual(0, result["jankyWindowFrames"])
+        self.assertEqual(0.0, result["windowJankPercent"])
+        self.assertNotIn("gfxinfoJankPercent", result)
+
+    def test_reports_window_and_gfxinfo_jank_percentages(self):
+        class JankyDevice(Device):
+            def shell(self, *args):
+                if args == ("dumpsys", "gfxinfo", PACKAGE, "framestats"):
+                    base = self.frame * 1_000_000_000
+                    # 2 frames at 5 ms (smooth), 2 frames at 25 ms (janky > 16.67 ms)
+                    rows = [
+                        (20, 5_000_000),
+                        (21, 25_000_000),
+                        (22, 5_000_000),
+                        (23, 25_000_000),
+                    ]
+                    block = "Flags,IntendedVsync,FrameCompleted\n" + "\n".join(
+                        f"0,{base + i * 10_000_000},{base + i * 10_000_000 + dur}" for i, dur in rows
+                    )
+                    return ("Total frames rendered: 4\nJanky frames: 2 (50.00%)\n"
+                            f"---PROFILEDATA---\n{block}\n---PROFILEDATA---\n")
+                return super().shell(*args)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = capture["sample_gestures"](JankyDevice(), Path(tmp), "pan", (10, 20), (60, 50))
+        self.assertEqual(24, result["sampledWindowFrames"])
+        self.assertEqual(12, result["jankyWindowFrames"])
+        self.assertEqual(50.0, result["windowJankPercent"])
+        self.assertEqual(25.0, result["p95WindowFrameMs"])
+        self.assertEqual(24, result["gfxinfoTotalFrames"])
+        self.assertEqual(12, result["gfxinfoJankyFrames"])
+        self.assertEqual(50.0, result["gfxinfoJankPercent"])
 
     def test_includes_full_duration_of_zero_frame_swipe(self):
         class StalledDevice(Device):

@@ -118,6 +118,7 @@ def timed_swipe(device, start, end):
 
 def sample_gestures(device, directory, name, a, b):
     latencies, counts, windows = [], [], []
+    gfxinfo_janky, gfxinfo_total = 0, 0
     for index, (start, end) in enumerate([(a, b), (b, a)] * 3, 1):
         device.shell("dumpsys", "gfxinfo", PACKAGE, "reset")
         begin_ns, end_ns = timed_swipe(device, start, end)
@@ -128,11 +129,24 @@ def sample_gestures(device, directory, name, a, b):
         counts.append(len(active))
         windows.append([begin_ns, end_ns])
         latencies.extend((end - start) / 1e6 for start, end in active)
+        total_match = re.search(r"Total frames rendered:\s*(\d+)", timing)
+        janky_match = re.search(r"Janky frames:\s*(\d+)", timing)
+        if total_match and janky_match:
+            gfxinfo_total += int(total_match[1])
+            gfxinfo_janky += int(janky_match[1])
     latencies.sort()
     elapsed_ns = sum(end - start for start, end in windows)
-    return {"gestureMonotonicNs": windows, "framesPerGesture": counts, "sampledWindowFrames": sum(counts),
-            "windowFramesPerSecond": sum(counts) * 1e9 / elapsed_ns,
-            "p95WindowFrameMs": latencies[math.ceil(len(latencies) * 0.95) - 1] if latencies else None}
+    janky_window = sum(1 for ms in latencies if ms > 16.6667)
+    result = {"gestureMonotonicNs": windows, "framesPerGesture": counts, "sampledWindowFrames": sum(counts),
+              "windowFramesPerSecond": sum(counts) * 1e9 / elapsed_ns,
+              "p95WindowFrameMs": latencies[math.ceil(len(latencies) * 0.95) - 1] if latencies else None,
+              "jankyWindowFrames": janky_window,
+              "windowJankPercent": (100.0 * janky_window / len(latencies)) if latencies else None}
+    if gfxinfo_total > 0:
+        result["gfxinfoTotalFrames"] = gfxinfo_total
+        result["gfxinfoJankyFrames"] = gfxinfo_janky
+        result["gfxinfoJankPercent"] = 100.0 * gfxinfo_janky / gfxinfo_total
+    return result
 
 
 def total_pss(memory):

@@ -8,9 +8,11 @@ namespace Honua.Field.App.Maps;
 /// <summary>Renders the basemap for the Mobile alpha.2 capture page.</summary>
 internal sealed class CompatibilityRasterMap(CompatibilityRasterTiles tiles, CaptureGeometryOverlay overlay) : IDrawable
 {
+    private static readonly Color PlaceholderColor = Color.FromArgb("#E8EAED");
+
     public void Draw(ICanvas canvas, RectF dirtyRect)
     {
-        canvas.FillColor = Color.FromArgb("#E8EAED");
+        canvas.FillColor = PlaceholderColor;
         canvas.FillRectangle(dirtyRect);
         DrawTiles(canvas, dirtyRect.Width, dirtyRect.Height);
         overlay.Draw(canvas, dirtyRect);
@@ -48,10 +50,12 @@ internal sealed class CompatibilityRasterMap(CompatibilityRasterTiles tiles, Cap
                 var screenX = (float)(tx * tile - originX);
                 var screenY = (float)(ty * tile - originY);
 
-                using var lease = tiles.Acquire(overlay.Zoom, tx, ty);
-                if (lease is not null)
+                if (tiles.TryAcquire(overlay.Zoom, tx, ty, out var lease))
                 {
-                    canvas.DrawImage(lease.Image, screenX, screenY, tile, tile);
+                    using (lease)
+                    {
+                        canvas.DrawImage(lease.Image, screenX, screenY, tile, tile);
+                    }
                 }
             }
         }

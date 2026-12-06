@@ -142,6 +142,7 @@ public class SyncCenterCommandTests
             PublishedDraft = hasSnapshot ? new PublishedFormDraft("f", "inspection", "https://field.example/", "{}", "{}") : null,
         };
         entry.MarkPending();
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero));
         var requests = new List<PublishedFormSubmission>();
         var vm = new SyncCenterViewModel([entry], (_, _) => throw new InvalidOperationException("Legacy uploader used."),
             puller: null, form: null,
@@ -150,7 +151,7 @@ public class SyncCenterCommandTests
                 requests.Add(pending.PublishedSubmission!);
                 if (requests.Count == 1)
                 {
-                    pending.MarkFailed("HTTP 503");
+                    pending.MarkFailed("HTTP 503", clock.GetUtcNow());
                 }
                 else
                 {
@@ -158,7 +159,8 @@ public class SyncCenterCommandTests
                 }
 
                 return Task.FromResult(false);
-            });
+            },
+            timeProvider: clock);
 
         await vm.SyncAsync();
         Assert.Equal(RecordSyncState.Failed, entry.SyncState);
@@ -166,7 +168,14 @@ public class SyncCenterCommandTests
         Assert.True(entry.IsPendingUpload);
         Assert.True(vm.SyncCommand.CanExecute(null));
         Assert.False(vm.HasRejectedSubmissions);
+        Assert.NotNull(entry.NextAttemptUtc);
 
+        // Immediate sync cycle before backoff elapses skips the failing record.
+        await vm.SyncAsync();
+        Assert.Single(requests);
+
+        // Once the backoff window elapses, the next sync cycle replays the frozen request.
+        clock.Advance(FieldRecordEntry.CalculateBackoffDelay(1));
         await vm.SyncAsync();
         Assert.Equal(RecordSyncState.SubmissionRejected, entry.SyncState);
         Assert.Equal(hasSnapshot, entry.CanOpenPublishedEditor);
@@ -426,6 +435,144 @@ public class SyncCenterCommandTests
             && e.Message.Contains("IOException", StringComparison.Ordinal));
         Assert.All(logger.Entries, e =>
             Assert.DoesNotContain("sensitive-field-value-do-not-log", e.Message, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task SyncAsync_applies_per_record_exponential_backoff_and_supports_force_retry()
+    {
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero));
+        var failing = PendingEntry("always-fails");
+        failing.MarkSynced("42", clock.GetUtcNow());
+        failing.MarkEditedAfterSync();
+        var healthy = PendingEntry("healthy");
+
+        var attempts = new Dictionary<string, int> { ["always-fails"] = 0, ["healthy"] = 0 };
+        var allowFailToSucceed = false;
+
+        var vm = new SyncCenterViewModel(
+            [failing, healthy],
+            (entry, _) =>
+            {
+                attempts[entry.Record.RecordId]++;
+                if (entry.Record.RecordId == "always-fails" && !allowFailToSucceed)
+                {
+                    return Task.FromResult(FeatureSyncResult.Fail("Server error", 500));
+                }
+
+                return Task.FromResult(FeatureSyncResult.Ok(100));
+            },
+            puller: null,
+            form: null,
+            timeProvider: clock);
+
+        // First pass: healthy succeeds, failing fails once -> 5s backoff.
+        Assert.Equal(1, await vm.SyncAsync());
+        Assert.Equal(1, attempts["healthy"]);
+        Assert.Equal(1, attempts["always-fails"]);
+        Assert.Equal(clock.GetUtcNow() + TimeSpan.FromSeconds(5), failing.NextAttemptUtc);
+
+        // Immediate retry before 5s elapses must skip failing record.
+        clock.Advance(TimeSpan.FromSeconds(4));
+        Assert.Equal(0, await vm.SyncAsync());
+        Assert.Equal(1, attempts["always-fails"]);
+
+        // After 5s elapses: fails a 2nd time -> 10s backoff (doubled).
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(0, await vm.SyncAsync());
+        Assert.Equal(2, attempts["always-fails"]);
+        Assert.Equal(clock.GetUtcNow() + TimeSpan.FromSeconds(10), failing.NextAttemptUtc);
+
+        // Immediate retry before 10s elapses skips again.
+        clock.Advance(TimeSpan.FromSeconds(9));
+        Assert.Equal(0, await vm.SyncAsync());
+        Assert.Equal(2, attempts["always-fails"]);
+
+        // Explicit ignoreBackoff: true overrides backoff immediately and clears NextAttemptUtc on success.
+        allowFailToSucceed = true;
+        Assert.Equal(1, await vm.SyncAsync(ignoreBackoff: true));
+        Assert.Equal(3, attempts["always-fails"]);
+        Assert.Equal(RecordSyncState.Synced, failing.SyncState);
+        Assert.Null(failing.NextAttemptUtc);
+        Assert.Equal(FieldRecordEntry.MaxBackoffDelay, FieldRecordEntry.CalculateBackoffDelay(20));
+    }
+
+    [Fact]
+    public async Task SyncAsync_batch_uses_single_batch_persist_instead_of_per_record_writes()
+    {
+        var entries = Enumerable.Range(1, 100).Select(i => PendingEntry($"r-{i}")).ToArray();
+        var singlePersistCalls = 0;
+        var batchPersistCalls = new List<int>();
+
+        BatchRecordUploader batchUploader = (chunk, _) =>
+        {
+            IReadOnlyList<FeatureSyncResult> results = chunk.Select((_, idx) => FeatureSyncResult.Ok(1000 + idx)).ToArray();
+            return Task.FromResult(results);
+        };
+
+        var vm = new SyncCenterViewModel(
+            entries,
+            (_, _) => Task.FromResult(FeatureSyncResult.Fail("unused")),
+            puller: null,
+            form: null,
+            persist: _ =>
+            {
+                singlePersistCalls++;
+                return Task.CompletedTask;
+            },
+            batchUploader: batchUploader,
+            checkpointOrdinaryAddsAtDispatch: true,
+            persistBatch: batch =>
+            {
+                batchPersistCalls.Add(batch.Count);
+                return Task.CompletedTask;
+            });
+
+        var synced = await vm.SyncAsync();
+
+        Assert.Equal(100, synced);
+        Assert.Equal(0, singlePersistCalls);
+        Assert.Equal([100], batchPersistCalls);
+    }
+
+    [Fact]
+    public async Task SyncAsync_batch_falls_back_to_individual_persist_when_batch_persist_throws()
+    {
+        var entries = new[] { PendingEntry("r1"), PendingEntry("r2") };
+        var fallbackPersisted = new List<string>();
+        var batchCalls = 0;
+
+        var vm = new SyncCenterViewModel(
+            entries,
+            (_, _) => Task.FromResult(FeatureSyncResult.Fail("unused")),
+            puller: null,
+            form: null,
+            persist: entry =>
+            {
+                fallbackPersisted.Add(entry.Record.RecordId);
+                return Task.CompletedTask;
+            },
+            batchUploader: (chunk, _) => Task.FromResult<IReadOnlyList<FeatureSyncResult>>(
+                chunk.Select((_, idx) => FeatureSyncResult.Ok(10 + idx)).ToArray()),
+            checkpointOrdinaryAddsAtDispatch: true,
+            persistBatch: _ =>
+            {
+                batchCalls++;
+                throw new IOException("batch write failed");
+            });
+
+        Assert.Equal(2, await vm.SyncAsync());
+        Assert.Equal(1, batchCalls);
+        Assert.Equal(["r1", "r2"], fallbackPersisted);
+        Assert.All(entries, e => Assert.Equal(RecordSyncState.Synced, e.SyncState));
+    }
+
+    private sealed class MutableTimeProvider(DateTimeOffset startUtc) : TimeProvider
+    {
+        private DateTimeOffset _now = startUtc;
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public void Advance(TimeSpan delta) => _now += delta;
     }
 
     private sealed class CaptureLogger<T> : ILogger<T>

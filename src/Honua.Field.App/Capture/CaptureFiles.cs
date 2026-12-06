@@ -1,6 +1,9 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using Honua.Field.Core.Records;
+using Honua.Field.Core.Storage;
+
 namespace Honua.Field.App.Capture;
 
 /// <summary>
@@ -10,6 +13,9 @@ namespace Honua.Field.App.Capture;
 /// </summary>
 public static class CaptureFiles
 {
+    /// <summary>Maximum allowed size for a single imported media file (100 MiB).</summary>
+    public const long MaxImportBytes = MediaStorageGuard.DefaultMaxImportBytes;
+
     /// <summary>The directory captured media is copied into.</summary>
     public static string MediaDirectory
     {
@@ -27,10 +33,19 @@ public static class CaptureFiles
     public static string NewPath(string extension)
         => Path.Combine(MediaDirectory, $"{Guid.NewGuid():n}{extension}");
 
-    /// <summary>Copies a picker/camera result into <see cref="MediaDirectory"/>.</summary>
+    /// <summary>
+    /// Copies a picker/camera result into <see cref="MediaDirectory"/> while enforcing
+    /// <paramref name="maxBytes"/> (defaults to <see cref="MaxImportBytes"/>).
+    /// </summary>
     /// <param name="file">The captured or picked file.</param>
+    /// <param name="maxBytes">Maximum allowed file size in bytes.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The stable local path of the imported copy.</returns>
-    public static async Task<string> ImportAsync(FileResult file)
+    /// <exception cref="InvalidOperationException">Thrown when the file exceeds <paramref name="maxBytes"/>.</exception>
+    public static async Task<string> ImportAsync(
+        FileResult file,
+        long maxBytes = MaxImportBytes,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(file);
 
@@ -41,9 +56,19 @@ public static class CaptureFiles
         }
 
         var destination = NewPath(extension);
-        using var source = await file.OpenReadAsync();
-        using var output = File.Create(destination);
-        await source.CopyToAsync(output);
+        await using var source = await file.OpenReadAsync();
+        await MediaStorageGuard.CopyBoundedAsync(source, destination, maxBytes, cancellationToken);
         return destination;
     }
+
+    /// <summary>
+    /// Removes orphaned files from <see cref="MediaDirectory"/> that are not referenced by any
+    /// entry in <paramref name="entries"/> (or <paramref name="additionalReferencedPaths"/>).
+    /// Referenced media and newly captured files within the grace period are never deleted.
+    /// </summary>
+    public static OrphanMediaCleanupResult CleanupOrphans(
+        IEnumerable<FieldRecordEntry> entries,
+        IEnumerable<string>? additionalReferencedPaths = null,
+        TimeSpan? minAge = null) =>
+        MediaStorageGuard.CleanupOrphans(MediaDirectory, entries, additionalReferencedPaths, minAge);
 }

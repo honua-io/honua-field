@@ -513,6 +513,46 @@ public class SyncCenterPullTests
             && e.Event.Details == "count=2");
     }
 
+    [Fact]
+    public async Task PullAsync_indexes_entries_by_id_and_batch_persists_conflicts()
+    {
+        var entries = Enumerable.Range(1, 2000)
+            .Select(i => SyncedEntry($"rec-{i}", i.ToString(), $"Local-{i}"))
+            .ToArray();
+        var pulled = Enumerable.Range(1, 500)
+            .Select(i => Server(i, $"Server-{i}"))
+            .ToArray();
+        var batchSizes = new List<int>();
+        var singleSaves = 0;
+
+        var vm = new SyncCenterViewModel(
+            entries,
+            (_, _) => Task.FromResult(FeatureSyncResult.Fail("unused")),
+            Puller(pulled),
+            Form(),
+            persist: _ =>
+            {
+                singleSaves++;
+                return Task.CompletedTask;
+            },
+            persistBatch: batch =>
+            {
+                batchSizes.Add(batch.Count);
+                return Task.CompletedTask;
+            });
+
+        var merge = await vm.PullAsync();
+
+        Assert.NotNull(merge);
+        Assert.Equal(500, merge!.Conflicts.Count);
+        Assert.Equal(500, vm.Conflicts.Count);
+        Assert.Equal(0, singleSaves);
+        Assert.Equal([500], batchSizes);
+        Assert.False(vm.HasUnsavedPullConflicts);
+        Assert.All(entries.Take(500), e => Assert.True(e.IsConflicted));
+        Assert.All(entries.Skip(500), e => Assert.False(e.IsConflicted));
+    }
+
     private sealed class ObservingAuditStore(List<string> events) : IAuditStore
     {
         private readonly InMemoryAuditStore _inner = new();

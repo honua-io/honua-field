@@ -220,6 +220,113 @@ public sealed class SqliteRecordStoreSchemaTests : IDisposable
         Assert.Equal(file, Assert.Single(persisted.Files));
     }
 
+    [Fact]
+    public async Task Secondary_indexes_are_created_on_fresh_and_upgraded_databases()
+    {
+        var connectionString = $"Data Source={_dbPath}";
+        var store = new SqliteRecordStore(connectionString);
+        await store.SaveAsync(Outbox("idx-seed"));
+
+        var expectedIndexes = new[]
+        {
+            "idx_collect_records_sync_state",
+            "idx_collect_records_form_id",
+            "idx_collect_records_created_utc",
+            "idx_collect_records_remote_id",
+        };
+
+        async Task<List<string>> ReadIndexesAsync()
+        {
+            await using var conn = new SqliteConnection(connectionString);
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'collect_records';";
+            var names = new List<string>();
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                names.Add(reader.GetString(0));
+            }
+
+            return names;
+        }
+
+        var initialIndexes = await ReadIndexesAsync();
+        foreach (var expected in expectedIndexes)
+        {
+            Assert.Contains(expected, initialIndexes);
+        }
+
+        // Simulate a legacy DB without indexes and verify schema init recreates them cleanly.
+        await using (var conn = new SqliteConnection(connectionString))
+        {
+            await conn.OpenAsync();
+            foreach (var indexName in expectedIndexes)
+            {
+                await using var drop = conn.CreateCommand();
+                drop.CommandText = $"DROP INDEX {indexName};";
+                await drop.ExecuteNonQueryAsync();
+            }
+        }
+
+        var upgraded = new SqliteRecordStore(connectionString);
+        Assert.Single(await upgraded.LoadAllAsync());
+        var recreated = await ReadIndexesAsync();
+        foreach (var expected in expectedIndexes)
+        {
+            Assert.Contains(expected, recreated);
+        }
+    }
+
+    [Fact]
+    public async Task SaveBatchAsync_persists_entries_and_next_attempt_utc_transactionally()
+    {
+        var connectionString = $"Data Source={_dbPath}";
+        var store = new SqliteRecordStore(connectionString);
+        var now = new DateTimeOffset(2026, 6, 15, 10, 0, 0, TimeSpan.Zero);
+
+        var e1 = Outbox("batch-1");
+        e1.MarkSynced("101", now);
+
+        var e2 = Outbox("batch-2");
+        e2.MarkFailed("HTTP 503", now);
+
+        var e3 = Outbox("batch-3");
+        e3.MarkSynced("103", now);
+
+        await store.SaveBatchAsync([e1, e2, e3]);
+
+        var reopened = new SqliteRecordStore(connectionString);
+        var loaded = (await reopened.LoadAllAsync()).ToDictionary(e => e.Record.RecordId);
+        Assert.Equal(3, loaded.Count);
+        Assert.Equal("101", loaded["batch-1"].RemoteId);
+        Assert.Equal(RecordSyncState.Failed, loaded["batch-2"].SyncState);
+        Assert.Equal(now + FieldRecordEntry.CalculateBackoffDelay(1), loaded["batch-2"].NextAttemptUtc);
+        Assert.Equal("103", loaded["batch-3"].RemoteId);
+
+        // Verify transactional rollback when one entry in a batch violates scope immutability.
+        var originalScope = new Honua.Field.Core.Enterprise.OrdinaryReplayScope(
+            new Honua.Field.Core.Sync.GeoServicesTarget("https://a.example/", "svc", 0), "user-a");
+        var scoped = new FieldRecordEntry(new FieldRecord { RecordId = "scoped", FormId = "tree-survey", Status = RecordStatus.Submitted })
+        {
+            OrdinaryReplayScope = originalScope,
+        };
+        scoped.MarkPending();
+        await store.SaveAsync(scoped);
+
+        var okNext = Outbox("batch-should-rollback");
+        var badScope = new FieldRecordEntry(new FieldRecord { RecordId = "scoped", FormId = "tree-survey", Status = RecordStatus.Submitted })
+        {
+            OrdinaryReplayScope = originalScope with { Principal = "user-b" },
+        };
+        badScope.MarkPending();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.SaveBatchAsync([okNext, badScope]));
+
+        var afterRollback = await reopened.LoadAllAsync();
+        Assert.DoesNotContain(afterRollback, e => e.Record.RecordId == "batch-should-rollback");
+    }
+
     private static FieldRecordEntry Outbox(string id)
     {
         var entry = new FieldRecordEntry(new FieldRecord

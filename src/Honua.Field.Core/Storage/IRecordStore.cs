@@ -21,6 +21,21 @@ public interface IRecordStore
     /// <param name="ct">Cancellation token.</param>
     Task SaveAsync(FieldRecordEntry entry, CancellationToken ct = default);
 
+    /// <summary>
+    /// Persists multiple entries, using a single write transaction when supported by
+    /// the backing store to avoid per-record fsync overhead during batch sync.
+    /// </summary>
+    /// <param name="entries">The entries to persist.</param>
+    /// <param name="ct">Cancellation token.</param>
+    async Task SaveBatchAsync(IReadOnlyList<FieldRecordEntry> entries, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        foreach (var entry in entries)
+        {
+            await SaveAsync(entry, ct).ConfigureAwait(false);
+        }
+    }
+
     /// <summary>Loads every stored entry, reconstructing its record and sync state.</summary>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>All persisted entries.</returns>

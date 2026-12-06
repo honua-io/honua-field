@@ -460,7 +460,7 @@ public sealed partial class GeoServicesFeatureSync
             return null;
         }
 
-        if (_nativeReplay?.MatchesContext() == false)
+        if (ActiveNativeReplay?.MatchesContext() == false)
         {
             return null;
         }
@@ -551,7 +551,7 @@ public sealed partial class GeoServicesFeatureSync
             if (beforeCommit is not null)
             {
                 var checkpoint = new NativePhotoCommit(session.SessionId, address, objectId, file.Length);
-                if (_nativeReplay is { } replay)
+                if (ActiveNativeReplay is { } replay)
                 {
                     replay.BeforeAttachmentCommit = () => beforeCommit(checkpoint);
                 }
@@ -571,7 +571,7 @@ public sealed partial class GeoServicesFeatureSync
         catch (HonuaGrpcException ex) when (!checkpointing)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (_nativeReplay?.WasBlocked == true)
+            if (ActiveNativeReplay?.WasBlocked == true)
             {
                 return FeatureSyncResult.Fail(ex.Message) with { ReplayBlocked = true, DefinitiveEditRejection = true };
             }
@@ -590,7 +590,7 @@ public sealed partial class GeoServicesFeatureSync
         }
         finally
         {
-            if (_nativeReplay is { } replay)
+            if (ActiveNativeReplay is { } replay)
             {
                 replay.BeforeAttachmentCommit = null;
             }

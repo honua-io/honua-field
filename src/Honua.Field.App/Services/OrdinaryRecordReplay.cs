@@ -15,7 +15,7 @@ public sealed class OrdinaryRecordReplay(
     AppSettings settings,
     IAuthSessionStore sessions,
     RecordBook book,
-    Func<OrdinaryReplayRequest, GeoServicesFeatureSync> syncFactory,
+    ScopedFeatureSyncPool syncPool,
     Func<Task<SqliteSelectiveSyncStore>> downloadStore)
 {
     private const string BlockedMessage = "Reconnect to the original layer and sign in with the original account.";
@@ -68,7 +68,8 @@ public sealed class OrdinaryRecordReplay(
         }
 
         var request = new OrdinaryReplayRequest(scope.Principal, scope.NativeOrigin, () => CanReplay(entry));
-        using var sync = syncFactory(request);
+        using var lease = syncPool.Acquire(request);
+        var sync = lease.Sync;
         try
         {
             var result = entry.Record.Status == RecordStatus.Deleted
@@ -139,7 +140,8 @@ public sealed class OrdinaryRecordReplay(
 
         try
         {
-            using var sync = syncFactory(request);
+            using var lease = syncPool.Acquire(request);
+            var sync = lease.Sync;
             IReadOnlyList<FeatureSyncResult> results = entries.Count == 1
                 ? [await sync.SubmitAsync(entries[0].Record, scope.Target, ct)]
                 : await sync.SubmitBatchAsync(entries.Select(entry => entry.Record).ToArray(), scope.Target, ct);
@@ -168,7 +170,8 @@ public sealed class OrdinaryRecordReplay(
         }
 
         var request = new OrdinaryReplayRequest(scope.Principal, scope.NativeOrigin, () => CanReplay(entry));
-        using var sync = syncFactory(request);
+        using var lease = syncPool.Acquire(request);
+        var sync = lease.Sync;
         return await OrdinaryPhotoReplay.ReplayAsync(entry, sync, scope.Target,
             CaptureFiles.MediaDirectory, book.SaveAsync, cancellationToken).ConfigureAwait(false);
     }
@@ -193,7 +196,8 @@ public sealed class OrdinaryRecordReplay(
         {
             var download = await OpenDownloadAsync(scope, ct);
             var request = new OrdinaryReplayRequest(scope.Principal, scope.NativeOrigin, () => MatchesPullScope(scope));
-            using var sync = syncFactory(request);
+            using var lease = syncPool.Acquire(request);
+            var sync = lease.Sync;
             var result = await download.PullAsync((offset, token) =>
                 FetchDownloadPageAsync(sync, scope, download.Selection, offset, 1000, token), ct);
             EnsurePullScope(scope);
@@ -212,7 +216,8 @@ public sealed class OrdinaryRecordReplay(
         if (!download.MatchesScope(scope))
             throw new InvalidOperationException(BlockedMessage);
         var request = new OrdinaryReplayRequest(scope.Principal, scope.NativeOrigin, () => MatchesPullScope(scope));
-        using var sync = syncFactory(request);
+        using var lease = syncPool.Acquire(request);
+        var sync = lease.Sync;
         return await download.FetchPageAsync(offset, (start, token) =>
             FetchDownloadPageAsync(sync, scope, download.Selection, start, pageSize, token), ct);
     }
@@ -229,7 +234,8 @@ public sealed class OrdinaryRecordReplay(
     public async Task<InboxPage> PullPageAsync(OrdinaryReplayScope scope, int offset, int pageSize, CancellationToken ct)
     {
         var request = new OrdinaryReplayRequest(scope.Principal, scope.NativeOrigin, () => MatchesPullScope(scope));
-        using var sync = syncFactory(request);
+        using var lease = syncPool.Acquire(request);
+        var sync = lease.Sync;
         var page = await sync.QueryPageAsync(scope.Target, offset, pageSize, "1=1", ct);
         return MatchesPullScope(scope) ? page : throw new InvalidOperationException(BlockedMessage);
     }

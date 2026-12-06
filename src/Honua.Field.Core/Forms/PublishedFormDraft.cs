@@ -34,10 +34,18 @@ public sealed record PublishedFormDraft(string FormId, string RecordId, string S
             throw new InvalidOperationException("This form session cannot be saved as an offline draft.");
         }
 
-        var state = new DraftEditorState(record.CreatedAtUtc, record.AssignedUserId, record.Location,
+        var state = new DraftEditorState(
+            record.CreatedAtUtc,
+            record.AssignedUserId,
+            record.Location,
             CaptureFields(session.Fields),
-            session.RepeatGroups.ToDictionary(group => group.SectionId,
-                group => group.Instances.Select(row => CaptureFields(row.Fields)).ToArray(), StringComparer.Ordinal));
+            Repeats: null,
+            RepeatRows: session.RepeatGroups.ToDictionary(
+                group => group.SectionId,
+                group => group.Instances
+                    .Select(row => new DraftRepeatRowState(row.RepeatRowId, CaptureFields(row.Fields)))
+                    .ToArray(),
+                StringComparer.Ordinal));
         return new(record.FormId, record.RecordId, server.AbsoluteUri, package.EnvelopeJson,
             JsonSerializer.Serialize(state, DraftEditorJson.Default.DraftEditorState));
     }
@@ -75,17 +83,69 @@ public sealed record PublishedFormDraft(string FormId, string RecordId, string S
         };
         var session = package.OpenRecord(record);
         RestoreFields(session, state.Fields, mediaDirectory);
-        foreach (var group in state.Repeats)
+
+        var restoredSections = new HashSet<string>(StringComparer.Ordinal);
+        if (state.RepeatRows is not null)
         {
-            var repeat = session.GetRepeat(group.Key);
-            foreach (var row in group.Value)
+            foreach (var group in state.RepeatRows)
             {
-                RestoreFields(repeat.AddRestoredInstance(), row, mediaDirectory);
+                var repeat = session.GetRepeat(group.Key);
+                for (var index = 0; index < group.Value.Length; index++)
+                {
+                    var row = group.Value[index];
+                    var rowId = RepeatRowIdentity.IsValid(row.RowId)
+                        ? row.RowId
+                        : ResolveLegacyRowId(RecordId, group.Key, index, row.Fields, repeat);
+                    RestoreFields(repeat.AddRestoredInstance(rowId), row.Fields, mediaDirectory);
+                }
+
+                restoredSections.Add(group.Key);
+            }
+        }
+
+        if (state.Repeats is not null)
+        {
+            foreach (var group in state.Repeats)
+            {
+                if (!restoredSections.Add(group.Key))
+                {
+                    continue;
+                }
+
+                var repeat = session.GetRepeat(group.Key);
+                for (var index = 0; index < group.Value.Length; index++)
+                {
+                    var rowFields = group.Value[index];
+                    var rowId = ResolveLegacyRowId(RecordId, group.Key, index, rowFields, repeat);
+                    RestoreFields(repeat.AddRestoredInstance(rowId), rowFields, mediaDirectory);
+                }
             }
         }
 
         session.Validate();
         return (package, session);
+    }
+
+    private static string ResolveLegacyRowId(
+        string recordId,
+        string sectionId,
+        int rowIndex,
+        DraftFieldState[] rowFields,
+        RepeatGroup repeat)
+    {
+        var embeddedIds = rowFields
+            .SelectMany(field => field.Media)
+            .Select(media => media.RepeatRowId)
+            .Where(RepeatRowIdentity.IsValid)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        if (embeddedIds.Length == 1 && repeat.FindInstance(embeddedIds[0]!) is null)
+        {
+            return embeddedIds[0]!;
+        }
+
+        return RepeatRowIdentity.CreateLegacyRowId(recordId, sectionId, rowIndex);
     }
 
     private static DraftFieldState[] CaptureFields(IReadOnlyList<FieldState> fields) =>
@@ -131,8 +191,14 @@ public sealed record PublishedFormDraft(string FormId, string RecordId, string S
     }
 }
 
-internal sealed record DraftEditorState(DateTimeOffset CreatedAtUtc, string? AssignedUserId, FieldGeoPoint? Location,
-    DraftFieldState[] Fields, Dictionary<string, DraftFieldState[][]> Repeats);
+internal sealed record DraftEditorState(
+    DateTimeOffset CreatedAtUtc,
+    string? AssignedUserId,
+    FieldGeoPoint? Location,
+    DraftFieldState[] Fields,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, DraftFieldState[][]>? Repeats = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, DraftRepeatRowState[]>? RepeatRows = null);
+internal sealed record DraftRepeatRowState(string RowId, DraftFieldState[] Fields);
 internal sealed record DraftFieldState(string FieldId, DraftValue Value, CapturedMediaAttachment[] Media);
 
 internal sealed record DraftValue(string Kind, JsonElement Data)

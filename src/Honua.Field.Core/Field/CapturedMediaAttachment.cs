@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json.Serialization;
 using Honua.Sdk.Field.Records;
 
 namespace Honua.Field.Core.Field;
@@ -18,6 +19,26 @@ public sealed record CapturedMediaAttachment
 
     /// <summary>SDK field that owns this attachment, when known.</summary>
     public string? FieldId { get; init; }
+
+    /// <summary>Repeatable section identifier when this attachment belongs to a repeat row.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RepeatFieldId { get; init; }
+
+    /// <summary>Stable durable repeat-row identifier when this attachment belongs to a repeat row.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RepeatRowId { get; init; }
+
+    /// <summary>
+    /// Repeat-row correlation key <c>(RepeatFieldId, RepeatRowId, FieldId)</c> when this
+    /// attachment belongs to a repeat row; <see langword="null"/> for top-level attachments.
+    /// </summary>
+    [JsonIgnore]
+    public RepeatRowEvidenceKey? RepeatEvidenceKey =>
+        !string.IsNullOrWhiteSpace(RepeatFieldId)
+        && !string.IsNullOrWhiteSpace(RepeatRowId)
+        && !string.IsNullOrWhiteSpace(FieldId)
+            ? new RepeatRowEvidenceKey(RepeatFieldId, RepeatRowId, FieldId)
+            : null;
 
     /// <summary>Local file-system path for the captured media.</summary>
     public required string LocalPath { get; init; }

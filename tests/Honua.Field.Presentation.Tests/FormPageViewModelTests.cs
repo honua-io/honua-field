@@ -172,6 +172,86 @@ public class FormPageViewModelTests
     }
 
     [Fact]
+    public void Repeat_group_reorder_delete_and_media_capture_preserve_stable_row_identities()
+    {
+        var form = new FormDefinition
+        {
+            FormId = "insp",
+            Name = "Inspection",
+            Sections =
+            [
+                new FormSection
+                {
+                    SectionId = "main",
+                    Label = "Main",
+                    Fields = [new FormField { FieldId = "title", Label = "Title", Type = FormFieldType.Text, Required = true }],
+                },
+                new FormSection
+                {
+                    SectionId = "defects",
+                    Label = "Defects",
+                    Repeatable = true,
+                    Fields =
+                    [
+                        new FormField { FieldId = "kind", Label = "Kind", Type = FormFieldType.Text, Required = true },
+                        new FormField { FieldId = "rowPhoto", Label = "Photo", Type = FormFieldType.Photo },
+                    ],
+                },
+            ],
+        };
+
+        var page = new FormPageViewModel(FormSession.CreateForNewRecord(form, "r-vm-1"));
+        var titleField = page.Fields.Single(f => f.FieldId == "title");
+        titleField.Value = "Substation";
+        Assert.Null(titleField.RepeatFieldId);
+        Assert.Null(titleField.RepeatRowId);
+
+        var group = page.RepeatGroups.Single();
+        group.AddCommand.Execute(null);
+        group.AddCommand.Execute(null);
+        group.AddCommand.Execute(null);
+        Assert.Equal(3, group.Instances.Count);
+
+        var rowA = group.Instances[0];
+        var rowB = group.Instances[1];
+        var rowC = group.Instances[2];
+        Assert.Equal("defects", rowA.SectionId);
+        Assert.True(Guid.TryParse(rowA.RepeatRowId, out _));
+        Assert.Equal(rowA.RepeatRowId, rowA.InstanceId);
+
+        var photoAField = rowA.Fields.Single(f => f.FieldId == "rowPhoto");
+        var photoCField = rowC.Fields.Single(f => f.FieldId == "rowPhoto");
+        var kindAField = rowA.Fields.Single(f => f.FieldId == "kind");
+        Assert.Equal("defects", photoAField.RepeatFieldId);
+        Assert.Equal(rowA.RepeatRowId, photoAField.RepeatRowId);
+
+        var attA = photoAField.CaptureMedia("/tmp/a.jpg", "image/jpeg");
+        var attNonMediaA = kindAField.CaptureMedia("/tmp/note-scan.png", "image/png");
+        var attC = photoCField.CaptureMedia("/tmp/c.jpg", "image/jpeg");
+
+        Assert.Equal(rowA.RepeatRowId, attA.RepeatRowId);
+        Assert.Equal(rowA.RepeatRowId, attNonMediaA.RepeatRowId);
+        Assert.Equal(rowC.RepeatRowId, attC.RepeatRowId);
+
+        var itemA = Assert.Single(photoAField.MediaItems);
+        Assert.Equal("defects", itemA.RepeatFieldId);
+        Assert.Equal(rowA.RepeatRowId, itemA.RepeatRowId);
+        Assert.Equal(new Honua.Field.Core.Field.RepeatRowEvidenceKey("defects", rowA.RepeatRowId, "rowPhoto"), itemA.RepeatEvidenceKey);
+
+        // Delete middle row B and move row C ahead of row A.
+        group.Remove(rowB.RepeatRowId);
+        Assert.Null(group.Find(rowB.RepeatRowId));
+        Assert.Same(rowC, group.Find(rowC.RepeatRowId));
+
+        Assert.False(group.Move(rowC.RepeatRowId, 1)); // already at index 1
+        Assert.True(group.Move(rowC.RepeatRowId, 0));
+
+        Assert.Equal([rowC.RepeatRowId, rowA.RepeatRowId], group.Instances.Select(i => i.RepeatRowId));
+        Assert.Equal(rowC.RepeatRowId, Assert.Single(group.Instances[0].Fields.Single(f => f.FieldId == "rowPhoto").MediaItems).RepeatRowId);
+        Assert.Equal(rowA.RepeatRowId, Assert.Single(group.Instances[1].Fields.Single(f => f.FieldId == "rowPhoto").MediaItems).RepeatRowId);
+    }
+
+    [Fact]
     public void Choice_SelectedChoice_maps_between_choice_object_and_stored_value()
     {
         var form = new FormDefinition

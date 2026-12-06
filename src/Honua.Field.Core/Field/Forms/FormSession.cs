@@ -444,6 +444,24 @@ public sealed class FormSession : ICaptureHost
     public RepeatInstance AddRepeatInstance(string sectionId) => GetRepeat(sectionId).AddInstance();
 
     /// <summary>
+    /// Resolves captured media attachments for a specific repeat row by its stable
+    /// <paramref name="repeatRowId"/>, optionally filtered to a single child field.
+    /// Returns an empty list if the row is no longer present.
+    /// </summary>
+    /// <param name="repeatFieldId">Repeatable section identifier.</param>
+    /// <param name="repeatRowId">Stable repeat-row identifier.</param>
+    /// <param name="childFieldId">Optional child field identifier to filter by.</param>
+    /// <returns>Matching captured media attachments in capture order.</returns>
+    public IReadOnlyList<CapturedMediaAttachment> GetRepeatMedia(
+        string repeatFieldId,
+        string repeatRowId,
+        string? childFieldId = null)
+    {
+        var row = GetRepeat(repeatFieldId).FindInstance(repeatRowId);
+        return row is null ? [] : row.GetMedia(childFieldId);
+    }
+
+    /// <summary>
     /// Re-applies calculated fields, recomputes visibility and validation across
     /// the scalar fields and every repeat row, persists repeat rows into the
     /// record, and returns the combined, visibility-filtered result. Repeat-row

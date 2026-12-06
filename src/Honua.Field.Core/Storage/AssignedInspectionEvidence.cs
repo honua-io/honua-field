@@ -14,7 +14,12 @@ using FieldSubmission = Honua.Field.Core.Forms.PublishedFormSubmission;
 
 namespace Honua.Field.Core.Storage;
 
-internal sealed record AssignedEvidenceFile(string FieldId, string FileName, string ContentType);
+internal sealed record AssignedEvidenceFile(
+    string FieldId,
+    string FileName,
+    string ContentType,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RepeatFieldId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RepeatRowId = null);
 
 [JsonSerializable(typeof(AssignedEvidenceFile))]
 internal partial class AssignedEvidenceJson : JsonSerializerContext;
@@ -88,7 +93,13 @@ public static class AssignedInspectionCapture
                 throw new FileNotFoundException("The captured photo is unavailable.");
             }
 
-            var item = new AssignedEvidenceFile(row.GetProperty("fieldId").GetString()!, file.FileName, file.ContentType);
+            var repeatFieldId = row.TryGetProperty("repeatFieldId", out var repeatField) && repeatField.ValueKind == JsonValueKind.String
+                ? repeatField.GetString()
+                : null;
+            var repeatRowId = row.TryGetProperty("repeatRowId", out var repeatRow) && repeatRow.ValueKind == JsonValueKind.String
+                ? repeatRow.GetString()
+                : null;
+            var item = new AssignedEvidenceFile(row.GetProperty("fieldId").GetString()!, file.FileName, file.ContentType, repeatFieldId, repeatRowId);
             attachments.Add(new(JsonSerializer.Serialize(item, AssignedEvidenceJson.Default.AssignedEvidenceFile)));
         }
 

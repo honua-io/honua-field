@@ -55,6 +55,15 @@ public sealed class MediaAttachmentItemViewModel
     /// <summary>Stable attachment identifier.</summary>
     public string AttachmentId => Attachment.AttachmentId;
 
+    /// <summary>Repeatable section identifier when this attachment belongs to a repeat row; otherwise <see langword="null"/>.</summary>
+    public string? RepeatFieldId => Attachment.RepeatFieldId;
+
+    /// <summary>Stable repeat-row identifier when this attachment belongs to a repeat row; otherwise <see langword="null"/>.</summary>
+    public string? RepeatRowId => Attachment.RepeatRowId;
+
+    /// <summary>Repeat-row correlation key when this attachment belongs to a repeat row; otherwise <see langword="null"/>.</summary>
+    public RepeatRowEvidenceKey? RepeatEvidenceKey => Attachment.RepeatEvidenceKey;
+
     /// <summary>Host-local path to the media file.</summary>
     public string LocalPath => Attachment.LocalPath;
 

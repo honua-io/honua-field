@@ -117,6 +117,7 @@ public sealed class MediaCaptureField
             attachment = annotationOverlay.ApplyTo(attachment);
         }
 
+        attachment = RepeatRowIdentity.StampForHost(_host, attachment);
         _host.AddMedia(attachment);
         return attachment;
     }
@@ -166,6 +167,7 @@ public sealed class MediaCaptureField
             };
         }
 
+        updated = RepeatRowIdentity.StampForHost(_host, updated);
         _host.ReplaceMedia(updated);
         return updated;
     }
@@ -185,7 +187,7 @@ public sealed class MediaCaptureField
 
         var existing = FindAttachment(attachmentId);
         var effective = Policy.CaptureLocation ? metadata : metadata.WithoutGeotag();
-        var updated = effective.ApplyTo(existing);
+        var updated = RepeatRowIdentity.StampForHost(_host, effective.ApplyTo(existing));
         _host.ReplaceMedia(updated);
         return updated;
     }

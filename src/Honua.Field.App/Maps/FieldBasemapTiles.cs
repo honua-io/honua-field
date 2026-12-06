@@ -133,17 +133,28 @@ public sealed class FieldBasemapTiles : IDisposable
     public Task<OfflineAreaDownload> PrefetchAreaAsync(
         OfflineAreaPlan plan,
         IProgress<int>? progress = null,
-        CancellationToken cancellationToken = default) =>
-        OfflineAreaDownload.RunAsync(plan, EnsureCachedAsync, progress, cancellationToken);
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        var protectedTiles = new HashSet<TileCoordinate>(plan.Tiles);
+        return OfflineAreaDownload.RunAsync(
+            plan,
+            (tile, ct) => EnsureCachedAsync(tile, protectedTiles, ct),
+            progress,
+            cancellationToken);
+    }
 
     /// <summary>Whether the active tile source allows explicit downloads.</summary>
     public bool SupportsOfflineDownloads { get; }
 
-    private async ValueTask<bool> EnsureCachedAsync(TileCoordinate tile, CancellationToken cancellationToken)
+    private async ValueTask<bool> EnsureCachedAsync(
+        TileCoordinate tile,
+        IReadOnlySet<TileCoordinate> protectedTiles,
+        CancellationToken cancellationToken)
     {
         try
         {
-            if (await _disk.TryReadAsync(tile, _acceptRaster, cancellationToken).ConfigureAwait(false))
+            if (await _disk.TryReadAsync(tile, _acceptRaster, protectedTiles, cancellationToken).ConfigureAwait(false))
             {
                 return true;
             }
@@ -170,7 +181,7 @@ public sealed class FieldBasemapTiles : IDisposable
 
                 var bytes = await DownloadAsync(_offlineHttp, tile.Zoom, tile.X, tile.Y, cancellationToken).ConfigureAwait(false);
                 return bytes is not null && _acceptRaster(bytes)
-                    && await _disk.TryWriteAsync(tile, bytes, cancellationToken).ConfigureAwait(false);
+                    && await _disk.TryWriteAsync(tile, bytes, protectedTiles, cancellationToken).ConfigureAwait(false);
             }
             finally
             {

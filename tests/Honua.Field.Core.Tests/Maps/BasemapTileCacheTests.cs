@@ -115,6 +115,46 @@ public sealed class BasemapTileCacheTests : IDisposable
     }
 
     [Fact]
+    public async Task Protected_offline_area_evicts_unrelated_tiles_and_reports_incomplete_when_plan_exceeds_budget()
+    {
+        var unrelated = new TileCoordinate(6, 0, 0);
+        var planTile1 = new TileCoordinate(6, 1, 0);
+        var planTile2 = new TileCoordinate(6, 1, 1);
+        var planTile3 = new TileCoordinate(6, 1, 2);
+        var payload40 = new byte[40];
+        Array.Fill(payload40, (byte)5);
+
+        // Budget holds 2 tiles (80 bytes).
+        using var cache = new BasemapTileCache(_root.FullName, OsmTileUrl.Template, maxBytes: 80, maxEntries: 10);
+        Assert.True(await cache.TryWriteAsync(unrelated, payload40));
+
+        var plan = new OfflineAreaPlan([planTile1, planTile2, planTile3], maxTiles: 10);
+        var protectedTiles = new HashSet<TileCoordinate>(plan.Tiles);
+
+        var download = await OfflineAreaDownload.RunAsync(
+            plan,
+            async (tile, ct) => await cache.TryWriteAsync(tile, payload40, protectedTiles, ct));
+
+        // Unrelated tile is evicted to make room, but the 3rd tile cannot evict earlier tiles of the
+        // same plan — so the download accurately reports incomplete (IsReady == false) rather than
+        // claiming ready while missing tiles.
+        Assert.False(download.IsReady);
+        Assert.Equal(2, download.Cached);
+        Assert.False(await cache.TryReadAsync(unrelated, _ => true));
+
+        var remainingInPlan = 0;
+        foreach (var tile in plan.Tiles)
+        {
+            if (await cache.TryReadAsync(tile, bytes => bytes.SequenceEqual(payload40)))
+            {
+                remainingInPlan++;
+            }
+        }
+
+        Assert.Equal(2, remainingInPlan);
+    }
+
+    [Fact]
     public async Task ReadBoundedResponseAsync_caps_content_length_and_streaming_responses()
     {
         using var withinLimit = new ByteArrayContent(new byte[64]);

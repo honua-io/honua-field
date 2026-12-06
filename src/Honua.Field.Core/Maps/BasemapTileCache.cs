@@ -116,8 +116,19 @@ public sealed class BasemapTileCache : IDisposable
     /// Checks encoded bytes with the caller's image decoder. A valid legacy file
     /// remains usable offline even if opening or writing the new database fails.
     /// </summary>
+    public Task<bool> TryReadAsync(
+        TileCoordinate tile, Func<byte[], bool> accept, CancellationToken cancellationToken = default) =>
+        TryReadAsync(tile, accept, protectedTiles: null, cancellationToken);
+
+    /// <summary>
+    /// Checks encoded bytes with the caller's image decoder while protecting
+    /// <paramref name="protectedTiles"/> if a valid legacy file is promoted into SQLite.
+    /// </summary>
     public async Task<bool> TryReadAsync(
-        TileCoordinate tile, Func<byte[], bool> accept, CancellationToken cancellationToken = default)
+        TileCoordinate tile,
+        Func<byte[], bool> accept,
+        IReadOnlySet<TileCoordinate>? protectedTiles,
+        CancellationToken cancellationToken = default)
     {
         if (Volatile.Read(ref _disposed) != 0)
         {
@@ -159,7 +170,7 @@ public sealed class BasemapTileCache : IDisposable
             return false;
         }
 
-        await TryWriteAsync(tile, legacy, cancellationToken).ConfigureAwait(false);
+        await TryWriteAsync(tile, legacy, protectedTiles, cancellationToken).ConfigureAwait(false);
         return true;
     }
 
@@ -167,8 +178,21 @@ public sealed class BasemapTileCache : IDisposable
     /// Commits an already validated image, enforces configured byte and entry bounds via
     /// LRU eviction, and reports whether it was persisted.
     /// </summary>
+    public Task<bool> TryWriteAsync(
+        TileCoordinate tile, byte[] bytes, CancellationToken cancellationToken = default) =>
+        TryWriteAsync(tile, bytes, protectedTiles: null, cancellationToken);
+
+    /// <summary>
+    /// Commits an already validated image while protecting <paramref name="protectedTiles"/>
+    /// (for example, tiles belonging to an active offline-area download) from eviction.
+    /// Returns <see langword="false"/> without writing or evicting protected tiles if the
+    /// tile cannot fit within the configured cache budget alongside the protected set.
+    /// </summary>
     public async Task<bool> TryWriteAsync(
-        TileCoordinate tile, byte[] bytes, CancellationToken cancellationToken = default)
+        TileCoordinate tile,
+        byte[] bytes,
+        IReadOnlySet<TileCoordinate>? protectedTiles,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(bytes);
         if (Volatile.Read(ref _disposed) != 0 || bytes.Length == 0 || bytes.Length > _maxBytes)
@@ -176,16 +200,44 @@ public sealed class BasemapTileCache : IDisposable
             return false;
         }
 
+        var acquired = false;
         try
         {
             var store = await GetStoreAsync(cancellationToken).ConfigureAwait(false);
+            await _maintenanceGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            acquired = true;
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return false;
+            }
+
+            if (protectedTiles is { Count: > 0 }
+                && !await CanFitWithProtectedTilesLockedAsync(tile, bytes.Length, protectedTiles, cancellationToken).ConfigureAwait(false))
+            {
+                return false;
+            }
+
             await store.WriteAsync(_sourceId, tile.Zoom, tile.X, tile.Y, bytes, cancellationToken).ConfigureAwait(false);
-            await RecordWriteAndEvictAsync(tile, bytes.Length, cancellationToken).ConfigureAwait(false);
+            await RecordWriteAndEvictLockedAsync(tile, bytes.Length, protectedTiles, cancellationToken).ConfigureAwait(false);
             return true;
         }
-        catch (Exception ex) when (IsStorageFailure(ex))
+        catch (Exception ex) when (IsStorageFailure(ex) || (ex is ObjectDisposedException && Volatile.Read(ref _disposed) != 0))
         {
             return false;
+        }
+        finally
+        {
+            if (acquired)
+            {
+                try
+                {
+                    _maintenanceGate.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Disposed concurrently during shutdown.
+                }
+            }
         }
     }
 
@@ -295,107 +347,145 @@ public sealed class BasemapTileCache : IDisposable
         }
     }
 
-    private async Task RecordWriteAndEvictAsync(TileCoordinate tile, int sizeBytes, CancellationToken cancellationToken)
+    private async Task<bool> CanFitWithProtectedTilesLockedAsync(
+        TileCoordinate tile,
+        int sizeBytes,
+        IReadOnlySet<TileCoordinate> protectedTiles,
+        CancellationToken cancellationToken)
     {
-        await _maintenanceGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var pragma = connection.CreateCommand();
+        pragma.CommandText = "PRAGMA busy_timeout=5000;";
+        await pragma.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+        long protectedCount = 1;
+        long protectedBytes = sizeBytes;
+
+        await using var select = connection.CreateCommand();
+        select.CommandText = "SELECT zoom, x, y, size_bytes FROM basemap_tile_usage WHERE source_id = $source;";
+        select.Parameters.AddWithValue("$source", _sourceId);
+        await using var reader = await select.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            await using var connection = new SqliteConnection(_connectionString);
-            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-            await using var pragma = connection.CreateCommand();
-            pragma.CommandText = "PRAGMA busy_timeout=5000;";
-            await pragma.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-
-            await using var transaction = connection.BeginTransaction(deferred: false);
-            await UpsertUsageAsync(connection, transaction, tile, sizeBytes, cancellationToken).ConfigureAwait(false);
-
-            long totalCount;
-            long totalBytes;
-            await using (var totals = connection.CreateCommand())
+            var existing = new TileCoordinate(reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2));
+            if (existing == tile || !protectedTiles.Contains(existing))
             {
-                totals.Transaction = transaction;
-                totals.CommandText = "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM basemap_tile_usage;";
-                await using var reader = await totals.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-                await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-                totalCount = reader.GetInt64(0);
-                totalBytes = reader.GetInt64(1);
+                continue;
             }
 
-            if (totalCount > _maxEntries || totalBytes > _maxBytes)
+            protectedCount++;
+            protectedBytes += reader.GetInt64(3);
+            if (protectedCount > _maxEntries || protectedBytes > _maxBytes)
             {
-                var victims = new List<(string SourceId, int Zoom, int X, int Y)>();
-                await using (var select = connection.CreateCommand())
-                {
-                    select.Transaction = transaction;
-                    select.CommandText = """
-                        SELECT source_id, zoom, x, y, size_bytes
-                        FROM basemap_tile_usage
-                        WHERE NOT (source_id = $source AND zoom = $zoom AND x = $x AND y = $y)
-                        ORDER BY last_access_seq ASC, source_id ASC, zoom ASC, x ASC, y ASC;
-                        """;
-                    select.Parameters.AddWithValue("$source", _sourceId);
-                    select.Parameters.AddWithValue("$zoom", tile.Zoom);
-                    select.Parameters.AddWithValue("$x", tile.X);
-                    select.Parameters.AddWithValue("$y", tile.Y);
-
-                    await using var reader = await select.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-                    while ((totalCount > _maxEntries || totalBytes > _maxBytes)
-                        && await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                    {
-                        victims.Add((reader.GetString(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3)));
-                        totalCount--;
-                        totalBytes -= reader.GetInt64(4);
-                    }
-                }
-
-                if (victims.Count > 0)
-                {
-                    await using var deleteTile = connection.CreateCommand();
-                    deleteTile.Transaction = transaction;
-                    deleteTile.CommandText = "DELETE FROM xyz_tiles WHERE source_id = $source AND zoom = $zoom AND x = $x AND y = $y;";
-                    var tileSource = deleteTile.Parameters.Add("$source", SqliteType.Text);
-                    var tileZoom = deleteTile.Parameters.Add("$zoom", SqliteType.Integer);
-                    var tileX = deleteTile.Parameters.Add("$x", SqliteType.Integer);
-                    var tileY = deleteTile.Parameters.Add("$y", SqliteType.Integer);
-
-                    await using var deleteUsage = connection.CreateCommand();
-                    deleteUsage.Transaction = transaction;
-                    deleteUsage.CommandText = "DELETE FROM basemap_tile_usage WHERE source_id = $source AND zoom = $zoom AND x = $x AND y = $y;";
-                    var usageSource = deleteUsage.Parameters.Add("$source", SqliteType.Text);
-                    var usageZoom = deleteUsage.Parameters.Add("$zoom", SqliteType.Integer);
-                    var usageX = deleteUsage.Parameters.Add("$x", SqliteType.Integer);
-                    var usageY = deleteUsage.Parameters.Add("$y", SqliteType.Integer);
-
-                    foreach (var victim in victims)
-                    {
-                        tileSource.Value = victim.SourceId;
-                        tileZoom.Value = victim.Zoom;
-                        tileX.Value = victim.X;
-                        tileY.Value = victim.Y;
-                        await deleteTile.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-
-                        usageSource.Value = victim.SourceId;
-                        usageZoom.Value = victim.Zoom;
-                        usageX.Value = victim.X;
-                        usageY.Value = victim.Y;
-                        await deleteUsage.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-                    }
-                }
-            }
-
-            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            try
-            {
-                _maintenanceGate.Release();
-            }
-            catch (ObjectDisposedException)
-            {
-                // Disposed concurrently during shutdown.
+                return false;
             }
         }
+
+        return protectedCount <= _maxEntries && protectedBytes <= _maxBytes;
+    }
+
+    private async Task RecordWriteAndEvictLockedAsync(
+        TileCoordinate tile,
+        int sizeBytes,
+        IReadOnlySet<TileCoordinate>? protectedTiles,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var pragma = connection.CreateCommand();
+        pragma.CommandText = "PRAGMA busy_timeout=5000;";
+        await pragma.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+        await using var transaction = connection.BeginTransaction(deferred: false);
+        await UpsertUsageAsync(connection, transaction, tile, sizeBytes, cancellationToken).ConfigureAwait(false);
+
+        long totalCount;
+        long totalBytes;
+        await using (var totals = connection.CreateCommand())
+        {
+            totals.Transaction = transaction;
+            totals.CommandText = "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM basemap_tile_usage;";
+            await using var reader = await totals.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+            totalCount = reader.GetInt64(0);
+            totalBytes = reader.GetInt64(1);
+        }
+
+        if (totalCount > _maxEntries || totalBytes > _maxBytes)
+        {
+            var victims = new List<(string SourceId, int Zoom, int X, int Y)>();
+            await using (var select = connection.CreateCommand())
+            {
+                select.Transaction = transaction;
+                select.CommandText = """
+                    SELECT source_id, zoom, x, y, size_bytes
+                    FROM basemap_tile_usage
+                    WHERE NOT (source_id = $source AND zoom = $zoom AND x = $x AND y = $y)
+                    ORDER BY last_access_seq ASC, source_id ASC, zoom ASC, x ASC, y ASC;
+                    """;
+                select.Parameters.AddWithValue("$source", _sourceId);
+                select.Parameters.AddWithValue("$zoom", tile.Zoom);
+                select.Parameters.AddWithValue("$x", tile.X);
+                select.Parameters.AddWithValue("$y", tile.Y);
+
+                await using var reader = await select.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                while ((totalCount > _maxEntries || totalBytes > _maxBytes)
+                    && await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    var candidateSource = reader.GetString(0);
+                    var candidateZoom = reader.GetInt32(1);
+                    var candidateX = reader.GetInt32(2);
+                    var candidateY = reader.GetInt32(3);
+                    if (protectedTiles is { Count: > 0 }
+                        && StringComparer.Ordinal.Equals(candidateSource, _sourceId)
+                        && protectedTiles.Contains(new TileCoordinate(candidateZoom, candidateX, candidateY)))
+                    {
+                        continue;
+                    }
+
+                    victims.Add((candidateSource, candidateZoom, candidateX, candidateY));
+                    totalCount--;
+                    totalBytes -= reader.GetInt64(4);
+                }
+            }
+
+            if (victims.Count > 0)
+            {
+                await using var deleteTile = connection.CreateCommand();
+                deleteTile.Transaction = transaction;
+                deleteTile.CommandText = "DELETE FROM xyz_tiles WHERE source_id = $source AND zoom = $zoom AND x = $x AND y = $y;";
+                var tileSource = deleteTile.Parameters.Add("$source", SqliteType.Text);
+                var tileZoom = deleteTile.Parameters.Add("$zoom", SqliteType.Integer);
+                var tileX = deleteTile.Parameters.Add("$x", SqliteType.Integer);
+                var tileY = deleteTile.Parameters.Add("$y", SqliteType.Integer);
+
+                await using var deleteUsage = connection.CreateCommand();
+                deleteUsage.Transaction = transaction;
+                deleteUsage.CommandText = "DELETE FROM basemap_tile_usage WHERE source_id = $source AND zoom = $zoom AND x = $x AND y = $y;";
+                var usageSource = deleteUsage.Parameters.Add("$source", SqliteType.Text);
+                var usageZoom = deleteUsage.Parameters.Add("$zoom", SqliteType.Integer);
+                var usageX = deleteUsage.Parameters.Add("$x", SqliteType.Integer);
+                var usageY = deleteUsage.Parameters.Add("$y", SqliteType.Integer);
+
+                foreach (var victim in victims)
+                {
+                    tileSource.Value = victim.SourceId;
+                    tileZoom.Value = victim.Zoom;
+                    tileX.Value = victim.X;
+                    tileY.Value = victim.Y;
+                    await deleteTile.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+                    usageSource.Value = victim.SourceId;
+                    usageZoom.Value = victim.Zoom;
+                    usageX.Value = victim.X;
+                    usageY.Value = victim.Y;
+                    await deleteUsage.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task UpsertUsageAsync(

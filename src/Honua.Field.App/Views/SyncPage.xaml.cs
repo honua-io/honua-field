@@ -140,6 +140,8 @@ public partial class SyncPage : ContentPage
             {
                 await vm.SyncAsync();
             }
+
+            await ReconcileHeldReplicaConflictsAsync();
         }
         catch (Exception ex)
         {
@@ -258,6 +260,27 @@ public partial class SyncPage : ContentPage
         catch (Exception)
         {
             ResultLabel.Text = "The encrypted replica workspace could not be opened.";
+        }
+    }
+
+    private async Task ReconcileHeldReplicaConflictsAsync()
+    {
+        if (_openReplica is null || !HasNetworkAccess() || _ordinaryReplay.CaptureReplicaScope() is not { } scope)
+        {
+            return;
+        }
+
+        try
+        {
+            var workspace = await _openReplica(scope);
+            if (_ordinaryReplay.MatchesReplicaScope(scope))
+            {
+                await workspace.ReconcileHeldConflictsAsync();
+            }
+        }
+        catch (Exception)
+        {
+            // Keep held edits and conflict IDs intact when receipt lookup fails offline or transiently.
         }
     }
 

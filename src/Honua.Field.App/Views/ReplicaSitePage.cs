@@ -203,6 +203,7 @@ internal sealed class ReplicaSitePage : ContentPage
         _save.IsEnabled = _name.IsEnabled && !string.IsNullOrWhiteSpace(_name.Text);
         _upload.IsEnabled = active && _edit?.State is ReplicaSiteState.Saved or ReplicaSiteState.Uploading
             && string.Equals(_name.Text, _edit.SiteName, StringComparison.Ordinal);
-        _refresh.IsVisible = active && _edit?.State is ReplicaSiteState.Applied or ReplicaSiteState.Removed;
+        _refresh.Text = _edit?.State == ReplicaSiteState.Held ? "Check conflict status" : "Check for site changes";
+        _refresh.IsVisible = active && _edit?.State is ReplicaSiteState.Applied or ReplicaSiteState.Removed or ReplicaSiteState.Held;
     }
 }

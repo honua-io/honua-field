@@ -23,6 +23,20 @@ public sealed record ReplicaSiteEdit(
 /// <summary>The selected site's attributes and acknowledged generation from the same replica response.</summary>
 public sealed record ReplicaSiteSnapshot(string ReplicaId, long Generation, string? SiteName, string ObjectIdField);
 
+/// <summary>Resolution status reported by the server for a worker's held conflict receipt.</summary>
+public enum ReplicaSiteConflictStatus { Pending, Resolved, Deferred }
+
+/// <summary>Owner-scoped server receipt confirming whether a held conflict has been resolved.</summary>
+public sealed record ReplicaSiteConflictReceipt(
+    string ConflictId,
+    string ReplicaId,
+    long ObjectId,
+    ReplicaSiteConflictStatus Status,
+    long? ResolvedServerGeneration = null);
+
+/// <summary>Summary of checking stored held-conflict sites during sync reconciliation.</summary>
+public sealed record ReplicaConflictReconciliationResult(int CheckedCount, int ReopenedCount, int StillHeldCount, int FailedCount);
+
 /// <summary>The server definitively rejected this payload before applying it.</summary>
 public sealed class ReplicaSiteRejectedException(string message, Exception? inner = null) : Exception(message, inner);
 
@@ -37,6 +51,7 @@ public interface IReplicaSiteTransport
 {
     Task<ReplicaSiteSnapshot> DownloadSiteAsync(long objectId, ReplicaSiteEdit? previous, CancellationToken ct);
     Task<string?> UploadSiteAsync(ReplicaSiteEdit edit, Func<DateTimeOffset, CancellationToken, Task> beforePost, CancellationToken ct);
+    Task<ReplicaSiteConflictReceipt> GetConflictReceiptAsync(ReplicaSiteEdit edit, CancellationToken ct);
 }
 
 /// <summary>Stores the replica, edit and retry identity in the encrypted Field database.</summary>
@@ -211,13 +226,96 @@ public sealed class ReplicaSiteWorkspace(
         return result;
     }
 
-    /// <summary>Downloads subsequent server changes to an applied or removed site.</summary>
+    /// <summary>Downloads subsequent server changes for an applied or removed site, or checks and reopens a resolved held conflict.</summary>
     public Task<ReplicaSiteEdit> RefreshSiteAsync(ReplicaSiteEdit edit, CancellationToken ct = default)
     {
         EnsureScope();
+        if (edit.State == ReplicaSiteState.Held)
+            return WithSiteLockAsync(edit.ObjectId, () => ReconcileHeldSiteAsync(edit.ObjectId, edit, ct), ct);
         if (edit.State is not (ReplicaSiteState.Applied or ReplicaSiteState.Removed))
-            throw new InvalidOperationException("Reopen the current applied or removed site before refreshing.");
+            throw new InvalidOperationException("Reopen the current applied, removed, or held site before refreshing.");
         return WithSiteLockAsync(edit.ObjectId, () => DownloadAsync(edit.ObjectId, edit, ct), ct);
+    }
+
+    /// <summary>Checks every held-conflict site in the current scope and reopens those whose exact conflict ID was resolved.</summary>
+    public async Task<ReplicaConflictReconciliationResult> ReconcileHeldConflictsAsync(CancellationToken ct = default)
+    {
+        EnsureScope();
+        var heldSites = await ReadHeldAsync(ct).ConfigureAwait(false);
+        int reopened = 0, stillHeld = 0, failed = 0;
+        foreach (var held in heldSites)
+        {
+            ct.ThrowIfCancellationRequested();
+            EnsureScope();
+            try
+            {
+                var updated = await RefreshSiteAsync(held, ct).ConfigureAwait(false);
+                if (updated.State == ReplicaSiteState.Held)
+                    stillHeld++;
+                else
+                    reopened++;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (InvalidOperationException) when (!matchesScope())
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                failed++;
+            }
+        }
+        return new(heldSites.Count, reopened, stillHeld, failed);
+    }
+
+    private async Task<ReplicaSiteEdit> ReconcileHeldSiteAsync(long objectId, ReplicaSiteEdit expected, CancellationToken ct)
+    {
+        var current = await ReadAsync(objectId, ct).ConfigureAwait(false);
+        EnsureScope();
+        if (current != expected || string.IsNullOrWhiteSpace(current.ConflictId))
+            throw new InvalidOperationException("Reopen the current held site before checking its conflict receipt.");
+
+        var receipt = await transport.GetConflictReceiptAsync(current, ct).ConfigureAwait(false);
+        EnsureScope();
+        if (!string.Equals(receipt.ConflictId, current.ConflictId, StringComparison.Ordinal) ||
+            !string.Equals(receipt.ReplicaId, current.ReplicaId, StringComparison.Ordinal) ||
+            receipt.ObjectId != current.ObjectId)
+        {
+            throw new InvalidOperationException("The server conflict receipt did not match this device's held conflict.");
+        }
+
+        if (receipt.Status != ReplicaSiteConflictStatus.Resolved)
+            return current;
+
+        var snapshot = await transport.DownloadSiteAsync(objectId, current, ct).ConfigureAwait(false);
+        EnsureScope();
+        if (receipt.ResolvedServerGeneration is { } resolvedGen && snapshot.Generation < resolvedGen)
+            throw new InvalidOperationException("The downloaded replica generation does not yet include the resolved conflict.");
+
+        return await WriteAsync(current, new(objectId, snapshot.ReplicaId, snapshot.Generation,
+            snapshot.SiteName is null ? ReplicaSiteState.Removed : ReplicaSiteState.Ready,
+            snapshot.SiteName, ObjectIdField: snapshot.ObjectIdField),
+            CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private async Task<List<ReplicaSiteEdit>> ReadHeldAsync(CancellationToken ct)
+    {
+        var results = new List<ReplicaSiteEdit>();
+        await using var conn = await OpenAsync(ct).ConfigureAwait(false);
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT edit FROM field_replica_site_edits WHERE scope = $scope ORDER BY object_id;";
+        cmd.Parameters.AddWithValue("$scope", scope.StorageKey());
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var item = JsonSerializer.Deserialize(reader.GetString(0), ReplicaSiteJson.Default.ReplicaSiteEdit);
+            if (item is { State: ReplicaSiteState.Held, ConflictId.Length: > 0 })
+                results.Add(item);
+        }
+        return results;
     }
 
     private void EnsureScope()

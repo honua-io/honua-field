@@ -182,10 +182,44 @@ public sealed class SdkReplicaSiteTransportTests
         return new SdkReplicaSiteTransport(OpenHttp, new(origin, "water", 9));
     }
 
+    [Fact]
+    public async Task GetConflictReceiptAsync_parses_owner_scoped_receipt_and_rejects_mismatched_payloads()
+    {
+        var connection = new WorkerHandler(41)
+        {
+            ConflictReceiptResponse = """{"conflictId":"held-receipt","replicaID":"r1","layerId":9,"objectId":41,"status":"resolved","resolved":true,"detectedAt":1700000000000,"resolvedAt":1700000005000,"resolvedServerGeneration":12}""",
+        };
+        var transport = CreateTransport(connection);
+        var held = new ReplicaSiteEdit(41, "r1", 6, ReplicaSiteState.Held, "Worker rejected name", "durable-upload", "held-receipt", ObjectIdField: "FID");
+
+        var receipt = await transport.GetConflictReceiptAsync(held, default);
+        Assert.Equal(new ReplicaSiteConflictReceipt("held-receipt", "r1", 41, ReplicaSiteConflictStatus.Resolved, 12), receipt);
+
+        connection.ConflictReceiptResponse = """{"conflictId":"other-conflict","replicaID":"r1","layerId":9,"objectId":41,"status":"resolved","resolved":true,"detectedAt":1700000000000}""";
+        await Assert.ThrowsAsync<ReplicaSyncException>(() => transport.GetConflictReceiptAsync(held, default));
+
+        connection.ConflictReceiptResponse = """{"conflictId":"held-receipt","replicaID":"r1","layerId":9,"objectId":41,"status":"pending","resolved":true,"detectedAt":1700000000000}""";
+        await Assert.ThrowsAsync<ReplicaSyncException>(() => transport.GetConflictReceiptAsync(held, default));
+    }
+
+    [Fact]
+    public async Task Refreshing_held_site_with_no_delta_fetches_authoritative_server_state_instead_of_keeping_withheld_edit()
+    {
+        var connection = new WorkerHandler(41, downloadResponse: """{"serverGen":9,"edits":[]}""");
+        var transport = CreateTransport(connection);
+        var held = new ReplicaSiteEdit(41, "r1", 6, ReplicaSiteState.Held, "Withheld local draft", "durable-upload", "held-receipt", ObjectIdField: "FID");
+
+        var snapshot = await transport.DownloadSiteAsync(41, held, default);
+        Assert.Equal("Water station", snapshot.SiteName);
+        Assert.Equal("r1", snapshot.ReplicaId);
+        Assert.Equal(6, snapshot.Generation);
+    }
+
     private sealed class WorkerHandler(long returnedId, long firstGeneration = 9, bool firstPageIncomplete = true,
         bool malformedSiteName = false, (HttpStatusCode Status, int Code)? uploadError = null, bool deleteSite = false,
         string? downloadResponse = null) : HttpMessageHandler
     {
+        public string? ConflictReceiptResponse { get; set; }
         public DateTimeOffset? ServerDate { get; set; } = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
         public TimeSpan? CacheAge { get; init; }
         private long _registeredGeneration = 6;
@@ -214,6 +248,13 @@ public sealed class SdkReplicaSiteTransportTests
                 Assert.Equal("r1", parameters["replicaID"]);
                 Unregistered = true;
                 json = "{}";
+            }
+            else if (uri.AbsolutePath.Contains("/replicas/r1/conflicts/", StringComparison.Ordinal))
+            {
+                Assert.Equal(HttpMethod.Get, request.Method);
+                Assert.True(request.Headers.CacheControl?.NoCache);
+                Assert.True(request.Headers.CacheControl?.NoStore);
+                json = ConflictReceiptResponse ?? """{"conflictId":"held-receipt","replicaID":"r1","layerId":9,"objectId":41,"status":"pending","resolved":false,"detectedAt":1700000000000}""";
             }
             else if (uri.AbsolutePath.EndsWith("/replicas/r1", StringComparison.Ordinal))
             {

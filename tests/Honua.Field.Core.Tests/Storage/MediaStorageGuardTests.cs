@@ -73,7 +73,6 @@ public sealed class MediaStorageGuardTests : IDisposable
         {
             FieldId = "photo",
             FileName = "record-media.jpg",
-            LocalPath = mediaFile,
             MediaType = FieldMediaType.Photo,
         });
         rec1.Values["signature"] = valueFile;

@@ -161,7 +161,6 @@ public static class MediaStorageGuard
 
             foreach (var media in entry.Record.Media)
             {
-                AddPath(media.LocalPath);
                 AddPath(media.FileName);
             }
 
@@ -180,11 +179,11 @@ public static class MediaStorageGuard
                 }
             }
 
-            if (entry.PublishedDraft is { } draft && !string.IsNullOrWhiteSpace(draft.StateJson))
+            if (entry.PublishedDraft is { } draft && !string.IsNullOrWhiteSpace(draft.EditorJson))
             {
                 try
                 {
-                    using var doc = JsonDocument.Parse(draft.StateJson);
+                    using var doc = JsonDocument.Parse(draft.EditorJson);
                     ScanJsonElement(doc.RootElement);
                 }
                 catch (JsonException)

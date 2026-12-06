@@ -197,7 +197,7 @@ public sealed class BasemapTileCache : IDisposable
             return;
         }
 
-        if (_store is IDisposable disposableStore)
+        if ((object?)_store is IDisposable disposableStore)
         {
             disposableStore.Dispose();
         }

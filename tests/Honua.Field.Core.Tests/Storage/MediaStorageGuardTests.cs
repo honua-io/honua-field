@@ -71,6 +71,7 @@ public sealed class MediaStorageGuardTests : IDisposable
         var rec1 = new FieldRecord { RecordId = "r1", FormId = "f1", Status = RecordStatus.Submitted };
         rec1.Media.Add(new FieldMediaAttachment
         {
+            AttachmentId = "att-1",
             FieldId = "photo",
             FileName = "record-media.jpg",
             MediaType = FieldMediaType.Photo,

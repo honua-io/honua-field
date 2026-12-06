@@ -305,7 +305,7 @@ public sealed class SqliteRecordStoreSchemaTests : IDisposable
         Assert.Equal("103", loaded["batch-3"].RemoteId);
 
         // Verify transactional rollback when one entry in a batch violates scope immutability.
-        var originalScope = new Honua.Field.Core.Enterprise.OrdinaryReplayScope(
+        var originalScope = new OrdinaryReplayScope(
             new Honua.Field.Core.Sync.GeoServicesTarget("https://a.example/", "svc", 0), "user-a");
         var scoped = new FieldRecordEntry(new FieldRecord { RecordId = "scoped", FormId = "tree-survey", Status = RecordStatus.Submitted })
         {

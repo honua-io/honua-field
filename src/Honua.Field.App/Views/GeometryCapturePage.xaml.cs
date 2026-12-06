@@ -226,12 +226,14 @@ public partial class GeometryCapturePage : ContentPage
         }
 
 #if HONUA_FIELD_MAPVIEW
+        // HonuaMapView raises CameraChanged/CameraIdle -> RefreshMapOverlay -> Canvas.Invalidate()
+        // once the viewport transform actually moves, avoiding a duplicate stale overlay redraw.
         PanMapView(dx, dy);
 #else
         var (cx, cy) = WebMercator.ToWorldPixel(_map.Center, _map.Zoom);
         _map.Center = WebMercator.FromWorldPixel(cx - dx, cy - dy, _map.Zoom);
-#endif
         Canvas.Invalidate();
+#endif
     }
 
     private void OnEnd(object? sender, TouchEventArgs e)

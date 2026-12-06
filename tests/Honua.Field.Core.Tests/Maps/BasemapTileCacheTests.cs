@@ -89,6 +89,67 @@ public sealed class BasemapTileCacheTests : IDisposable
     }
 
     [Fact]
+    public async Task Read_lru_promotion_persists_across_dispose_and_reopen_before_subsequent_eviction()
+    {
+        var t1 = new TileCoordinate(4, 2, 1);
+        var t2 = new TileCoordinate(4, 2, 2);
+        var t3 = new TileCoordinate(4, 2, 3);
+
+        using (var cache = new BasemapTileCache(_root.FullName, OsmTileUrl.Template, maxBytes: 1024, maxEntries: 2))
+        {
+            Assert.True(await cache.TryWriteAsync(t1, DownloadedImage));
+            Assert.True(await cache.TryWriteAsync(t2, DownloadedImage));
+
+            // Read t1 without any subsequent write; Dispose must flush the deferred LRU touch.
+            Assert.True(await cache.TryReadAsync(t1, IsImage));
+        }
+
+        using var reopened = new BasemapTileCache(_root.FullName, OsmTileUrl.Template, maxBytes: 1024, maxEntries: 2);
+        // Writing t3 on the reopened cache must evict t2 (not t1).
+        Assert.True(await reopened.TryWriteAsync(t3, DownloadedImage));
+
+        Assert.True(await reopened.TryReadAsync(t1, IsImage));
+        Assert.False(await reopened.TryReadAsync(t2, IsImage));
+        Assert.True(await reopened.TryReadAsync(t3, IsImage));
+    }
+
+    [Fact]
+    public async Task Concurrent_reads_do_not_fail_and_preserve_lru_ordering()
+    {
+        var tiles = Enumerable.Range(0, 12).Select(x => new TileCoordinate(7, x, 1)).ToArray();
+        using var cache = new BasemapTileCache(_root.FullName, OsmTileUrl.Template, maxBytes: 4096, maxEntries: 12);
+        foreach (var tile in tiles)
+        {
+            Assert.True(await cache.TryWriteAsync(tile, DownloadedImage));
+        }
+
+        // Hammer concurrent reads on tiles[0..10], leaving tiles[11] untouched, then read tiles[0] last.
+        var readTasks = tiles.Take(11)
+            .SelectMany(tile => Enumerable.Range(0, 4).Select(_ => cache.TryReadAsync(tile, IsImage)))
+            .ToArray();
+        var results = await Task.WhenAll(readTasks);
+        Assert.All(results, Assert.True);
+
+        // Touch tiles[11] and then re-touch tiles[1..11] so tiles[0] is strictly least recently used.
+        Assert.True(await cache.TryReadAsync(tiles[0], IsImage));
+        for (var i = 1; i < tiles.Length; i++)
+        {
+            Assert.True(await cache.TryReadAsync(tiles[i], IsImage));
+        }
+
+        var extra = new TileCoordinate(7, 99, 1);
+        Assert.True(await cache.TryWriteAsync(extra, DownloadedImage));
+
+        Assert.False(await cache.TryReadAsync(tiles[0], IsImage));
+        for (var i = 1; i < tiles.Length; i++)
+        {
+            Assert.True(await cache.TryReadAsync(tiles[i], IsImage));
+        }
+
+        Assert.True(await cache.TryReadAsync(extra, IsImage));
+    }
+
+    [Fact]
     public async Task Enforces_max_bytes_and_rejects_oversized_or_empty_tiles()
     {
         var tileA = new TileCoordinate(5, 0, 0);

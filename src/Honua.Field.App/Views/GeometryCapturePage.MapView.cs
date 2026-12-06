@@ -73,7 +73,7 @@ public partial class GeometryCapturePage
     private void RefreshMapOverlay()
     {
         _map.ProjectionReady = ViewportReady;
-        if (_map.ProjectionReady)
+        if (_map.ProjectionReady && !string.Equals(RendererStatus.Text, "HonuaMapView ready", StringComparison.Ordinal))
         {
             RendererStatus.Text = "HonuaMapView ready";
         }

@@ -21,30 +21,30 @@ public sealed class CompatibilityRasterTiles(FieldBasemapTiles tiles) : IDisposa
     private const int MaxCachedTiles = 256;
 
     private readonly LruImageCache _cache = new(MaxCachedTiles);
-    private readonly ConcurrentDictionary<string, byte> _inFlight = new();
+    private readonly ConcurrentDictionary<TileCoordinate, byte> _inFlight = new();
     private volatile bool _disposed;
 
     /// <summary>Raised on the thread pool when a requested tile finishes loading.</summary>
     public event EventHandler? TileLoaded;
 
     /// <summary>
-    /// Acquires a ref-counted lease on the decoded tile so concurrent LRU eviction
-    /// or memory trimming cannot dispose the native bitmap while the UI thread is
-    /// drawing it. Returns <see langword="null"/> and schedules a background load
-    /// that raises <see cref="TileLoaded"/> when the tile is not yet decoded. A
-    /// disk-cached tile is decoded without network access, so the map works
-    /// offline for any area previously viewed or prefetched.
+    /// Acquires a zero-allocation ref-counted lease on the decoded tile so concurrent LRU
+    /// eviction or memory trimming cannot dispose the native bitmap while the UI thread is
+    /// drawing it. Returns <see langword="false"/> and schedules a background load that
+    /// raises <see cref="TileLoaded"/> when the tile is not yet decoded. A disk-cached tile
+    /// is decoded without network access, so the map works offline for any area previously
+    /// viewed or prefetched.
     /// </summary>
-    internal TileLease? Acquire(int zoom, int x, int y)
+    internal bool TryAcquire(int zoom, int x, int y, out TileLease lease)
     {
-        var key = OsmTileUrl.CacheKey(zoom, x, y);
-        if (_cache.TryAcquire(key, out var lease))
+        var key = new TileCoordinate(zoom, x, y);
+        if (_cache.TryAcquire(key, out lease))
         {
-            return lease;
+            return true;
         }
 
-        ScheduleLoadIfNeeded(key, zoom, x, y);
-        return null;
+        ScheduleLoadIfNeeded(key);
+        return false;
     }
 
     /// <summary>Evicts all cached decoded bitmaps to relieve memory pressure.</summary>
@@ -58,21 +58,21 @@ public sealed class CompatibilityRasterTiles(FieldBasemapTiles tiles) : IDisposa
     /// <param name="maxEntries">Maximum number of decoded tiles to retain in memory.</param>
     public void Trim(int maxEntries) => _cache.Trim(Math.Max(0, maxEntries));
 
-    private void ScheduleLoadIfNeeded(string key, int zoom, int x, int y)
+    private void ScheduleLoadIfNeeded(TileCoordinate key)
     {
         if (!_disposed && _inFlight.TryAdd(key, 0))
         {
-            // Draw calls Get/Acquire on the UI thread. Disk access and bitmap decoding
+            // Draw calls TryAcquire on the UI thread. Disk access and bitmap decoding
             // must run off that thread even when the tile is already on disk.
-            _ = Task.Run(() => LoadAsync(key, zoom, x, y));
+            _ = Task.Run(() => LoadAsync(key));
         }
     }
 
-    private async Task LoadAsync(string key, int zoom, int x, int y)
+    private async Task LoadAsync(TileCoordinate key)
     {
         try
         {
-            if (await tiles.ReadVisibleTileAsync(new(zoom, x, y), bytes => TryDecodeInto(key, bytes), CancellationToken.None)
+            if (await tiles.ReadVisibleTileAsync(key, bytes => TryDecodeInto(key, bytes), CancellationToken.None)
                 .ConfigureAwait(false) is not null)
             {
                 TileLoaded?.Invoke(this, EventArgs.Empty);
@@ -89,7 +89,7 @@ public sealed class CompatibilityRasterTiles(FieldBasemapTiles tiles) : IDisposa
         }
     }
 
-    private bool TryDecodeInto(string key, byte[] bytes) =>
+    private bool TryDecodeInto(TileCoordinate key, byte[] bytes) =>
         Decode(bytes) is { } image && _cache.TrySet(key, image);
 
     internal static bool CanDecode(byte[] bytes)
@@ -126,26 +126,30 @@ public sealed class CompatibilityRasterTiles(FieldBasemapTiles tiles) : IDisposa
         _cache.Dispose();
     }
 
-    internal sealed class TileLease : IDisposable
+    internal ref struct TileLease
     {
         private CacheEntry? _entry;
 
         internal TileLease(CacheEntry entry) => _entry = entry;
 
-        public IImage Image => _entry?.Image ?? throw new ObjectDisposedException(nameof(TileLease));
+        public readonly IImage Image => _entry?.Image ?? throw new ObjectDisposedException(nameof(TileLease));
 
         public void Dispose()
         {
-            var entry = Interlocked.Exchange(ref _entry, null);
-            entry?.Release();
+            var entry = _entry;
+            if (entry is not null)
+            {
+                _entry = null;
+                entry.Release();
+            }
         }
     }
 
-    internal sealed class CacheEntry(string key, IImage image, Action<IImage> retire)
+    internal sealed class CacheEntry(TileCoordinate key, IImage image, Action<IImage> retire)
     {
         private int _refCount = 1; // 1 for cache ownership
 
-        public string Key { get; } = key;
+        public TileCoordinate Key { get; } = key;
 
         public IImage Image { get; } = image;
 
@@ -184,7 +188,7 @@ public sealed class CompatibilityRasterTiles(FieldBasemapTiles tiles) : IDisposa
     {
         private readonly int _capacity;
         private readonly object _sync = new();
-        private readonly Dictionary<string, LinkedListNode<CacheEntry>> _map;
+        private readonly Dictionary<TileCoordinate, LinkedListNode<CacheEntry>> _map;
         private readonly LinkedList<CacheEntry> _lru = new();
         private readonly ConcurrentQueue<IImage> _retired = new();
         private int _drainScheduled;
@@ -193,10 +197,10 @@ public sealed class CompatibilityRasterTiles(FieldBasemapTiles tiles) : IDisposa
         public LruImageCache(int capacity)
         {
             _capacity = Math.Max(1, capacity);
-            _map = new Dictionary<string, LinkedListNode<CacheEntry>>(_capacity);
+            _map = new Dictionary<TileCoordinate, LinkedListNode<CacheEntry>>(_capacity);
         }
 
-        public bool TryAcquire(string key, out TileLease lease)
+        public bool TryAcquire(TileCoordinate key, out TileLease lease)
         {
             lock (_sync)
             {
@@ -209,11 +213,11 @@ public sealed class CompatibilityRasterTiles(FieldBasemapTiles tiles) : IDisposa
                 }
             }
 
-            lease = null!;
+            lease = default;
             return false;
         }
 
-        public bool TrySet(string key, IImage image)
+        public bool TrySet(TileCoordinate key, IImage image)
         {
             CacheEntry? toRelease = null;
             lock (_sync)

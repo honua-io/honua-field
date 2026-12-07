@@ -1,0 +1,142 @@
+{
+  "schemaVersion": "1.0",
+  "trackingIssues": [
+    "honua-io/honua-field#276",
+    "honua-io/honua-field#170"
+  ],
+  "serviceName": "field_county",
+  "seedRevision": "98411a25f8a6726bdb5400922d8d5878559c6f4d",
+  "workflows": [
+    {
+      "id": "sign-inspection",
+      "title": "Sign inspection",
+      "layerIds": [69101],
+      "targetObjectId": 6910101,
+      "targetAssetCode": "COUNTY-SIGN-001",
+      "neighborObjectId": 6910102,
+      "neighborAssetCode": "COUNTY-SIGN-002",
+      "verifierModule": "../fixtures/seed-assigned-work.py",
+      "androidRunner": "../check-assigned-inspection.py",
+      "fixtureFlag": "--county-sign",
+      "workbookMode": "--assigned-work",
+      "installedDeviceStatus": "qualified",
+      "installedRunUrl": "https://github.com/honua-io/honua-field/actions/runs/46914885224",
+      "checks": [
+        "offline-capture-and-camera-photo",
+        "cold-restart-persistence",
+        "dropped-receipt-duplicate-replay",
+        "byte-identical-photo-readback",
+        "neighbor-unchanged"
+      ]
+    },
+    {
+      "id": "stormwater-screening",
+      "title": "Stormwater screening",
+      "layerIds": [69104, 69105],
+      "targetObjectId": 6910501,
+      "targetAssetCode": "COUNTY-OUTFALL-001",
+      "associatedObjectId": 6910401,
+      "associatedAssetCode": "COUNTY-BASIN-001",
+      "neighborObjectId": 6910502,
+      "neighborAssetCode": "COUNTY-OUTFALL-002",
+      "verifierModule": "stormwater.py",
+      "androidRunner": "../check-assigned-inspection.py",
+      "fixtureFlag": "--county-stormwater",
+      "workbookMode": "--county-stormwater",
+      "readbackSql": "read-stormwater-inspection.sql",
+      "installedDeviceStatus": "qualified",
+      "installedRunUrl": "https://github.com/honua-io/honua-field/actions/runs/46925032770",
+      "checks": [
+        "outfall-catch-basin-relation",
+        "offline-capture-and-camera-photo",
+        "cold-restart-persistence",
+        "dropped-receipt-duplicate-replay",
+        "neighbor-unchanged"
+      ]
+    },
+    {
+      "id": "tree-inventory",
+      "title": "Tree inventory",
+      "layerIds": [69102],
+      "targetObjectId": 6910201,
+      "targetAssetCode": "COUNTY-TREE-001",
+      "neighborObjectId": 6910202,
+      "neighborAssetCode": "COUNTY-TREE-002",
+      "verifierModule": "tree_inventory.py",
+      "androidRunner": "../check-county-tree.py",
+      "installedDeviceStatus": "qualified",
+      "installedRunUrl": "https://github.com/honua-io/honua-field/actions/runs/46927786983",
+      "checks": [
+        "offline-condition-and-wgs84-coordinate-update",
+        "cold-restart-persistence",
+        "server-unchanged-while-offline",
+        "reconnect-sync-and-public-readback",
+        "neighbor-unchanged"
+      ]
+    },
+    {
+      "id": "code-enforcement-reinspection",
+      "title": "Code enforcement re-inspection",
+      "layerIds": [69107],
+      "targetObjectId": 6910701,
+      "targetAssetCode": "COUNTY-PARCEL-001",
+      "neighborObjectId": 6910702,
+      "neighborAssetCode": "COUNTY-PARCEL-002",
+      "verifierModule": "parcel_reinspection.py",
+      "androidRunner": "../check-assigned-inspection.py",
+      "fixtureFlag": "--county-parcel",
+      "workbookMode": "--assigned-work",
+      "readbackSql": "read-parcel-inspections.sql",
+      "installedDeviceStatus": "qualified",
+      "installedRunUrl": "https://github.com/honua-io/honua-field/actions/runs/46922595640",
+      "checks": [
+        "prior-inspection-preserved",
+        "scheduled-reinspection-distinct-ids-and-dates",
+        "cold-restart-persistence",
+        "dropped-receipt-duplicate-replay",
+        "neighbor-unchanged"
+      ]
+    },
+    {
+      "id": "asset-condition-road",
+      "title": "Asset condition",
+      "layerIds": [69106],
+      "targetObjectId": 6910601,
+      "targetAssetCode": "COUNTY-ROAD-001",
+      "neighborObjectId": 6910602,
+      "neighborAssetCode": "COUNTY-ROAD-002",
+      "verifierModule": "road_inspection.py",
+      "androidRunner": "../check-assigned-inspection.py",
+      "fixtureFlag": "--county-road",
+      "workbookMode": "--assigned-work",
+      "installedDeviceStatus": "qualified",
+      "installedRunUrl": "https://github.com/honua-io/honua-field/actions/runs/46920258736",
+      "checks": [
+        "mapped-asset-condition-and-timestamp-writeback",
+        "offline-capture-and-camera-photo",
+        "cold-restart-persistence",
+        "dropped-receipt-duplicate-replay",
+        "neighbor-and-geometry-unchanged"
+      ]
+    },
+    {
+      "id": "resident-request-followup",
+      "title": "Resident request follow-up",
+      "layerIds": [69106],
+      "targetObjectId": 6910601,
+      "targetAssetCode": "COUNTY-ROAD-001",
+      "residentReportId": "COUNTY-311-001",
+      "verifierModule": "resident_request.py",
+      "boundaryRunner": "check-resident-boundary.mjs",
+      "installedDeviceStatus": "blocked_upstream_server_7333",
+      "upstreamDependency": "honua-io/honua-server#7333",
+      "checks": [
+        "resident-report-to-private-triage-task",
+        "assigned-crew-followup-completion",
+        "public-status-projection-allowlist",
+        "private-notes-and-evidence-omitted",
+        "anonymous-private-task-routes-401"
+      ]
+    }
+  ]
+}

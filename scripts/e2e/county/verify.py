@@ -1,4 +1,5 @@
 """Verify the county fixture through anonymous FeatureServer requests."""
+from datetime import datetime, timedelta
 import json
 import sys
 from pathlib import Path
@@ -7,6 +8,18 @@ from urllib.request import urlopen
 
 
 TYPES = {"Point": "esriGeometryPoint", "LineString": "esriGeometryPolyline", "Polygon": "esriGeometryPolygon"}
+EPOCH = datetime.fromisoformat("1970-01-01T00:00:00+00:00")
+
+
+def timestamp_ms(value):
+    if type(value) is int:
+        return value
+    if not isinstance(value, str):
+        raise ValueError(f"Unexpected timestamp value: {value!r}")
+    instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if instant.utcoffset() is None:
+        raise ValueError(f"Expected timezone on timestamp: {value!r}")
+    return (instant - EPOCH) // timedelta(milliseconds=1)
 
 
 def request(url, **query):
@@ -47,9 +60,15 @@ def check_features(layer, rows):
     for row in rows:
         fields = row["attributes"]
         asset = expected[fields["objectid"]]
-        for field in ("asset_code", "name", "condition"):
+        for field in ("asset_code", "name", "condition", "catch_basin"):
+            if field not in asset:
+                continue
             if fields.get(field) != asset[field]:
                 raise ValueError(f"{layer['name']}/{fields['objectid']}: unexpected {field}: {fields.get(field)!r}")
+        if "last_inspected" in asset:
+            actual_ts = fields.get("last_inspected")
+            if actual_ts is None or timestamp_ms(actual_ts) != timestamp_ms(asset["last_inspected"]):
+                raise ValueError(f"{layer['name']}/{fields['objectid']}: unexpected last_inspected: {actual_ts!r}")
         if not geometry_matches(asset["geometry"], row["geometry"]):
             raise ValueError(f"{layer['name']}/{fields['objectid']}: unexpected geometry {row['geometry']!r}")
 

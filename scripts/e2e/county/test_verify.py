@@ -38,6 +38,40 @@ class ReadbackTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "closed"):
             ring_key([a, b, c])
 
+    def test_optional_catch_basin_and_last_inspected_fields(self):
+        outfall = {
+            "objectid": 6910501, "asset_code": "COUNTY-OUTFALL-001", "name": "North channel outlet",
+            "condition": "good", "catch_basin": "COUNTY-BASIN-001",
+            "geometry": {"type": "Point", "coordinates": [-156.472, 20.892]},
+        }
+        layer = {"name": "Outfalls", "assets": [outfall]}
+        row = {
+            "attributes": {k: v for k, v in outfall.items() if k != "geometry"},
+            "geometry": {"x": -156.472, "y": 20.892},
+        }
+        check_features(layer, [row])
+        row["attributes"]["catch_basin"] = "COUNTY-BASIN-002"
+        with self.assertRaisesRegex(ValueError, "catch_basin"):
+            check_features(layer, [row])
+
+        road = {
+            "objectid": 6910601, "asset_code": "COUNTY-ROAD-001", "name": "Depot approach",
+            "condition": 2, "last_inspected": "2026-01-01T00:00:00Z",
+            "geometry": {"type": "LineString", "coordinates": [[-156.471, 20.89], [-156.47, 20.89]]},
+        }
+        road_layer = {"name": "Road segments", "assets": [road]}
+        road_row = {
+            "attributes": {
+                "objectid": 6910601, "asset_code": "COUNTY-ROAD-001", "name": "Depot approach",
+                "condition": 2, "last_inspected": 1767225600000,
+            },
+            "geometry": {"paths": [road["geometry"]["coordinates"]]},
+        }
+        check_features(road_layer, [road_row])
+        road_row["attributes"]["last_inspected"] = 1767225600001
+        with self.assertRaisesRegex(ValueError, "last_inspected"):
+            check_features(road_layer, [road_row])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,12 +1,16 @@
 import argparse
+import json
 from pathlib import Path
 from zipfile import ZipFile
 from xml.etree.ElementTree import Element, SubElement, tostring
 
 parser = argparse.ArgumentParser()
 parser.add_argument("output", type=Path)
-parser.add_argument("--assigned-work", action="store_true",
-                    help="Use a basic inspection survey for the assigned-work smoke fixture.")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--county-stormwater", action="store_true",
+                  help="Use the stormwater outfall + catch-basin screening survey for the county fixture.")
+mode.add_argument("--assigned-work", action="store_true",
+                  help="Use a basic inspection survey for the assigned-work smoke fixture.")
 args = parser.parse_args()
 sheets = {
     "survey": [
@@ -30,6 +34,19 @@ if args.assigned_work:
         ["image", "photo", "Inspection photo"],
     ]
     del sheets["choices"]
+
+if args.county_stormwater:
+    layers = json.loads((Path(__file__).resolve().parents[1] / "county/assets.json").read_text())
+    basins = next(layer["assets"] for layer in layers if layer["id"] == 69104)
+    sheets["survey"] = [
+        ["type", "name", "label", "required"],
+        ["text", "name", "Screening observation", "yes"],
+        ["select_one basins", "catch_basin", "Associated catch basin", "yes"],
+        ["image", "photo", "Screening photo", "yes"],
+    ]
+    sheets["choices"] = [["list_name", "name", "label"]] + [
+        ["basins", basin["asset_code"], basin["name"]] for basin in basins
+    ]
 
 spreadsheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 doc_rels = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"

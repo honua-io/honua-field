@@ -92,12 +92,12 @@ Each path is relative to `src/Honua.Field.Core`. Field adopts each receiving pro
 
 ## Security, auth, and retained platform adapters
 
-Alongside the 69-file Core ownership sweep (all migrations completed across `Honua.Sdk` 6.4.0 and `Honua.Mobile` 0.1.0-alpha.5), the following transport and platform boundaries are explicitly accounted for:
+Alongside the 69-file Core ownership sweep (all migrations completed across `Honua.Sdk` 7.0.0 and `Honua.Mobile` 0.1.0), the following transport and platform boundaries are explicitly accounted for:
 
 | File | Disposition |
 | --- | --- |
-| `Sync/CertificatePinning.cs` | Done (replaced by `Honua.Mobile.Sdk.Security.HonuaCertificatePinning` in `0.1.0-alpha.5`, including host-scoped `SocketsHttpHandler` SPKI pinning) |
+| `Sync/CertificatePinning.cs` | Done (replaced by `Honua.Mobile.Sdk.Security.HonuaCertificatePinning` in `0.1.0-alpha.5`, now on stable `0.1.0`, including host-scoped `SocketsHttpHandler` SPKI pinning) |
 | [Sync/EndpointSecurity.cs](../src/Honua.Field.Core/Sync/EndpointSecurity.cs) | Retained thin Field policy wrapper over `HonuaEndpointSecurity`: enforces Release-build rejection of `http://10.0.2.2` (upstream `HonuaEndpointSecurity` permits `10.0.2.2` whenever `allowDevelopmentLoopback` is enabled) and supplies `DeploymentBaseAddress` |
 | [Enterprise/AuthHeaderHandler.cs](../src/Honua.Field.Core/Enterprise/AuthHeaderHandler.cs) | Retained Field replay-identity and session handler (`OrdinaryReplayRequest`, `X-Honua-Local-Replay-Principal`, `VerifiedReplicaDeployment`, and `AuthSessionManager.EnsureValidAsync` for shared-device sign-out isolation); shares `HonuaAuthHttpMessageHandler.ApiKeyHeader` |
 | [Export/GeoPackageExporter.cs](../src/Honua.Field.Core/Export/GeoPackageExporter.cs) | Intentionally retained native SQLCipher GeoPackage exporter (pure-managed CSV/GeoJSON/KML/Excel/Shapefile exporters adopted via `Honua.Sdk.Field.Export` 6.4.0) |
-| [Enterprise/FieldServerActorProfile.cs](../src/Honua.Field.Core/Enterprise/FieldServerActorProfile.cs) | Intentionally retained adapter for server RBAC `Roles` until the next `Honua.Sdk` release ships `Roles` on the shared session actor contract |
+| `Enterprise/FieldServerActorProfile.cs` | Done (retired onto `Honua.Sdk.Field.Tasks.FieldActorSessionClient` and `HonuaAuthenticatedActorSession.Roles` in `Honua.Sdk` 7.0.0) |

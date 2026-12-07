@@ -4,6 +4,7 @@
 using System.Text.Json;
 using Honua.Field.Core.Enterprise;
 using Honua.Field.Core.Sync;
+using Honua.Sdk.Field.Tasks;
 
 namespace Honua.Field.Presentation.Auth;
 
@@ -69,7 +70,8 @@ public sealed class ServerCredentialVerifier
             return session;
         }
 
-        var profile = await FieldServerActorProfile.ResolveAsync(_http, session.AccessToken, cancellationToken)
+        var profile = await new FieldActorSessionClient(_http)
+            .ResolveAsync(session.AccessToken, cancellationToken)
             .ConfigureAwait(false);
         var roles = session.Roles;
         if (profile?.Roles is { Count: > 0 } profileRoles)

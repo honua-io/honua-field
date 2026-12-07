@@ -66,10 +66,12 @@ On-device actions are recorded in an append-only, **hash-chained** audit log
   envelope binding `AuditChainTipHash = previousHash`, and store the serialized
   manifest JSON in `AuditEntry.ProvenanceManifestJson` (`collect_audit.provenance_manifest_json`
   in SQLite).
-- When `ProvenanceManifestJson` is present, `AuditTrail.ComputeHash` hashes it
-  into `AuditEntry.Hash` alongside the event and `PreviousHash`. Legacy rows
-  where `ProvenanceManifestJson` is `null` keep the exact historical hash input,
-  and `SqliteAuditStore` upgrades existing databases in-place via an idempotent
+- When `ProvenanceManifestJson` is present, `AuditTrail.ComputeHash` domain-separates
+  the entry with an `HFA2 <sha256(provenanceManifestJson)> ` prefix ahead of the
+  canonical event fields so provenance JSON cannot be stripped or moved into
+  `details` without breaking `AuditEntry.Hash`. Legacy rows where
+  `ProvenanceManifestJson` is `null` keep the exact historical hash input, and
+  `SqliteAuditStore` upgrades existing databases in-place via an idempotent
   `ALTER TABLE ... ADD COLUMN provenance_manifest_json TEXT NULL`.
 - `AuditTrail.ExportJsonlAsync` includes the `"provenance"` field on anchored
   entries for off-device SIEM/auditor verification while leaving non-provenance

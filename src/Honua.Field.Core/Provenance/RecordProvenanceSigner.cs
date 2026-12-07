@@ -34,9 +34,10 @@ public static class RecordProvenanceSigner
         ArgumentNullException.ThrowIfNull(signingKey);
 
         var probe = capabilityProbe ?? SdkProvenanceCapabilityProbe.Default;
+        var fallbackUsed = false;
         if (policy is not null)
         {
-            policy.ValidateSigningKey(signingKey, probe);
+            fallbackUsed = policy.ValidateSigningKey(signingKey, probe).FallbackUsed;
         }
         else if (!probe.IsAlgorithmSupported(signingKey.Algorithm))
         {
@@ -45,7 +46,7 @@ public static class RecordProvenanceSigner
                 $"Provenance algorithm '{signingKey.Algorithm.ToWireId()}' is unavailable on this runtime.");
         }
 
-        return SignCore(record, context, signingKey, fallbackUsed: false);
+        return SignCore(record, context, signingKey, fallbackUsed);
     }
 
     /// <summary>

@@ -177,6 +177,10 @@ public sealed class AuditTrail : IAuditSink
     /// The canonical chain hash for an entry, including an optional serialized provenance manifest.
     /// When <paramref name="provenanceManifestJson"/> is <see langword="null"/> or empty, the hash
     /// is byte-for-byte identical to the legacy 3-argument scheme for full backwards compatibility.
+    /// When present, the entry is domain-separated with a non-digit <c>HFA2</c> prefix and the
+    /// fixed-width SHA-256 of <paramref name="provenanceManifestJson"/> before the canonical event
+    /// fields so provenance JSON cannot be moved into <see cref="AuditEvent.Details"/> without
+    /// breaking the hash chain.
     /// </summary>
     /// <param name="sequence">Entry sequence.</param>
     /// <param name="e">The event.</param>
@@ -202,7 +206,8 @@ public sealed class AuditTrail : IAuditSink
 
         if (!string.IsNullOrEmpty(provenanceManifestJson))
         {
-            canonical = string.Concat(canonical, "\nprovenance=", provenanceManifestJson);
+            var provenanceHash = ContentHash.Sha256Hex(Encoding.UTF8.GetBytes(provenanceManifestJson));
+            canonical = string.Concat("HFA2 ", provenanceHash, " ", canonical);
         }
 
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));

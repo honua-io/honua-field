@@ -152,24 +152,29 @@ public sealed record ProvenanceSigningPolicy
     /// <summary>Validates that an already-provisioned signing key satisfies this policy and runtime capabilities.</summary>
     /// <param name="signingKey">Signing key to validate.</param>
     /// <param name="capabilityProbe">Optional capability probe; defaults to <see cref="SdkProvenanceCapabilityProbe.Default"/>.</param>
-    public void ValidateSigningKey(ProvenanceSigningKey signingKey, IProvenanceCapabilityProbe? capabilityProbe = null)
+    /// <returns>The resolved algorithm metadata matching <paramref name="signingKey"/>.</returns>
+    public ProvenanceAlgorithmResolution ValidateSigningKey(
+        ProvenanceSigningKey signingKey,
+        IProvenanceCapabilityProbe? capabilityProbe = null)
     {
         ArgumentNullException.ThrowIfNull(signingKey);
 
-        if (RequirePostQuantum && !signingKey.Algorithm.IsPostQuantum())
+        if (!Enum.IsDefined(signingKey.Algorithm))
         {
             throw new ProvenanceAlgorithmUnavailableException(
                 signingKey.Algorithm,
-                $"Provenance policy requires post-quantum signing, but key algorithm '{signingKey.Algorithm.ToWireId()}' is classical.");
+                $"Provenance signature algorithm '{signingKey.Algorithm}' is not recognized.");
         }
 
-        var probe = capabilityProbe ?? SdkProvenanceCapabilityProbe.Default;
-        if (!probe.IsAlgorithmSupported(signingKey.Algorithm))
+        var resolution = ResolveAlgorithm(capabilityProbe);
+        if (signingKey.Algorithm != resolution.Algorithm)
         {
             throw new ProvenanceAlgorithmUnavailableException(
                 signingKey.Algorithm,
-                $"Provenance algorithm '{signingKey.Algorithm.ToWireId()}' is unavailable on this runtime.");
+                $"Provenance signing key algorithm '{signingKey.Algorithm.ToWireId()}' does not match policy-selected algorithm '{resolution.Algorithm.ToWireId()}'.");
         }
+
+        return resolution;
     }
 }
 

@@ -232,4 +232,44 @@ public sealed class RecordProvenanceViewModelTests
         Assert.True(trailVm.IsVerified);
         Assert.False(trailVm.IsBusy);
     }
+
+    [Fact]
+    public async Task VerifyCommand_exception_clears_prior_verified_state_and_fails_closed()
+    {
+        var key = SdkProvenanceCapabilityProbe.GenerateSigningKey(ProvenanceSignatureAlgorithm.CompositeEd25519MlDsa65);
+        var record = CreateRecord();
+        var envelope = RecordProvenanceSigner.SignCapture(record, CreateContext(), key);
+
+        var failingTrail = new AuditTrail(new ThrowingAuditStore());
+        var vm = new RecordProvenanceViewModel(record, failingTrail);
+
+        // First populate a Valid state.
+        vm.VerifyEnvelope(record, envelope);
+        Assert.True(vm.IsVerified);
+        Assert.Equal(ProvenanceVerificationBadge.Verified, vm.Badge);
+
+        // Trigger VerifyCommand against the throwing store -> must NOT leave a stale Verified badge!
+        vm.VerifyCommand.Execute(null);
+        await Task.Delay(50);
+
+        Assert.False(vm.IsVerified);
+        Assert.True(vm.IsTampered);
+        Assert.Equal(ProvenanceVerificationBadge.Tampered, vm.Badge);
+        Assert.Equal(RecordProvenanceStatus.Malformed, vm.Status);
+        Assert.Null(vm.Algorithm);
+        Assert.Contains("Verification failed:", vm.DetailSummary);
+        Assert.Contains("audit storage unavailable", vm.DetailSummary);
+    }
+
+    private sealed class ThrowingAuditStore : IAuditStore
+    {
+        public Task<long> HeadSequenceAsync(CancellationToken ct = default) => Task.FromResult(-1L);
+
+        public Task<string> HeadHashAsync(CancellationToken ct = default) => Task.FromResult(string.Empty);
+
+        public Task AppendAsync(AuditEntry entry, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task<IReadOnlyList<AuditEntry>> QueryAsync(AuditQuery? query = null, CancellationToken ct = default)
+            => throw new InvalidOperationException("audit storage unavailable");
+    }
 }

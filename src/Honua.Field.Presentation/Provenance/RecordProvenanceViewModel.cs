@@ -341,7 +341,11 @@ public sealed class RecordProvenanceViewModel : ObservableObject
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            DetailSummary = $"Verification failed: {ex.Message}";
+            Apply(new RecordProvenanceVerificationResult
+            {
+                Status = RecordProvenanceStatus.Malformed,
+                Reason = $"Verification failed: {ex.Message}",
+            });
         }
     }
 }

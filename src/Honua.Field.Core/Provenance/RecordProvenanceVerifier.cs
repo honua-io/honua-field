@@ -449,6 +449,15 @@ public static class RecordProvenanceVerifier
             return false;
         }
 
+        foreach (var digest in envelope.MediaDigests)
+        {
+            if (digest is null || string.IsNullOrWhiteSpace(digest.AttachmentId) || digest.Sha256 is null)
+            {
+                error = "Signed provenance envelope contains a malformed media digest entry.";
+                return false;
+            }
+        }
+
         try
         {
             publicKey = Convert.FromBase64String(envelope.SignerPublicKeyBase64);

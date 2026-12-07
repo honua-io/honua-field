@@ -784,4 +784,140 @@ public class RecordProvenanceTests
         var nonMatching = await trail.QueryAsync(new AuditQuery { RecordId = "other" });
         Assert.Empty(nonMatching);
     }
+
+    // --- Security regression tests --------------------------------------------
+
+    [Fact]
+    public async Task Moving_provenance_manifest_into_details_column_breaks_audit_hash_chain()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"audit-strip-{Guid.NewGuid():N}.db");
+        try
+        {
+            var key = SdkProvenanceCapabilityProbe.GenerateSigningKey(ProvenanceSignatureAlgorithm.CompositeEd25519MlDsa65);
+            var trail = new AuditTrail(new SqliteAuditStore(dbPath));
+            var record = CreateSampleRecord();
+
+            await trail.RecordAnchoredProvenanceAsync(record, CreateSampleContext(), key, AuditAction.RecordCreated);
+            Assert.True(await trail.VerifyAsync());
+
+            // Simulate a provenance-stripping collision attack: move provenance_manifest_json into details
+            // and clear provenance_manifest_json to NULL. Domain separation ("HFA2 <sha256> ...") MUST
+            // cause hash verification to fail instead of matching a legacy details-only hash.
+            await using (var conn = new SqliteConnection($"Data Source={dbPath}"))
+            {
+                await conn.OpenAsync();
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = """
+                    UPDATE collect_audit
+                    SET details = COALESCE(details, '') || char(10) || 'provenance=' || provenance_manifest_json,
+                        provenance_manifest_json = NULL
+                    WHERE sequence = 0;
+                    """;
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            Assert.False(await trail.VerifyAsync());
+            var result = await RecordProvenanceVerifier.VerifyWithAuditTrailAsync(record, trail);
+            Assert.Equal(RecordProvenanceStatus.AuditChainBroken, result.Status);
+            Assert.Equal(0, result.AuditChainBreakIndex);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath))
+            {
+                File.Delete(dbPath);
+            }
+        }
+    }
+
+    [Fact]
+    public void Tampered_json_with_null_or_incomplete_mediaDigests_fails_closed_as_malformed()
+    {
+        var key = SdkProvenanceCapabilityProbe.GenerateSigningKey(ProvenanceSignatureAlgorithm.CompositeEd25519MlDsa65);
+        var record = CreateSampleRecord();
+        var envelope = RecordProvenanceSigner.SignCapture(record, CreateSampleContext(), key);
+        var validJson = envelope.ToJson();
+
+        // Replace mediaDigests with [null], [{"attachmentId":null,"sha256":null}], and [{"attachmentId":"att-1","sha256":null}].
+        var payloads = new[]
+        {
+            ReplaceJsonProperty(validJson, "mediaDigests", "[null]"),
+            ReplaceJsonProperty(validJson, "mediaDigests", "[{\"attachmentId\":null,\"sha256\":null}]"),
+            ReplaceJsonProperty(validJson, "mediaDigests", "[{\"attachmentId\":\"att-1\",\"sha256\":null}]"),
+        };
+
+        var options = new RecordProvenanceVerificationOptions
+        {
+            MediaBytesByAttachmentId = new Dictionary<string, byte[]> { ["att-photo-1"] = PhotoBytes },
+        };
+
+        foreach (var tamperedJson in payloads)
+        {
+            Assert.True(SignedRecordProvenance.TryFromJson(tamperedJson, out var parsed));
+            var result = RecordProvenanceVerifier.VerifyEnvelope(record, parsed, options);
+            Assert.False(result.IsValid);
+            Assert.Equal(RecordProvenanceStatus.Malformed, result.Status);
+        }
+    }
+
+    [Fact]
+    public void ValidateSigningKey_enforces_exact_policy_algorithm_and_permits_explicit_fallback()
+    {
+        var record = CreateSampleRecord();
+        var hybridKey = SdkProvenanceCapabilityProbe.GenerateSigningKey(ProvenanceSignatureAlgorithm.CompositeEd25519MlDsa65);
+        var mlKey = SdkProvenanceCapabilityProbe.GenerateSigningKey(ProvenanceSignatureAlgorithm.MlDsa65);
+        var edKey = SdkProvenanceCapabilityProbe.GenerateSigningKey(ProvenanceSignatureAlgorithm.Ed25519);
+
+        // Pure ML-DSA-65 key rejected under HybridPostQuantumRequired.
+        var mlUnderHybrid = Assert.Throws<ProvenanceAlgorithmUnavailableException>(() =>
+            RecordProvenanceSigner.SignCapture(record, CreateSampleContext(), mlKey, ProvenanceSigningPolicy.HybridPostQuantumRequired));
+        Assert.Equal(ProvenanceSignatureAlgorithm.MlDsa65, mlUnderHybrid.RequestedAlgorithm);
+
+        // Composite hybrid key rejected under PureMlDsa65Required.
+        var hybridUnderPure = Assert.Throws<ProvenanceAlgorithmUnavailableException>(() =>
+            RecordProvenanceSigner.SignCapture(record, CreateSampleContext(), hybridKey, ProvenanceSigningPolicy.PureMlDsa65Required));
+        Assert.Equal(ProvenanceSignatureAlgorithm.CompositeEd25519MlDsa65, hybridUnderPure.RequestedAlgorithm);
+
+        // Classical Ed25519 key rejected under HybridWithClassicalFallback when hybrid IS supported.
+        Assert.Throws<ProvenanceAlgorithmUnavailableException>(() =>
+            RecordProvenanceSigner.SignCapture(record, CreateSampleContext(), edKey, ProvenanceSigningPolicy.HybridWithClassicalFallback));
+
+        // Classical Ed25519 key accepted under HybridWithClassicalFallback ONLY when ML-DSA is unavailable.
+        var classicalOnlyProbe = new FixedCapabilityProbe(ProvenanceSignatureAlgorithm.Ed25519);
+        var fallbackEnvelope = RecordProvenanceSigner.SignCapture(
+            record,
+            CreateSampleContext(),
+            edKey,
+            ProvenanceSigningPolicy.HybridWithClassicalFallback,
+            classicalOnlyProbe);
+        Assert.True(fallbackEnvelope.FallbackUsed);
+        Assert.Equal(ProvenanceSignatureAlgorithm.Ed25519, fallbackEnvelope.Algorithm);
+    }
+
+    private static string ReplaceJsonProperty(string json, string propertyName, string rawReplacementJson)
+    {
+        using var doc = JsonDocument.Parse(json);
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, propertyName, StringComparison.Ordinal))
+                {
+                    writer.WritePropertyName(prop.Name);
+                    writer.WriteRawValue(rawReplacementJson);
+                }
+                else
+                {
+                    prop.WriteTo(writer);
+                }
+            }
+
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(stream.ToArray());
+    }
 }

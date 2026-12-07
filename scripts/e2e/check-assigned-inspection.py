@@ -201,6 +201,24 @@ def public_readback(state, task, command, receipt, marker, captured):
             "Public task history did not contain exactly one completion for this command")
     require(command["answers"]["name"] == marker, "Offline form answer did not reach the completion")
     require(command["condition"] == 4, "Worker-selected asset condition differs")
+    county_evidence = {}
+    if "roadCode" in task:
+        road = runpy.run_path(str(HERE / "county/road_inspection.py"))
+        after = road["read_roads"](lambda route: json.loads(get(route, {})))
+        require(task["serviceId"] == stored["serviceId"], "Unexpected county assignment service")
+        road["check_writeback"](task["roadsBefore"], after, stored["assetId"], command["condition"], command["observedAt"])
+        county_evidence = {"roadsAfter": after, "observedAt": command["observedAt"]}
+    if "priorInspection" in task:
+        parcel = runpy.run_path(str(HERE / "county/parcel_reinspection.py"))
+        after = parcel["read_parcels"](lambda route: json.loads(get(route, {})))
+        require(after == task["parcelsBefore"], "Public parcel features changed")
+        observations = parcel["verify_histories"](lambda route: json.loads(get(route)), task, command, receipt["inspectionId"])
+        county_evidence = {"parcelsAfter": after, "parcelObservations": observations}
+    if "stormwaterBefore" in task:
+        storm = runpy.run_path(str(HERE / "county/stormwater.py"))
+        after = storm["read_assets"](lambda route: json.loads(get(route, {})))
+        county_evidence = {"stormwaterScreening": storm["verify_screening"](task, stored, command, after),
+                           "stormwaterAfter": after}
     if "signCode" in task:
         seed = runpy.run_path(str(HERE / "fixtures/seed-assigned-work.py"))
         actual = seed["county_signs"](lambda route, data, headers: json.loads(get(route, headers)))
@@ -209,7 +227,7 @@ def public_readback(state, task, command, receipt, marker, captured):
     [attachment] = command["attachments"]
     photo = get(route + "/attachments/" + str(UUID(attachment)))
     require(photo == captured and len(photo) > 0, "Public attachment differs from the captured photo")
-    return {**task, "commandId": command["commandId"], "inspectionId": str(UUID(receipt["inspectionId"])),
+    return {**task, **county_evidence, "commandId": command["commandId"], "inspectionId": str(UUID(receipt["inspectionId"])),
             "condition": command["condition"], "attachmentId": attachment, "photoSha256": hashlib.sha256(photo).hexdigest(),
             "photoBytes": len(photo), "inspectionName": marker, "firstOutcome": "accepted",
             "coldReplayOutcome": receipt["outcome"]}
@@ -219,7 +237,7 @@ def run(state, serial, task_file, photo_source, report, diagnostics_dir):
     task = json.loads(task_file.read_text())
     task_id = task["taskId"]
     task_key = UUID(task_id).hex
-    marker = "Inspection" + task_key[:12]
+    marker = ("Turbid discharge " if "stormwaterBefore" in task else "Inspection") + task_key[:12]
     device = runpy.run_path(str(HERE / "run-installed-android-upgrade.py"))["Android"]("adb", serial)
     require(device.shell("getprop", "ro.kernel.qemu").strip() == "1", "Disposable emulator required")
     require(PORT not in device.adb("reverse", "--list").decode().split(), "Fixture port already in use")
@@ -292,9 +310,12 @@ def run(state, serial, task_file, photo_source, report, diagnostics_dir):
         stage("capturing the form and photo offline")
         inspector()
         control(device, identifier="name", kind="EditText", tap=True)
-        device.shell("input", "text", marker)
+        device.shell("input", "text", marker.replace(" ", "%s"))
         control(device, identifier="name", kind="EditText", label=marker)
         device.shell("input", "keyevent", "KEYCODE_BACK")
+        if "basinLabel" in task:
+            control(device, identifier="catch_basin", tap=True, scroll=True)
+            control(device, label=task["basinLabel"], tap=True)
         before = files()
         control(device, label="Add photo", tap=True, scroll=True)
         if camera:

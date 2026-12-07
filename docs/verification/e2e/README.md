@@ -28,6 +28,40 @@ The [Field CI workflow](../../../.github/workflows/ci.yml) checks the app build
 and unit test coverage. The device workflows below verify the installed
 Android and iOS apps against Honua Server.
 
+## County asset and resident workflows (#276 / #170)
+
+The county evaluation dataset (`scripts/e2e/county/assets.json`, seed revision `98411a25`) publishes seven anonymous EPSG:4326 FeatureServer layers (`field_county`, layers `69101`–`69107`, 14 deterministic assets) paired with authenticated single-layer assignment targets (`scripts/e2e/fixtures/county-assigned-inspection.sql`), per-workflow verifiers, and headless Core/Presentation tests.
+
+### Workflow qualification matrix
+
+| Workflow | Target & neighbor assets | Verifier & runner | Headless PR gates | Installed Android qualification |
+| --- | --- | --- | --- | --- |
+| Sign inspection | `COUNTY-SIGN-001` (`6910101`), neighbor `COUNTY-SIGN-002` (`6910102`) | `fixtures/seed-assigned-work.py --county-sign`, `check-assigned-inspection.py` | `test_county_signs.py`, `CountyWorkflowsCoreTests`, `CountyWorkflowsPresentationTests` | Qualified ([run 46914885224](https://github.com/honua-io/honua-field/actions/runs/46914885224)) |
+| Stormwater screening | `COUNTY-OUTFALL-001` (`6910501`) + `COUNTY-BASIN-001` (`6910401`), neighbors `6910502` / `6910402` | `county/stormwater.py`, `read-stormwater-inspection.sql`, `check-assigned-inspection.py` | `test_stormwater.py`, `CountyWorkflowsCoreTests`, `CountyWorkflowsPresentationTests` | Qualified ([run 46925032770](https://github.com/honua-io/honua-field/actions/runs/46925032770)) |
+| Tree inventory | `COUNTY-TREE-001` (`6910201`), neighbor `COUNTY-TREE-002` (`6910202`) | `county/tree_inventory.py`, `check-county-tree.py` | `test_tree_inventory.py`, `CountyWorkflowsCoreTests`, `CountyWorkflowsPresentationTests` | Qualified ([run 46927786983](https://github.com/honua-io/honua-field/actions/runs/46927786983)) |
+| Code enforcement re-inspection | `COUNTY-PARCEL-001` (`6910701`), neighbor `COUNTY-PARCEL-002` (`6910702`) | `county/parcel_reinspection.py`, `read-parcel-inspections.sql`, `check-assigned-inspection.py` | `test_parcel_reinspection.py`, `CountyWorkflowsCoreTests`, `CountyWorkflowsPresentationTests` | Qualified ([run 46922595640](https://github.com/honua-io/honua-field/actions/runs/46922595640)) |
+| Asset condition (road segment) | `COUNTY-ROAD-001` (`6910601`), neighbor `COUNTY-ROAD-002` (`6910602`) | `county/road_inspection.py`, `check-assigned-inspection.py` | `test_road_inspection.py`, `CountyWorkflowsCoreTests`, `CountyWorkflowsPresentationTests` | Qualified ([run 46920258736](https://github.com/honua-io/honua-field/actions/runs/46920258736)) |
+| Resident request follow-up | `COUNTY-311-001` -> `COUNTY-ROAD-001` (`6910601`) | `county/resident_request.py`, `county/check-resident-boundary.mjs` | `test_resident_request.py`, `CountyWorkflowsCoreTests`, `CountyWorkflowsPresentationTests` | Pending persistent intake + public status projection ([honua-server#7333](https://github.com/honua-io/honua-server/issues/7333)) |
+
+### One-command county harness checks
+
+```bash
+# Offline fixture validation, all Python verifier tests, and six-workflow contract simulation
+python3 -m unittest discover -s scripts/e2e/county -v
+python3 scripts/e2e/county/run_scenarios.py --verify-fixtures --simulate --report /tmp/county-evidence.json
+
+# Headless Core + Presentation workflow tests (gated on every PR)
+MSBuildEnableWorkloadResolver=false dotnet test tests/Honua.Field.Core.Tests/Honua.Field.Core.Tests.csproj -c Release --filter FullyQualifiedName~CountyWorkflowsCoreTests
+MSBuildEnableWorkloadResolver=false dotnet test tests/Honua.Field.Presentation.Tests/Honua.Field.Presentation.Tests.csproj -c Release --filter FullyQualifiedName~CountyWorkflowsPresentationTests
+
+# Live disposable county FeatureServer stack + public readback
+scripts/e2e/up.sh --county
+python3 scripts/e2e/county/run_scenarios.py --verify-fixtures --simulate --base-url http://localhost:18080
+scripts/e2e/down.sh
+```
+
+See [scripts/e2e/county/README.md](../../../scripts/e2e/county/README.md) for per-workflow details and the resident request boundary check.
+
 ## Published XLSForm Android gate
 
 The [Published forms on Android workflow](../../../.github/workflows/published-android.yml) builds two signed Debug APKs, starts the pinned Honua Server revision with PostGIS and publishes the inspection workbook. Maestro drives the native Field screens on Android API 33 under a layer-scoped worker account.

@@ -408,7 +408,12 @@ public sealed class GeometryCaptureCoordinator
             return new GeometryCommitResult(true, ScopeInvalidated: false, PickedLocation: picked);
         }
 
-        var capture = new CapturedGeometry(ViewModel.GeometryType, [.. ViewModel.Vertices], center, zoom);
+        var capture = new CapturedGeometry(
+            ViewModel.GeometryType,
+            [.. ViewModel.Vertices],
+            center,
+            zoom,
+            ViewModel.LatestGnssMetadata);
         var geoJson = ViewModel.ToGeoJson();
         await saveAsync(currentScope, capture, cancellationToken);
         return currentScope == latestScopeProvider()
@@ -444,6 +449,7 @@ public sealed class GeometryCaptureCoordinator
             ViewModel.AddVertex(vertex);
         }
 
+        ViewModel.SetGnssMetadata(saved.GnssMetadata);
         return new GeometryReopenResult(true, ScopeChanged: false, Saved: saved);
     }
 

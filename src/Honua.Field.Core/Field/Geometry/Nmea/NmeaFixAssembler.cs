@@ -18,6 +18,9 @@ public sealed class NmeaFixAssembler
     private double? _latitude;
     private double? _longitude;
     private double? _altitude;
+    private double? _geoidSeparation;
+    private double? _differentialAge;
+    private string? _referenceStationId;
     private double? _gstHorizontalAccuracy;
     private double? _verticalAccuracy;
     private double? _hdop;
@@ -37,6 +40,9 @@ public sealed class NmeaFixAssembler
         Latitude = _latitude,
         Longitude = _longitude,
         AltitudeMeters = _altitude,
+        GeoidSeparationMeters = _geoidSeparation,
+        DifferentialAgeSeconds = _differentialAge,
+        ReferenceStationId = _referenceStationId,
         HorizontalAccuracyMeters = HorizontalAccuracy,
         HasGstHorizontalAccuracy = _gstHorizontalAccuracy.HasValue,
         VerticalAccuracyMeters = _verticalAccuracy,
@@ -110,7 +116,8 @@ public sealed class NmeaFixAssembler
     private void ClearMeasurement()
     {
         _quality = NmeaFixQuality.None;
-        _latitude = _longitude = _altitude = null;
+        _latitude = _longitude = _altitude = _geoidSeparation = _differentialAge = null;
+        _referenceStationId = null;
         _gstHorizontalAccuracy = _verticalAccuracy = _hdop = _speed = _course = null;
         _satellites = null;
     }
@@ -203,6 +210,12 @@ public sealed class NmeaFixAssembler
             _satellites = NmeaParser.ParseInt(f[7]);
             _hdop = ParseNonNegative(f[8]);
             _altitude = NmeaParser.ParseDouble(f[9]);
+            _geoidSeparation = f.Length > 11 && (f.Length <= 12 || string.IsNullOrEmpty(f[12])
+                || string.Equals(f[12], "M", StringComparison.OrdinalIgnoreCase))
+                ? NmeaParser.ParseDouble(f[11])
+                : null;
+            _differentialAge = f.Length > 13 ? ParseNonNegative(f[13]) : null;
+            _referenceStationId = f.Length > 14 && !string.IsNullOrWhiteSpace(f[14]) ? f[14].Trim() : null;
         }
 
         return true;

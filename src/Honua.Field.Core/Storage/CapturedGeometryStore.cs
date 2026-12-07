@@ -4,13 +4,19 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Field.Core.Field.Geometry;
+using Honua.Field.Core.Field.Geometry.Nmea;
 using Honua.Sdk.Field.Records;
 using Microsoft.Data.Sqlite;
 
 namespace Honua.Field.Core.Storage;
 
 /// <summary>The most recently saved capture for one deployment, layer, form and account.</summary>
-public sealed record CapturedGeometry(CapturedGeometryType Type, FieldGeoPoint[] Vertices, FieldGeoPoint Center, int Zoom);
+public sealed record CapturedGeometry(
+    CapturedGeometryType Type,
+    FieldGeoPoint[] Vertices,
+    FieldGeoPoint Center,
+    int Zoom,
+    GnssCaptureMetadata? GnssMetadata = null);
 
 public sealed record CaptureScope(string Deployment, string Service, int Layer, string Form, string Principal);
 
@@ -54,6 +60,8 @@ public sealed class CapturedGeometryStore : SqliteStoreBase
     }
 }
 
+[JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(CapturedGeometry))]
 [JsonSerializable(typeof(CaptureScope))]
+[JsonSerializable(typeof(GnssCaptureMetadata))]
 internal sealed partial class CaptureJson : JsonSerializerContext;

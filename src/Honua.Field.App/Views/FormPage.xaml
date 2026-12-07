@@ -203,6 +203,9 @@
                             Title="Select a condition" />
                 </VerticalStackLayout>
 
+                <Button Text="Scan NFC asset tag" AutomationId="FormScanNfc" Clicked="OnScanNfcTag"
+                        IsVisible="{Binding CanScanNfc, Source={RelativeSource AncestorType={x:Type views:FormPage}}}"
+                        IsEnabled="{Binding EditingEnabled}" HorizontalOptions="Fill" />
                 <Button Text="✨ AI fill from photo" Clicked="OnAiFill" IsEnabled="{Binding EditingEnabled}" HorizontalOptions="Fill" />
             </VerticalStackLayout>
         </ScrollView>

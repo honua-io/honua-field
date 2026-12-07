@@ -14,6 +14,9 @@ public sealed record AuditQuery(
     DateTimeOffset? SinceUtc = null,
     DateTimeOffset? UntilUtc = null)
 {
+    /// <summary>Restrict to one record identifier, or null for all.</summary>
+    public string? RecordId { get; init; }
+
     /// <summary>Whether an entry matches this filter.</summary>
     /// <param name="entry">Entry to test.</param>
     /// <returns><see langword="true"/> when it matches.</returns>
@@ -27,6 +30,11 @@ public sealed record AuditQuery(
         }
 
         if (Action is { } action && e.Action != action)
+        {
+            return false;
+        }
+
+        if (RecordId is not null && !string.Equals(e.RecordId, RecordId, StringComparison.Ordinal))
         {
             return false;
         }

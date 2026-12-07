@@ -13,6 +13,7 @@ using Honua.Field.Core.Storage;
 using Honua.Field.Core.Sync;
 using Honua.Field.Presentation.Forms;
 using Honua.Field.Presentation.Platform;
+using Honua.Field.Presentation.Sensors;
 using Honua.Sdk.Field.Records;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -32,10 +33,15 @@ public partial class FormPage : ContentPage
     private readonly RecordBook? _book;
     private readonly Func<bool>? _locationScopeIsCurrent;
     private readonly FormCaptureCoordinator _coordinator;
+    private readonly NfcTagScanViewModel _nfcScan;
     private CancellationTokenSource? _locationCaptureCts;
+    private CancellationTokenSource? _nfcScanCts;
 
     /// <summary>Published inspection forms support offline location selection.</summary>
     public bool CanPickLocationOnMap => _locationScopeIsCurrent is not null;
+
+    /// <summary>Whether the device exposes enabled NFC hardware for asset-tag prefill.</summary>
+    public bool CanScanNfc => _nfcScan.IsSupported;
 
     private Func<string, OrdinaryReplayScope?>? _captureChildScope;
 
@@ -46,7 +52,8 @@ public partial class FormPage : ContentPage
         IRelatedRecordStore? relatedStore = null,
         RecordBook? book = null,
         Func<bool>? locationScopeIsCurrent = null,
-        FormCaptureCoordinator? coordinator = null)
+        FormCaptureCoordinator? coordinator = null,
+        INfcTagReader? nfcTagReader = null)
     {
         ArgumentNullException.ThrowIfNull(httpClientFactory);
         _aiHttp = httpClientFactory.CreateClient(MauiProgram.AnthropicHttpClient);
@@ -58,6 +65,8 @@ public partial class FormPage : ContentPage
             new MauiFieldMediaCaptureService(),
             new MauiFieldFilePickerService(),
             timingMark: static stage => CaptureTiming.Mark(stage));
+        _nfcScan = new NfcTagScanViewModel(
+            nfcTagReader ?? IPlatformApplication.Current?.Services.GetService<INfcTagReader>() ?? UnsupportedNfcTagReader.Instance);
         InitializeComponent();
 #if IOS
         // Keep the floating Shell tab bar away from the editor actions. The
@@ -70,7 +79,25 @@ public partial class FormPage : ContentPage
     protected override void OnDisappearing()
     {
         CancelLocationCapture();
+        CancelNfcScan();
         base.OnDisappearing();
+    }
+
+    private void CancelNfcScan()
+    {
+        var cts = Interlocked.Exchange(ref _nfcScanCts, null);
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     private void CancelLocationCapture()
@@ -559,6 +586,35 @@ public partial class FormPage : ContentPage
         catch (Exception ex)
         {
             await DisplayAlert(field.Label, $"Could not remove attachment: {ex.Message}", "OK");
+        }
+    }
+
+    private async void OnScanNfcTag(object? sender, EventArgs e)
+    {
+        if (BindingContext is not FormPageViewModel vm)
+        {
+            return;
+        }
+
+        CancelNfcScan();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        _nfcScanCts = cts;
+        try
+        {
+            var outcome = await _nfcScan.ScanAsync(vm.Session, cancellationToken: cts.Token);
+            if (outcome.Succeeded)
+            {
+                vm.RefreshFields();
+            }
+
+            if (!outcome.Cancelled && !string.IsNullOrWhiteSpace(outcome.StatusMessage))
+            {
+                await DisplayAlert("NFC asset tag", outcome.StatusMessage, "OK");
+            }
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _nfcScanCts, null, cts);
         }
     }
 }

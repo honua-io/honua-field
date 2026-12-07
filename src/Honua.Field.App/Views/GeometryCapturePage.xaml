@@ -59,8 +59,29 @@
                     <Button Grid.Column="1" x:Name="DownloadSnapFeaturesButton" Text="Download snap features"
                             Clicked="OnDownloadSnapFeatures" />
                 </Grid>
-                <Button x:Name="ReceiverButton" AutomationId="GeometryReceiver" Text="Add receiver vertex"
-                        IsVisible="{OnPlatform Default=False, Android=True}" Clicked="OnReceiverCapture" />
+                <Grid x:Name="ReceiverActions" ColumnDefinitions="*,Auto" ColumnSpacing="4"
+                      IsVisible="{OnPlatform Default=False, Android=True}">
+                    <Button x:Name="ReceiverButton" AutomationId="GeometryReceiver" Text="Add receiver vertex"
+                            Clicked="OnReceiverCapture" />
+                    <Button Grid.Column="1" x:Name="ReceiverSettingsButton" AutomationId="GeometryReceiverSettings"
+                            Text="GNSS" Padding="10,0" SemanticProperties.Description="Configure GNSS receiver profile, antenna height, and geoid offset"
+                            Clicked="OnToggleReceiverSettings" />
+                </Grid>
+                <VerticalStackLayout x:Name="ReceiverSettingsPanel" AutomationId="GeometryReceiverSettingsPanel"
+                                     IsVisible="False" Spacing="4">
+                    <Picker x:Name="ReceiverProfilePicker" AutomationId="GeometryReceiverProfile"
+                            Title="Receiver profile" SelectedIndexChanged="OnReceiverProfileChanged" />
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
+                        <Entry x:Name="AntennaHeightEntry" AutomationId="GeometryAntennaHeight"
+                               Placeholder="Antenna height (m)" Keyboard="Numeric" Text="0"
+                               TextChanged="OnReceiverVerticalChanged" />
+                        <Entry Grid.Column="1" x:Name="GeoidOffsetEntry" AutomationId="GeometryGeoidOffset"
+                               Placeholder="Geoid offset (m, auto)" Keyboard="Numeric"
+                               TextChanged="OnReceiverVerticalChanged" />
+                    </Grid>
+                    <Label x:Name="ReceiverReadoutLabel" AutomationId="GeometryReceiverReadout"
+                           FontSize="12" IsVisible="False" />
+                </VerticalStackLayout>
             </VerticalStackLayout>
         </ScrollView>
     </Grid>

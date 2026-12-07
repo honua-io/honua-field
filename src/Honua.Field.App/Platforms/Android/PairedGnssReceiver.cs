@@ -58,4 +58,66 @@ internal sealed record PairedGnssReceiver(string Address, string Label)
             CloseSocket();
         }
     }, token);
+
+    internal static GnssReceiverEndpoint ToEndpoint(PairedGnssReceiver receiver)
+    {
+        var profile = GnssReceiverProfiles.MatchDeviceName(receiver.Label);
+        return new GnssReceiverEndpoint(
+            Id: receiver.Address,
+            DisplayName: receiver.Label,
+            Transport: GnssTransportCapabilities.BluetoothSpp,
+            Profile: profile,
+            BaudRate: profile.DefaultBaudRate);
+    }
+
+    internal static Task<IGnssReceiverSession> OpenSessionAsync(GnssReceiverEndpoint endpoint, CancellationToken token)
+        => Task.Run<IGnssReceiverSession>(() =>
+        {
+            var device = GetAdapter().GetRemoteDevice(endpoint.Id);
+            using var service = Java.Util.UUID.FromString("00001101-0000-1000-8000-00805f9b34fb");
+            var socket = device?.CreateRfcommSocketToServiceRecord(service)
+                ?? throw new IOException("Cannot open the receiver serial port.");
+
+            void CloseSocket()
+            {
+                try { socket.Close(); }
+                catch (Exception ex) when (ex is Java.IO.IOException or IOException) { }
+                try { socket.Dispose(); }
+                catch { }
+            }
+
+            using var cancel = token.Register(CloseSocket);
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                socket.Connect();
+                var stream = socket.InputStream ?? throw new IOException("Receiver has no input stream.");
+                return new StreamGnssReceiverSession(endpoint, stream, leaveOpen: false, onClose: CloseSocket);
+            }
+            catch
+            {
+                CloseSocket();
+                throw;
+            }
+        }, token);
+}
+
+internal sealed class BluetoothGnssReceiverTransport : IGnssReceiverTransport
+{
+    public GnssTransportCapabilities TransportKind => GnssTransportCapabilities.BluetoothSpp;
+
+    public Task<IReadOnlyList<GnssReceiverEndpoint>> DiscoverAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        IReadOnlyList<GnssReceiverEndpoint> endpoints = PairedGnssReceiver.List()
+            .Select(PairedGnssReceiver.ToEndpoint)
+            .ToArray();
+        return Task.FromResult(endpoints);
+    }
+
+    public Task<IGnssReceiverSession> OpenAsync(GnssReceiverEndpoint endpoint, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(endpoint);
+        return PairedGnssReceiver.OpenSessionAsync(endpoint, cancellationToken);
+    }
 }

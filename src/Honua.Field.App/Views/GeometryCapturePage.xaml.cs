@@ -98,6 +98,7 @@ public partial class GeometryCapturePage : ContentPage
 #endif
 
         TypePicker.SelectedIndex = 0;
+        InitializeReceiverControls();
         UpdateStatus();
     }
 
@@ -106,7 +107,8 @@ public partial class GeometryCapturePage : ContentPage
         _coordinator.ConfigureLocationPicker(previous, apply, scopeIsCurrent);
         Title = "Pick location";
         TypePicker.IsVisible = OfflineAreaButton.IsVisible = GpsButton.IsVisible = SavedGeometryActions.IsVisible = false;
-        ReceiverButton.IsVisible = false;
+        ReceiverActions.IsVisible = false;
+        ReceiverSettingsPanel.IsVisible = false;
         CancelLocationButton.IsVisible = true;
         DoneButton.Text = "Apply location";
 

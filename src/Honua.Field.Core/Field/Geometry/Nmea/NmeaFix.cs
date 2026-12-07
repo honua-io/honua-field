@@ -27,6 +27,26 @@ public sealed record NmeaFix
     public double? AltitudeMeters { get; init; }
 
     /// <summary>
+    /// Geoid separation (undulation <c>N</c> = height of geoid above WGS84 ellipsoid)
+    /// in metres from GGA field 11, when reported.
+    /// </summary>
+    public double? GeoidSeparationMeters { get; init; }
+
+    /// <summary>
+    /// Ellipsoidal altitude above WGS84 in metres (<c>AltitudeMeters + GeoidSeparationMeters</c>),
+    /// when both MSL altitude and geoid separation are present.
+    /// </summary>
+    public double? EllipsoidalAltitudeMeters => AltitudeMeters is { } msl && GeoidSeparationMeters is { } geoid
+        ? msl + geoid
+        : null;
+
+    /// <summary>Age of differential GPS / RTK corrections in seconds (GGA field 13), when reported.</summary>
+    public double? DifferentialAgeSeconds { get; init; }
+
+    /// <summary>Differential reference station identifier (GGA field 14), when reported.</summary>
+    public string? ReferenceStationId { get; init; }
+
+    /// <summary>
     /// Estimated horizontal accuracy in metres (1σ). Preferred source is the GST
     /// sentence's lat/lon standard deviations; when no GST has been seen it falls back
     /// to an HDOP-derived estimate (HDOP × <see cref="DefaultUereMeters"/>).
@@ -76,6 +96,9 @@ public sealed record NmeaFix
 
     /// <summary>Whether the fix is a centimetre-grade RTK fixed solution.</summary>
     public bool IsRtkFixed => Quality == NmeaFixQuality.RtkFixed;
+
+    /// <summary>High-level operator-facing RTK / fix classification.</summary>
+    public GnssFixClassification Classification => GnssFixClassifier.Classify(this);
 
     /// <summary>
     /// Whether the fix passes an accuracy gate: it has a position and, when a horizontal

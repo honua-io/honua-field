@@ -373,6 +373,11 @@ public static class MauiProgram
 		builder.Services.AddSingleton<IFieldLocationService, MauiFieldLocationService>();
 		builder.Services.AddSingleton<IFieldMediaCaptureService, MauiFieldMediaCaptureService>();
 		builder.Services.AddSingleton<IFieldFilePickerService, MauiFieldFilePickerService>();
+#if ANDROID
+		builder.Services.AddSingleton<INfcTagReader, Platforms.Android.AndroidNfcTagReader>();
+#else
+		builder.Services.AddSingleton<INfcTagReader>(UnsupportedNfcTagReader.Instance);
+#endif
 		builder.Services.AddSingleton(sp => new FormCaptureCoordinator(
 			sp.GetRequiredService<IFieldLocationService>(),
 			sp.GetRequiredService<IFieldMediaCaptureService>(),

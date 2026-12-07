@@ -4,6 +4,7 @@
 using System.Collections.ObjectModel;
 using System.Windows.Input;
 using Honua.Field.Core.Field.Geometry;
+using Honua.Field.Core.Field.Geometry.Nmea;
 using Honua.Field.Presentation.Mvvm;
 using Honua.Sdk.Field.Records;
 
@@ -87,6 +88,17 @@ public sealed class MapCaptureViewModel : ObservableObject
 
     /// <summary>Whether the captured geometry is ready to export.</summary>
     public bool IsComplete => _session.IsComplete;
+
+    /// <summary>GNSS provenance metadata stamped onto the captured geometry, when available.</summary>
+    public GnssCaptureMetadata? LatestGnssMetadata => _session.LatestGnssMetadata;
+
+    /// <summary>Attaches or clears GNSS capture provenance on the geometry session.</summary>
+    /// <param name="metadata">GNSS provenance metadata, or <see langword="null"/> to clear.</param>
+    public void SetGnssMetadata(GnssCaptureMetadata? metadata)
+    {
+        _session.SetGnssMetadata(metadata);
+        OnPropertyChanged(nameof(LatestGnssMetadata));
+    }
 
     /// <summary>The warning shown when the polygon cannot be exported.</summary>
     public string? TopologyWarning => _session.TopologyIssue switch
@@ -273,6 +285,7 @@ public sealed class MapCaptureViewModel : ObservableObject
     private void Clear()
     {
         _session.Clear();
+        OnPropertyChanged(nameof(LatestGnssMetadata));
         SyncVertices();
     }
 

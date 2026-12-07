@@ -3,6 +3,7 @@
 
 using System.Text;
 using System.Text.Json;
+using Honua.Field.Core.Field.Geometry.Nmea;
 using Honua.Sdk.Field.Records;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Operation.Valid;
@@ -50,6 +51,7 @@ public sealed class GeometryCaptureSession
     private readonly List<FieldGeoPoint> _vertices = [];
     private readonly Stack<(int Index, FieldGeoPoint? Previous)> _edits = new();
     private readonly List<SnapTarget> _snapTargets = [];
+    private GnssCaptureMetadata? _latestGnssMetadata;
 
     /// <summary>Creates a capture session for a geometry type.</summary>
     /// <param name="type">Kind of geometry to capture.</param>
@@ -84,6 +86,16 @@ public sealed class GeometryCaptureSession
 
     /// <summary>Whether the captured geometry is ready to export.</summary>
     public bool IsComplete => HasEnoughVertices && TopologyIssue is null;
+
+    /// <summary>
+    /// GNSS capture provenance (receiver profile, RTK fix quality, antenna height, geoid offset,
+    /// vertical datum) associated with the most recent external-receiver vertex, when present.
+    /// </summary>
+    public GnssCaptureMetadata? LatestGnssMetadata => _latestGnssMetadata;
+
+    /// <summary>Records GNSS provenance metadata for this geometry capture session.</summary>
+    /// <param name="metadata">Metadata to attach, or <see langword="null"/> to clear.</param>
+    public void SetGnssMetadata(GnssCaptureMetadata? metadata) => _latestGnssMetadata = metadata;
 
     /// <summary>The current polygon topology issue, if there are enough vertices to validate.</summary>
     public PolygonTopologyIssue? TopologyIssue =>
@@ -204,6 +216,7 @@ public sealed class GeometryCaptureSession
     {
         _vertices.Clear();
         _edits.Clear();
+        _latestGnssMetadata = null;
     }
 
     private PolygonTopologyIssue? ValidatePolygon()
@@ -326,11 +339,13 @@ public sealed class GeometryCaptureSession
             }
 
             record.Location = _vertices[0];
+            _latestGnssMetadata?.StampOnto(record);
             return;
         }
 
         record.Values[fieldId] = ToGeoJson();
         record.Location ??= _vertices[0];
+        _latestGnssMetadata?.StampOnto(record);
     }
 
     private static void WritePosition(Utf8JsonWriter writer, string property, FieldGeoPoint point)

@@ -181,6 +181,78 @@ public static class GnssElevationCalculator
             usedGgaGeoidSeparation: false);
     }
 
+    /// <summary>
+    /// Non-throwing variant of <see cref="CalculateFromFix"/> for live receiver telemetry:
+    /// still validates user-supplied <paramref name="configuration"/> strictly, but degrades
+    /// safely to <see langword="false"/> (<paramref name="result"/> = <see langword="null"/>)
+    /// when an untrusted or pre-lock receiver emits an out-of-range altitude or geoid separation.
+    /// </summary>
+    /// <param name="fix">Assembled NMEA fix.</param>
+    /// <param name="configuration">Optional vertical reduction settings; defaults to <see cref="GnssVerticalConfiguration.Default"/>.</param>
+    /// <param name="result">Reduced ground elevation when receiver telemetry is within physical bounds; otherwise <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> when a valid corrected elevation was computed.</returns>
+    public static bool TryCalculateFromFix(
+        NmeaFix fix,
+        GnssVerticalConfiguration? configuration,
+        out CorrectedElevationResult? result)
+    {
+        ArgumentNullException.ThrowIfNull(fix);
+        var config = (configuration ?? GnssVerticalConfiguration.Default).Validate();
+
+        if (fix.AltitudeMeters is not { } reportedAltitude || !double.IsFinite(reportedAltitude))
+        {
+            result = null;
+            return false;
+        }
+
+        double ellipsoidal;
+        double geoid;
+        bool usedGga;
+
+        if (fix.GeoidSeparationMeters is { } ggaGeoid)
+        {
+            if (!IsValidGeoidUndulation(ggaGeoid))
+            {
+                result = null;
+                return false;
+            }
+
+            ellipsoidal = reportedAltitude + ggaGeoid;
+            usedGga = config.GeoidUndulationOverrideMeters is null;
+            geoid = config.GeoidUndulationOverrideMeters ?? ggaGeoid;
+        }
+        else
+        {
+            ellipsoidal = reportedAltitude;
+            geoid = config.GeoidUndulationOverrideMeters ?? 0.0;
+            usedGga = false;
+        }
+
+        if (!IsValidEllipsoidalElevation(ellipsoidal))
+        {
+            result = null;
+            return false;
+        }
+
+        result = ComputeOrthometric(
+            ellipsoidal,
+            geoid,
+            config.AntennaHeightMeters,
+            config.VerticalDatum,
+            usedGga);
+        return true;
+    }
+
+    internal static bool IsValidGeoidUndulation(double geoidUndulationMeters)
+        => double.IsFinite(geoidUndulationMeters)
+            && geoidUndulationMeters >= GnssVerticalConfiguration.MinGeoidUndulationMeters
+            && geoidUndulationMeters <= GnssVerticalConfiguration.MaxGeoidUndulationMeters;
+
+    internal static bool IsValidEllipsoidalElevation(double ellipsoidalElevationMeters)
+        => double.IsFinite(ellipsoidalElevationMeters)
+            && ellipsoidalElevationMeters >= GnssVerticalConfiguration.MinEllipsoidalElevationMeters
+            && ellipsoidalElevationMeters <= GnssVerticalConfiguration.MaxEllipsoidalElevationMeters;
+
     internal static void ValidateAntennaHeight(double antennaHeightMeters)
     {
         if (!double.IsFinite(antennaHeightMeters)

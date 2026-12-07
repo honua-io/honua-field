@@ -580,7 +580,8 @@ public sealed class GnssReceiverViewModel : ObservableObject
     {
         if (LatestFix is { } fix && TryBuildVerticalConfiguration() is { } config)
         {
-            LatestCorrectedElevation = GnssElevationCalculator.CalculateFromFix(fix, config);
+            GnssElevationCalculator.TryCalculateFromFix(fix, config, out var corrected);
+            LatestCorrectedElevation = corrected;
             var effectiveTransport = transport != GnssTransportCapabilities.None
                 ? transport
                 : SelectedEndpoint?.Transport ?? GnssTransportCapabilities.None;

@@ -277,6 +277,41 @@ public sealed class GnssReceiverProfileAndElevationTests
             new GnssVerticalConfiguration { VerticalDatum = "" }.Validate());
     }
 
+    [Theory]
+    [InlineData("-9999.0", "46.9")]
+    [InlineData("99999.0", "46.9")]
+    [InlineData("545.4", "500.0")]
+    [InlineData("545.4", "-500.0")]
+    public void Out_of_range_receiver_altitude_or_geoid_degrades_safely_without_throwing(
+        string altitude,
+        string geoid)
+    {
+        var asm = new NmeaFixAssembler();
+        asm.Process(Nmea($"GNGGA,140730.00,4807.0380,N,01131.0000,E,4,14,0.6,{altitude},M,{geoid},M,1.0,0000"));
+        var fix = asm.Current;
+
+        Assert.False(GnssElevationCalculator.TryCalculateFromFix(fix, GnssVerticalConfiguration.Default, out var reduced));
+        Assert.Null(reduced);
+
+        var metadata = GnssCaptureMetadata.FromFix(
+            fix,
+            GnssReceiverProfiles.EmlidReach,
+            new GnssVerticalConfiguration { AntennaHeightMeters = 2.0 });
+
+        Assert.Null(metadata.OrthometricElevationMeters);
+        Assert.Null(metadata.EllipsoidalElevationMeters);
+        Assert.Null(metadata.GeoidUndulationMeters);
+        Assert.False(metadata.UsedGgaGeoidSeparation);
+        Assert.Equal(GnssFixClassification.RtkFixed, metadata.FixClassification);
+
+        // User vertical configuration validation remains strict.
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            GnssElevationCalculator.TryCalculateFromFix(
+                fix,
+                new GnssVerticalConfiguration { AntennaHeightMeters = -1.0 },
+                out _));
+    }
+
     // ---- Provenance metadata stamping & storage round-trip -----------------
 
     [Fact]

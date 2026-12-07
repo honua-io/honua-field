@@ -99,7 +99,7 @@ public sealed record GnssCaptureMetadata
         ArgumentNullException.ThrowIfNull(profile);
 
         var config = (verticalConfiguration ?? GnssVerticalConfiguration.Default).Validate();
-        var elevation = GnssElevationCalculator.CalculateFromFix(fix, config);
+        GnssElevationCalculator.TryCalculateFromFix(fix, config, out var elevation);
 
         return new GnssCaptureMetadata
         {
@@ -117,8 +117,8 @@ public sealed record GnssCaptureMetadata
             DifferentialAgeSeconds = fix.DifferentialAgeSeconds,
             ReferenceStationId = fix.ReferenceStationId,
             AntennaHeightMeters = config.AntennaHeightMeters,
-            GeoidUndulationMeters = elevation?.GeoidUndulationMeters ?? config.GeoidUndulationOverrideMeters ?? fix.GeoidSeparationMeters,
-            EllipsoidalElevationMeters = elevation?.EllipsoidalElevationMeters ?? fix.EllipsoidalAltitudeMeters,
+            GeoidUndulationMeters = elevation?.GeoidUndulationMeters ?? config.GeoidUndulationOverrideMeters,
+            EllipsoidalElevationMeters = elevation?.EllipsoidalElevationMeters,
             OrthometricElevationMeters = elevation?.OrthometricElevationMeters,
             UsedGgaGeoidSeparation = elevation?.UsedGgaGeoidSeparation ?? false,
             VerticalDatum = elevation?.VerticalDatum ?? config.VerticalDatum,

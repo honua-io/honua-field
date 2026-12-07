@@ -254,6 +254,54 @@ public sealed class GnssReceiverViewModelTests
         Assert.Contains("transport", missing.StatusMessage, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData("-9999.0", "46.9")]
+    [InlineData("99999.0", "46.9")]
+    [InlineData("545.4", "500.0")]
+    public async Task Live_updates_and_capture_survive_out_of_range_receiver_altitude_and_geoid(
+        string altitude,
+        string geoid)
+    {
+        var endpoint = new GnssReceiverEndpoint(
+            "usb-noisy",
+            "Reach RS3 (USB)",
+            GnssTransportCapabilities.AndroidUsbSerial,
+            GnssReceiverProfiles.EmlidReach,
+            115200,
+            UsbSerialChipset.CdcAcm);
+
+        var noisyTransport = new FakeTransport(
+            GnssTransportCapabilities.AndroidUsbSerial,
+            [endpoint],
+            ep => new StreamGnssReceiverSession(
+                ep,
+                new MemoryStream(Encoding.ASCII.GetBytes(string.Concat(
+                    Gga("123519", 4, altitude: altitude, geoid: geoid),
+                    Gst("123519", "0.015", "0.015", "0.025"))))));
+
+        var vm = new GnssReceiverViewModel([noisyTransport], new FixedClock(Now));
+        var noisyFix = ParseFix(
+            Gga("123519", 4, altitude: altitude, geoid: geoid),
+            Gst("123519", "0.015", "0.015", "0.025"));
+
+        // Direct live telemetry update (runs on Android MainThread) must not throw.
+        vm.UpdateLiveFix(noisyFix, GnssTransportCapabilities.AndroidUsbSerial, endpoint.DisplayName);
+        Assert.Equal("RTK Fixed", vm.FixQualityLabel);
+        Assert.Null(vm.LatestCorrectedElevation);
+        Assert.Equal("—", vm.ElevationDisplay);
+        Assert.NotNull(vm.LatestCaptureMetadata);
+        Assert.Null(vm.LatestCaptureMetadata.OrthometricElevationMeters);
+
+        // Full async capture succeeds horizontally with null elevation rather than crashing.
+        var captureVm = new MapCaptureViewModel(CapturedGeometryType.Point);
+        var result = await vm.CaptureVertexAsync(endpoint, captureVm);
+        Assert.True(result.Succeeded);
+        Assert.NotNull(result.Vertex);
+        Assert.NotNull(result.Metadata);
+        Assert.Null(result.Metadata.OrthometricElevationMeters);
+        Assert.Single(captureVm.Vertices);
+    }
+
     private static NmeaFix ParseFix(params string[] sentences)
     {
         var asm = new NmeaFixAssembler();

@@ -16,7 +16,8 @@ for the platform, form and server versions exercised by each installed test.
 
 | Priority | Next acceptance check | Tracker |
 | --- | --- | --- |
-| P1 · Shell decision | Keep production screens in native MAUI. The Android WebView spike missed the three-second cold-start target in five runs. Track remaining map, camera and accessibility measurements in the spike. | [Shell spike](https://github.com/honua-io/honua-field/issues/168) · [Decision](https://github.com/honua-io/honua-field/issues/169) |
+| P1 · Shell decision | Keep production screens in native MAUI. The Android WebView spike missed the three-second cold-start target in five runs; unused module pruning and published form API alignment (`#169`) is complete. Track remaining map, camera and accessibility measurements in the spike. | [Shell spike](https://github.com/honua-io/honua-field/issues/168) · [Decision (closed)](https://github.com/honua-io/honua-field/issues/169) |
+| Platform dependency pin | Shipped stable `Honua.Sdk 7.0.0`, `Honua.Mobile 0.1.0`, and `Geospatial.Grpc 1.7.0` from nuget.org (`#31`, PR `#306`), unlocking post-quantum ML-DSA-65 / hybrid capture provenance and retiring local actor-session shims. | [SDK graduation (closed)](https://github.com/honua-io/honua-field/issues/31) · [PR #306](https://github.com/honua-io/honua-field/pull/306) |
 | Release gate · founder device | Fresh-install Field on the founder’s iPhone. Save a disposable draft offline, close Field, reopen it offline and confirm the draft. Record the model, iOS version, build and result. | [iPhone preview](https://github.com/honua-io/honua-field/issues/173) |
 | Device qualification | Receive a push from the approved Firebase sender on an enrolled device. Record a physical satellite fix for the location check. Photo, markup, audio and video already have physical iPhone evidence. | [Device checks](https://github.com/honua-io/honua-field/issues/35) · [Media evidence](https://github.com/honua-io/honua-field/issues/126#issuecomment-7236873292) |
 | Partner validation | Walk through the Today, inspection and work-request flows with 3–5 partner staff before implementing the native screens. | [Today workflow](https://github.com/honua-io/honua-field/issues/165) · [Partner research](https://github.com/honua-io/honua-console/issues/671) |
@@ -72,8 +73,8 @@ testable without a device and unblocks every widget and screen above it:
   **`Sync/ResumableUpload`** — manual conflict review, selective sync, and
   a standalone chunk-tracking model. Back **S1** and **S2**. The installed
   **C9** path uses Field's ordinary photo outbox and the public SDK upload API.
-- **`Enterprise/*`** — `DevicePrincipal` RBAC, tamper-evident `AuditLog`,
-  `AuthSession` (SSO), `ManagedAppConfig` (MDM). Back **E1–E4**.
+- **`Enterprise/*`** — `DevicePrincipal` RBAC, tamper-evident `AuditLog` / `AuditTrail` / `SqliteAuditStore` (now with backwards-compatible signed provenance manifest anchoring), `AuthSession` (SSO), `ManagedAppConfig` (MDM). Back **E1–E4**.
+- **`Provenance/*`** — `RecordProvenanceSigner`, `RecordProvenanceVerifier`, `SignedRecordProvenance`, and fail-closed `ProvenanceSigningPolicy` consuming `Honua.Sdk 7.0.0`'s hybrid `Ed25519 + ML-DSA-65` (`ed25519+ml-dsa-65`), pure `ML-DSA-65`, and `Ed25519` primitives; binds record/form identity, actor/device, UTC timestamp, GPS, canonical field/repeat values, media SHA-256 digests, and `AuditLog` chain tip hash (`#41`, see [docs/chain-of-custody.md](docs/chain-of-custody.md)).
 - **`Notifications/*`** — push payloads + deterministic `PushNotificationRouter`.
   Backs **E6**.
 
@@ -89,6 +90,7 @@ the screen behaviour is testable headlessly:
 - **`Sync/ConflictReviewViewModel`** — per-field local/server resolution.
 - **`Assignments/InboxViewModel`** — assignment lifecycle.
 - **`Geometry/MapCaptureViewModel`** — point/line/polygon capture.
+- **`Provenance/RecordProvenanceViewModel`** — deterministic capture provenance verification badges and algorithm status (`Verified (Ed25519 + ML-DSA-65)`, `Tampered`, `Unsigned`) over envelopes, `AuditLog`, and `AuditTrail` (`#41`).
 
 The MAUI app (`Honua.Field.App/Views/FormPage.xaml` + `FieldWidgetTemplateSelector`)
 binds to these. The XAML is a thin surface; the logic is the view-models above.
@@ -200,7 +202,7 @@ qualification remain open. [Android readback](docs/verification/e2e/background-o
 |---|---|---|---|
 | E1 | SSO (OIDC/SAML) | 🧱 | field |
 | E2 | Role enforcement on device | 🧱 | field |
-| E3 | Audit logging | 🧱 | field |
+| E3 | Audit logging & verifiable capture provenance (`#41`: `Honua.Sdk 7.0.0` hybrid `Ed25519 + ML-DSA-65` / `ML-DSA-65` signed envelopes anchored in `AuditLog` / `SqliteAuditStore`, deterministic verifier, and Presentation status view-model; C2PA embedding & hardware keystore binding remain open) | 🧱 | field + sdk |
 | E4 | MDM / white-labeling / app config | 🧱 | field |
 | E5 | Assignments / inbox & task dispatch | 🧱✅ | field |
 | E6 | Push notifications (new assignment, sync done) | 🧱 | field |

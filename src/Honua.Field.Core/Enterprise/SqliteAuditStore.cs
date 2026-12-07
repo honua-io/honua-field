@@ -59,9 +59,9 @@ public sealed class SqliteAuditStore : SqliteStoreBase, IAuditStore
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             INSERT INTO {TableName}
-                (sequence, timestamp_utc, user_id, action, record_id, details, previous_hash, hash)
+                (sequence, timestamp_utc, user_id, action, record_id, details, previous_hash, hash, provenance_manifest_json)
             VALUES
-                ($sequence, $timestamp_utc, $user_id, $action, $record_id, $details, $previous_hash, $hash);
+                ($sequence, $timestamp_utc, $user_id, $action, $record_id, $details, $previous_hash, $hash, $provenance_manifest_json);
             """;
 
         var e = entry.Event;
@@ -73,6 +73,7 @@ public sealed class SqliteAuditStore : SqliteStoreBase, IAuditStore
         command.Parameters.AddWithValue("$details", (object?)e.Details ?? DBNull.Value);
         command.Parameters.AddWithValue("$previous_hash", entry.PreviousHash);
         command.Parameters.AddWithValue("$hash", entry.Hash);
+        command.Parameters.AddWithValue("$provenance_manifest_json", (object?)entry.ProvenanceManifestJson ?? DBNull.Value);
 
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
@@ -96,6 +97,12 @@ public sealed class SqliteAuditStore : SqliteStoreBase, IAuditStore
             command.Parameters.AddWithValue("$action", (int)action);
         }
 
+        if (query?.RecordId is { } recordId)
+        {
+            where.Add("record_id = $record_id");
+            command.Parameters.AddWithValue("$record_id", recordId);
+        }
+
         if (query?.SinceUtc is { } since)
         {
             where.Add("timestamp_utc >= $since");
@@ -110,7 +117,7 @@ public sealed class SqliteAuditStore : SqliteStoreBase, IAuditStore
 
         var clause = where.Count == 0 ? string.Empty : " WHERE " + string.Join(" AND ", where);
         command.CommandText = $"""
-            SELECT sequence, timestamp_utc, user_id, action, record_id, details, previous_hash, hash
+            SELECT sequence, timestamp_utc, user_id, action, record_id, details, previous_hash, hash, provenance_manifest_json
             FROM {TableName}{clause}
             ORDER BY sequence ASC;
             """;
@@ -127,7 +134,10 @@ public sealed class SqliteAuditStore : SqliteStoreBase, IAuditStore
                 (AuditAction)reader.GetInt32(3),
                 reader.IsDBNull(4) ? null : reader.GetString(4),
                 reader.IsDBNull(5) ? null : reader.GetString(5));
-            entries.Add(new AuditEntry(reader.GetInt64(0), auditEvent, reader.GetString(6), reader.GetString(7)));
+            entries.Add(new AuditEntry(reader.GetInt64(0), auditEvent, reader.GetString(6), reader.GetString(7))
+            {
+                ProvenanceManifestJson = reader.IsDBNull(8) ? null : reader.GetString(8),
+            });
         }
 
         return entries;
@@ -146,9 +156,17 @@ public sealed class SqliteAuditStore : SqliteStoreBase, IAuditStore
                 record_id TEXT NULL,
                 details TEXT NULL,
                 previous_hash TEXT NOT NULL,
-                hash TEXT NOT NULL
+                hash TEXT NOT NULL,
+                provenance_manifest_json TEXT NULL
             );
             """;
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+
+        command.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{TableName}') WHERE name = 'provenance_manifest_json';";
+        if (Convert.ToInt32(await command.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture) == 0)
+        {
+            command.CommandText = $"ALTER TABLE {TableName} ADD COLUMN provenance_manifest_json TEXT NULL;";
+            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
     }
 }

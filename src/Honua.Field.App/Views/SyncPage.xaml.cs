@@ -27,6 +27,7 @@ public partial class SyncPage : ContentPage
     private readonly IAuditSink _audit;
     private bool _syncRequested;
     private bool _pullRequested;
+    private bool _hasHeldReplicaConflicts;
     private readonly Func<OrdinaryReplayScope, Task<ReplicaSiteWorkspace>>? _openReplica;
 
     public SyncPage(
@@ -60,6 +61,7 @@ public partial class SyncPage : ContentPage
             gateAcquired = true;
             if (!_syncRequested)
             {
+                await RefreshHeldReplicaConflictStateAsync();
                 BindViewModel();
             }
         }
@@ -111,7 +113,7 @@ public partial class SyncPage : ContentPage
         BindingContext = vm;
         var command = new Command(
             async () => await RunSyncAsync(),
-            () => !_syncRequested && vm.SyncCommand.CanExecute(null));
+            () => !_syncRequested && (vm.SyncCommand.CanExecute(null) || _hasHeldReplicaConflicts));
         vm.SyncCommand.CanExecuteChanged += (_, _) => command.ChangeCanExecute();
         SyncButton.Command = command;
         return vm;
@@ -140,6 +142,9 @@ public partial class SyncPage : ContentPage
             {
                 await vm.SyncAsync();
             }
+
+            await ReconcileHeldReplicaConflictsAsync();
+            await RefreshHeldReplicaConflictStateAsync();
         }
         catch (Exception ex)
         {
@@ -258,6 +263,51 @@ public partial class SyncPage : ContentPage
         catch (Exception)
         {
             ResultLabel.Text = "The encrypted replica workspace could not be opened.";
+        }
+    }
+
+    private async Task RefreshHeldReplicaConflictStateAsync()
+    {
+        if (_openReplica is null || _ordinaryReplay.CaptureReplicaScope() is not { } scope)
+        {
+            _hasHeldReplicaConflicts = false;
+            return;
+        }
+
+        try
+        {
+            var workspace = await _openReplica(scope);
+            _hasHeldReplicaConflicts = _ordinaryReplay.MatchesReplicaScope(scope)
+                && await workspace.HasHeldConflictsAsync();
+        }
+        catch (Exception)
+        {
+            _hasHeldReplicaConflicts = false;
+        }
+    }
+
+    private async Task ReconcileHeldReplicaConflictsAsync()
+    {
+        if (_openReplica is null || !HasNetworkAccess() || _ordinaryReplay.CaptureReplicaScope() is not { } scope)
+        {
+            return;
+        }
+
+        try
+        {
+            var workspace = await _openReplica(scope);
+            if (_ordinaryReplay.MatchesReplicaScope(scope))
+            {
+                var summary = await workspace.ReconcileHeldConflictsAsync();
+                if (summary.ReopenedCount > 0)
+                {
+                    ResultLabel.Text = $"Reopened {summary.ReopenedCount} resolved replica site(s).";
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Keep held edits and conflict IDs intact when receipt lookup fails offline or transiently.
         }
     }
 

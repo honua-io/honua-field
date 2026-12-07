@@ -35,7 +35,12 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         Assert.Equal(1, _server.Downloaded);
         await Assert.ThrowsAsync<InvalidOperationException>(() => Open().SaveAsync(result, "Discard receipt"));
         if (held)
-            await Assert.ThrowsAsync<InvalidOperationException>(() => Open().RefreshSiteAsync(result));
+        {
+            var stillHeld = await Open().RefreshSiteAsync(result);
+            Assert.Equal(result, stillHeld);
+            Assert.Equal(1, _server.Downloaded);
+            Assert.Equal(1, _server.ConflictReceiptChecks);
+        }
         else
         {
             _server.Generation = 9;
@@ -269,12 +274,105 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         Assert.Equal(2, _server.Created);
     }
 
+    [Fact]
+    public async Task Held_conflict_auto_reopens_after_operator_resolution_with_authoritative_state()
+    {
+        var initial = await Open().OpenSiteAsync(17);
+        var saved = await Open().SaveAsync(initial, "Worker held name");
+        _server.ConflictId = "conflict-17";
+        var held = await Open().UploadAsync(saved);
+        Assert.Equal(ReplicaSiteState.Held, held.State);
+        Assert.Equal("conflict-17", held.ConflictId);
+
+        _server.ConflictReceiptFactory = edit => new(edit.ConflictId!, edit.ReplicaId, edit.ObjectId, ReplicaSiteConflictStatus.Deferred);
+        Assert.Equal(held, await Open().RefreshSiteAsync(held));
+        Assert.Equal(1, _server.Downloaded);
+
+        _server.ConflictReceiptFactory = edit => new(edit.ConflictId!, edit.ReplicaId, edit.ObjectId, ReplicaSiteConflictStatus.Resolved, ResolvedServerGeneration: 10);
+        _server.Generation = 10;
+        _server.SiteName = "Operator merged name";
+
+        var reopened = await Open().RefreshSiteAsync(held);
+        Assert.Equal(ReplicaSiteState.Ready, reopened.State);
+        Assert.Equal("Operator merged name", reopened.SiteName);
+        Assert.Equal(10, reopened.Generation);
+        Assert.Null(reopened.ConflictId);
+        Assert.Null(reopened.UploadId);
+        Assert.Null(reopened.FirstSubmissionUtc);
+        Assert.False(reopened.UsesServerClock);
+        Assert.Equal(reopened, await Open().OpenSiteAsync(17));
+
+        var nextEdit = await Open().SaveAsync(reopened, "Follow-up worker edit");
+        _server.ConflictId = null;
+        var applied = await Open().UploadAsync(nextEdit);
+        Assert.Equal(ReplicaSiteState.Applied, applied.State);
+    }
+
+    [Fact]
+    public async Task Held_conflict_stays_intact_on_transient_failure_or_mismatched_receipt_or_stale_generation()
+    {
+        var saved = await Open().SaveAsync(await Open().OpenSiteAsync(17), "Held local");
+        _server.ConflictId = "conflict-17";
+        var held = await Open().UploadAsync(saved);
+
+        _server.ConflictReceiptFactory = _ => throw new HttpRequestException("Offline");
+        await Assert.ThrowsAsync<HttpRequestException>(() => Open().RefreshSiteAsync(held));
+        Assert.Equal(held, await Open().OpenSiteAsync(17));
+
+        _server.ConflictReceiptFactory = edit => new("wrong-conflict-id", edit.ReplicaId, edit.ObjectId, ReplicaSiteConflictStatus.Resolved);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Open().RefreshSiteAsync(held));
+        Assert.Equal(held, await Open().OpenSiteAsync(17));
+
+        _server.ConflictReceiptFactory = edit => new(edit.ConflictId!, edit.ReplicaId, edit.ObjectId, ReplicaSiteConflictStatus.Resolved, ResolvedServerGeneration: 15);
+        _server.Generation = 12;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Open().RefreshSiteAsync(held));
+        Assert.Equal(held, await Open().OpenSiteAsync(17));
+    }
+
+    [Fact]
+    public async Task ReconcileHeldConflictsAsync_reopens_resolved_sites_and_preserves_pending_and_failed_sites()
+    {
+        var site1 = await CreateHeldAsync(101, "conflict-101");
+        var site2 = await CreateHeldAsync(102, "conflict-102");
+        var site3 = await CreateHeldAsync(103, "conflict-103");
+
+        _server.Generation = 14;
+        _server.SiteName = "Authoritative 101";
+        _server.ConflictReceiptFactory = edit => edit.ObjectId switch
+        {
+            101 => new(edit.ConflictId!, edit.ReplicaId, edit.ObjectId, ReplicaSiteConflictStatus.Resolved, ResolvedServerGeneration: 14),
+            102 => new(edit.ConflictId!, edit.ReplicaId, edit.ObjectId, ReplicaSiteConflictStatus.Pending),
+            _ => throw new HttpRequestException("Transient network drop"),
+        };
+
+        var summary = await Open().ReconcileHeldConflictsAsync();
+        Assert.Equal(new ReplicaConflictReconciliationResult(3, 1, 1, 1), summary);
+        Assert.True(await Open().HasHeldConflictsAsync());
+
+        var updated1 = await Open().OpenSiteAsync(101);
+        Assert.Equal(ReplicaSiteState.Ready, updated1.State);
+        Assert.Equal("Authoritative 101", updated1.SiteName);
+        Assert.Null(updated1.ConflictId);
+
+        Assert.Equal(site2, await Open().OpenSiteAsync(102));
+        Assert.Equal(site3, await Open().OpenSiteAsync(103));
+    }
+
+    private async Task<ReplicaSiteEdit> CreateHeldAsync(long objectId, string conflictId)
+    {
+        var initial = await Open().OpenSiteAsync(objectId);
+        var saved = await Open().SaveAsync(initial, $"Held {objectId}");
+        _server.ConflictId = conflictId;
+        return await Open().UploadAsync(saved);
+    }
+
     private sealed class Transport : IReplicaSiteTransport
     {
         public string? SiteName { get; set; } = "Alpha";
         public long Generation { get; set; } = 6;
         public int Created { get; private set; }
         public int Downloaded { get; private set; }
+        public int ConflictReceiptChecks { get; private set; }
         public List<ReplicaSiteEdit> Uploads { get; } = new();
         public string? ConflictId { get; set; }
         public bool ThrowAfterDispatch { get; set; }
@@ -284,6 +382,7 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
         public bool FailMetadata { get; set; }
         public bool BaselineChanged { get; set; }
         public Func<long, Task>? BeforeDownload { get; set; }
+        public Func<ReplicaSiteEdit, ReplicaSiteConflictReceipt>? ConflictReceiptFactory { get; set; }
         public async Task<ReplicaSiteSnapshot> DownloadSiteAsync(long objectId, ReplicaSiteEdit? edit, CancellationToken ct)
         {
             if (BeforeDownload is not null)
@@ -308,6 +407,13 @@ public sealed class ReplicaSiteWorkspaceTests : IDisposable
             if (ThrowAfterDispatch)
                 throw new HttpRequestException("Receipt lost");
             return ConflictId;
+        }
+        public Task<ReplicaSiteConflictReceipt> GetConflictReceiptAsync(ReplicaSiteEdit edit, CancellationToken ct)
+        {
+            ConflictReceiptChecks++;
+            var receipt = ConflictReceiptFactory?.Invoke(edit)
+                ?? new ReplicaSiteConflictReceipt(edit.ConflictId!, edit.ReplicaId, edit.ObjectId, ReplicaSiteConflictStatus.Pending);
+            return Task.FromResult(receipt);
         }
     }
 

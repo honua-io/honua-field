@@ -96,7 +96,9 @@ public sealed partial class AssignedWorkPilot(
             if (WorkScope(session) is null)
             {
                 using var http = AuthorizedClient(session);
-                var profile = await FieldServerActorProfile.ResolveAsync(http, session.AccessToken, ct).ConfigureAwait(false);
+                var profile = await new FieldActorSessionClient(http)
+                    .ResolveAsync(session.AccessToken, ct)
+                    .ConfigureAwait(false);
                 if (profile?.PersonalActorId is not { } ownerId)
                 {
                     return;

@@ -15,13 +15,13 @@
     SDK-train versions. These live HERE (not Directory.Build.props) because this
     file is imported before Directory.Build.props, so a property defined there is
     empty when the PackageVersion items below evaluate. Bump the Honua train in
-    lockstep with honua-mobile's Directory.Build.props (this is the one-line bump
-    in #31), then re-run restore to refresh the lockfiles.
+    lockstep with honua-mobile's Directory.Build.props, then re-run restore to
+    refresh the lockfiles.
   -->
   <PropertyGroup>
-    <HonuaSdkDotNetTrainVersion>6.4.0</HonuaSdkDotNetTrainVersion>
-    <HonuaMobileVersion>0.1.0-alpha.5</HonuaMobileVersion>
-    <GeospatialGrpcVersion>1.6.0</GeospatialGrpcVersion>
+    <HonuaSdkDotNetTrainVersion>7.0.0</HonuaSdkDotNetTrainVersion>
+    <HonuaMobileVersion>0.1.0</HonuaMobileVersion>
+    <GeospatialGrpcVersion>1.7.0</GeospatialGrpcVersion>
     <MauiVersion>11.0.10</MauiVersion>
   </PropertyGroup>
 

@@ -171,7 +171,21 @@ public sealed partial class GeoServicesFeatureSync
             return EditNativeAsync(target, objectId, record, cancellationToken);
         }
 
-        using var document = JsonDocument.Parse(BuildFeaturesJson(record, objectId, objectIdField));
+        string updateJson;
+        try
+        {
+            updateJson = BuildFeaturesJson(record, objectId, objectIdField);
+        }
+        catch (ArgumentException)
+        {
+            return Task.FromResult(new FeatureSyncResult(
+                false,
+                null,
+                "The upload could not be prepared. Check the record values and location.",
+                Attempts: 0));
+        }
+
+        using var document = JsonDocument.Parse(updateJson);
         var feature = document.RootElement[0];
         var attributes = feature.GetProperty("attributes").EnumerateObject()
             .ToDictionary(property => property.Name, property => property.Value.Clone(), StringComparer.Ordinal);

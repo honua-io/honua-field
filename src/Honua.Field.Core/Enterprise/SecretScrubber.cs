@@ -17,18 +17,19 @@ public static partial class SecretScrubber
     /// <summary>Placeholder substituted for a redacted secret.</summary>
     public const string Redacted = "***REDACTED***";
 
-    // key=value / key: value where the key names a sensitive field.
+    // key=value / key: value where the key names a sensitive field (including JSON-quoted keys).
     [GeneratedRegex(
-        @"(?i)\b(password|passwd|pwd|secret|token|access[_-]?token|refresh[_-]?token|api[_-]?key|apikey|authorization|auth|bearer|client[_-]?secret|private[_-]?key)\b(\s*[:=]\s*|\s+)(""[^""]*""|'[^']*'|\S+)",
-        RegexOptions.CultureInvariant)]
+        @"(?i)\b(password|passwd|pwd|secret|token|access[_-]?token|refresh[_-]?token|api[_-]?key|apikey|authorization|auth|bearer|client[_-]?secret|private[_-]?key)\b[""']?(\s*[:=]\s*|\s+)(""[^""]*""|'[^']*'|\S+)",
+        RegexOptions.CultureInvariant,
+        matchTimeoutMilliseconds: 250)]
     private static partial Regex KeyValueSecret();
 
-    // Bearer <token> in an Authorization-style value.
-    [GeneratedRegex(@"(?i)\bBearer\s+[A-Za-z0-9\-._~+/]+=*", RegexOptions.CultureInvariant)]
-    private static partial Regex BearerToken();
+    // Bearer <token> or Basic <credentials> in an Authorization-style value.
+    [GeneratedRegex(@"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 250)]
+    private static partial Regex SchemeToken();
 
     // JWT-shaped tokens (three base64url segments).
-    [GeneratedRegex(@"\beyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\beyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 250)]
     private static partial Regex JwtToken();
 
     /// <summary>
@@ -44,7 +45,7 @@ public static partial class SecretScrubber
             return value;
         }
 
-        var scrubbed = BearerToken().Replace(value, $"Bearer {Redacted}");
+        var scrubbed = SchemeToken().Replace(value, m => $"{m.Groups[1].Value} {Redacted}");
         scrubbed = JwtToken().Replace(scrubbed, Redacted);
         scrubbed = KeyValueSecret().Replace(scrubbed, m => $"{m.Groups[1].Value}{m.Groups[2].Value}{Redacted}");
         return scrubbed;

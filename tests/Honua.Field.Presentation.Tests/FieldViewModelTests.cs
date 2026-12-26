@@ -320,6 +320,8 @@ public class FieldViewModelTests
         var retained = Assert.Single(photo.MediaItems);
         Assert.Equal(second.AttachmentId, retained.AttachmentId);
         Assert.Equal("Photo 1, East gate", retained.AccessibleName);
+        Assert.Equal("Add photo for Photo", photo.CaptureActionDescription);
+        Assert.Equal("Scan barcode for Code", Field(NewPage(), "code").CaptureActionDescription);
     }
 
     [Fact]

@@ -88,7 +88,9 @@ public partial class InboxPage
 
     private void ShowAssignedTask(AuthSession owner, WorkTask task, AssignedWorkSnapshot snapshot)
     {
-        AssignedRows.Add(new Label { Text = task.Title, FontAttributes = FontAttributes.Bold });
+        var title = new Label { Text = task.Title, FontAttributes = FontAttributes.Bold };
+        SemanticProperties.SetHeadingLevel(title, SemanticHeadingLevel.Level2);
+        AssignedRows.Add(title);
         AssignedRows.Add(new Label { Text = $"{task.AssetId} · {task.Status}" });
         var pending = snapshot.Commands.Any(c => c.TaskId == task.TaskId && c.Status == AssignedCommandStatus.Pending);
         if (pending)
@@ -101,7 +103,7 @@ public partial class InboxPage
                 await _pilot!.QueueTransitionAsync(owner.UserId, task.TaskId, new WorkTaskTransitionRequest
                     { Action = "start", CommandId = Guid.NewGuid(), ExpectedVersion = task.Version });
                 ReloadAssigned(true);
-            });
+            }, $"Start work for {task.Title}, {task.AssetId}");
         if (task.Form is not null && task.PermittedActions?.Contains("complete") == true)
             AddAction("Open inspection", $"AssignedInspect-{task.TaskId:N}", async () =>
             {
@@ -110,12 +112,14 @@ public partial class InboxPage
                     return;
                 snapshot.AssetSummaries.TryGetValue(task.TaskId, out var summary);
                 await Navigation.PushAsync(_inspections!.CreateAssigned(package, owner, task, summary?.Revision, _pilot));
-            });
+            }, $"Open inspection for {task.Title}, {task.AssetId}");
     }
 
-    private void AddAction(string text, string id, Func<Task> action)
+    private void AddAction(string text, string id, Func<Task> action, string? accessibleDescription = null)
     {
         var button = new Button { Text = text, AutomationId = id };
+        if (!string.IsNullOrWhiteSpace(accessibleDescription))
+            SemanticProperties.SetDescription(button, accessibleDescription);
         button.Clicked += async (_, _) =>
         {
             button.IsEnabled = false;

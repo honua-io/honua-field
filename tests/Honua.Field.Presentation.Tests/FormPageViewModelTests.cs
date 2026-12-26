@@ -361,4 +361,39 @@ public class FormPageViewModelTests
 
         Assert.Equal(["wa"], region.Choices.Select(c => c.Value));
     }
+
+    [Fact]
+    public void ErrorSummary_names_missing_scalar_and_repeat_fields()
+    {
+        var page = NewPage();
+        Assert.Equal("1 field needs attention: Name.", page.ErrorSummary);
+
+        page.Fields.Single(f => f.FieldId == "hasDamage").Value = true;
+        Assert.Equal("2 fields need attention: Name, Notes.", page.ErrorSummary);
+
+        page.RepeatGroups[0].AddCommand.Execute(null);
+        Assert.Equal("3 fields need attention: Name, Notes, Items 1 Kind.", page.ErrorSummary);
+    }
+
+    [Fact]
+    public void TrySubmit_raises_ValidationFailed_with_field_labels_when_invalid()
+    {
+        var page = NewPage();
+        string? announced = null;
+        page.ValidationFailed += (_, message) => announced = message;
+
+        Assert.False(page.TrySubmit());
+        Assert.NotNull(announced);
+        Assert.StartsWith("Cannot submit.", announced, StringComparison.Ordinal);
+        Assert.Contains("Name:", announced, StringComparison.Ordinal);
+        Assert.Equal(announced, page.ValidationAnnouncement);
+
+        page.Fields.Single(f => f.FieldId == "name").Value = "Bridge 7";
+        Assert.Equal(string.Empty, page.ErrorSummary);
+        Assert.Equal(string.Empty, page.ValidationAnnouncement);
+        announced = null;
+
+        Assert.True(page.TrySubmit());
+        Assert.Null(announced);
+    }
 }

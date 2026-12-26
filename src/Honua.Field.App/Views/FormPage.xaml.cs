@@ -76,11 +76,37 @@ public partial class FormPage : ContentPage
         BindingContext = viewModel;
     }
 
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        if (BindingContext is FormPageViewModel viewModel)
+        {
+            viewModel.ValidationFailed -= OnValidationFailed;
+            viewModel.ValidationFailed += OnValidationFailed;
+        }
+    }
+
     protected override void OnDisappearing()
     {
+        if (BindingContext is FormPageViewModel viewModel)
+        {
+            viewModel.ValidationFailed -= OnValidationFailed;
+        }
+
         CancelLocationCapture();
         CancelNfcScan();
         base.OnDisappearing();
+    }
+
+    private static void OnValidationFailed(object? sender, string message) =>
+        SemanticScreenReader.Default.Announce(message);
+
+    private void OnErrorSummaryTapped(object? sender, TappedEventArgs e)
+    {
+        if (BindingContext is FormPageViewModel viewModel && !string.IsNullOrWhiteSpace(viewModel.ValidationAnnouncement))
+        {
+            SemanticScreenReader.Default.Announce(viewModel.ValidationAnnouncement);
+        }
     }
 
     private void CancelNfcScan()
@@ -184,6 +210,7 @@ public partial class FormPage : ContentPage
                 var entry = await book.AddSubmittedAsync(record, ordinaryPhotos: photos, ordinaryReplayScope: replayScope);
                 saved = true;
                 CaptureTiming.Mark("outbox-saved");
+                SemanticScreenReader.Default.Announce($"{model.Title} saved to Outbox, record {entry.Record.RecordId}.");
                 if (Navigation.NavigationStack.LastOrDefault() == this)
                 {
                     await Navigation.PopAsync();
@@ -582,6 +609,7 @@ public partial class FormPage : ContentPage
             }
 
             _coordinator.RemoveMediaItem(vm, field, item);
+            SemanticScreenReader.Default.Announce($"{item.AccessibleName} removed.");
         }
         catch (Exception ex)
         {

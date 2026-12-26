@@ -122,8 +122,37 @@ public static class CrdtRecordMerge
         }
 
         // Same timestamp and same actor: the same logical write. Idempotent, but if
-        // one carries a value and the other is missing, keep the value.
-        return IsMissing(a.Value) && !IsMissing(b.Value) ? b : a;
+        // one carries a value and the other is missing, keep the value; if both are
+        // missing with different representations (e.g. null vs ""), break the tie
+        // deterministically so merge stays strictly commutative.
+        var aMissing = IsMissing(a.Value);
+        var bMissing = IsMissing(b.Value);
+        if (aMissing != bMissing)
+        {
+            return aMissing ? b : a;
+        }
+
+        if (aMissing)
+        {
+            if (a.Value is null)
+            {
+                return a;
+            }
+
+            if (b.Value is null)
+            {
+                return b;
+            }
+
+            if (a.Value is string aText && b.Value is string bText)
+            {
+                return string.CompareOrdinal(aText, bText) <= 0 ? a : b;
+            }
+
+            return string.CompareOrdinal(a.Value.GetType().FullName, b.Value.GetType().FullName) <= 0 ? a : b;
+        }
+
+        return a;
     }
 
     private static bool IsMissing(object? value)

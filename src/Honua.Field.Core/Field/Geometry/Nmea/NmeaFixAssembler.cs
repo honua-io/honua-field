@@ -56,8 +56,24 @@ public sealed class NmeaFixAssembler
 
     // Prefer the GST-measured horizontal accuracy; otherwise derive a coarse estimate
     // from HDOP so receivers that emit no GST still surface a usable accuracy figure.
-    private double? HorizontalAccuracy => _gstHorizontalAccuracy
-        ?? (_hdop is { } hdop ? hdop * NmeaFix.DefaultUereMeters : null);
+    private double? HorizontalAccuracy
+    {
+        get
+        {
+            if (_gstHorizontalAccuracy is { } gst)
+            {
+                return gst;
+            }
+
+            if (_hdop is { } hdop)
+            {
+                var estimate = hdop * NmeaFix.DefaultUereMeters;
+                return double.IsFinite(estimate) ? estimate : null;
+            }
+
+            return null;
+        }
+    }
 
     private DateTimeOffset? BuildTimestamp()
     {
@@ -207,7 +223,7 @@ public sealed class NmeaFixAssembler
             _quality = quality;
             _latitude = latitude;
             _longitude = longitude;
-            _satellites = NmeaParser.ParseInt(f[7]);
+            _satellites = NmeaParser.ParseInt(f[7]) is >= 0 and var sat ? sat : null;
             _hdop = ParseNonNegative(f[8]);
             _altitude = NmeaParser.ParseDouble(f[9]);
             _geoidSeparation = f.Length > 11 && (f.Length <= 12 || string.IsNullOrEmpty(f[12])
@@ -268,7 +284,7 @@ public sealed class NmeaFixAssembler
         {
             var latStd = ParseNonNegative(f[6]);
             var lonStd = ParseNonNegative(f[7]);
-            double? horizontal = latStd is { } la && lonStd is { } lo ? double.Hypot(la, lo) : null;
+            double? horizontal = latStd is { } la && lonStd is { } lo && double.Hypot(la, lo) is var h && double.IsFinite(h) ? h : null;
             var vertical = ParseNonNegative(f[8]);
             if (time == _time && !_invalidEpoch)
             {

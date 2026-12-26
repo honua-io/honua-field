@@ -102,7 +102,8 @@ public sealed class NfcFieldBinding
         switch (type)
         {
             case FormFieldType.Numeric:
-                if (double.TryParse(raw, NumberStyles.Any, CultureInfo.InvariantCulture, out var number))
+                if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+                    && double.IsFinite(number))
                 {
                     value = number;
                     return true;

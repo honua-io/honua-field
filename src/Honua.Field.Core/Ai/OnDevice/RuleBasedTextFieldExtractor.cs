@@ -37,6 +37,9 @@ public static class RuleBasedTextFieldExtractor
     private const double AdjacentConfidence = 0.6;
     private const double ChoiceVerbatimConfidence = 0.9;
     private const double ChoiceInferredConfidence = 0.65;
+    private const RegexOptions SafeMatchOptions =
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(250);
 
     /// <summary>Extracts field suggestions from free text against a form.</summary>
     /// <param name="text">Transcript or note text.</param>
@@ -132,7 +135,8 @@ public static class RuleBasedTextFieldExtractor
             var delimited = Regex.Match(
                 text,
                 $@"\b{Regex.Escape(label)}\s*[:=]\s*(?<v>[^.;,\n]+)",
-                RegexOptions.IgnoreCase);
+                SafeMatchOptions,
+                RegexTimeout);
             if (delimited.Success)
             {
                 var value = delimited.Groups["v"].Value.Trim();
@@ -146,7 +150,8 @@ public static class RuleBasedTextFieldExtractor
             var adjacent = Regex.Match(
                 text,
                 $@"\b{Regex.Escape(label)}\s+(?:is\s+|was\s+)?(?<v>[^.;,\n]+)",
-                RegexOptions.IgnoreCase);
+                SafeMatchOptions,
+                RegexTimeout);
             if (adjacent.Success)
             {
                 var value = adjacent.Groups["v"].Value.Trim();
@@ -168,9 +173,11 @@ public static class RuleBasedTextFieldExtractor
             var match = Regex.Match(
                 text,
                 $@"\b{Regex.Escape(label)}\b[^0-9-]*(?<v>-?\d+(?:\.\d+)?)",
-                RegexOptions.IgnoreCase);
+                SafeMatchOptions,
+                RegexTimeout);
             if (match.Success &&
-                double.TryParse(match.Groups["v"].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out var number))
+                double.TryParse(match.Groups["v"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) &&
+                double.IsFinite(number))
             {
                 return new AiFieldSuggestion(field.FieldId, number, DelimitedConfidence, $"number near '{label}'");
             }
@@ -186,7 +193,8 @@ public static class RuleBasedTextFieldExtractor
             var match = Regex.Match(
                 text,
                 $@"\b{Regex.Escape(label)}\b[^.;,\n]*?\b(?<v>yes|no|true|false|y|n)\b",
-                RegexOptions.IgnoreCase);
+                SafeMatchOptions,
+                RegexTimeout);
             if (match.Success)
             {
                 var token = match.Groups["v"].Value.ToLowerInvariant();
@@ -213,7 +221,7 @@ public static class RuleBasedTextFieldExtractor
         // mentioned anywhere in the text (lower confidence).
         foreach (var label in labels)
         {
-            var labelHit = Regex.Match(text, $@"\b{Regex.Escape(label)}\b", RegexOptions.IgnoreCase);
+            var labelHit = Regex.Match(text, $@"\b{Regex.Escape(label)}\b", SafeMatchOptions, RegexTimeout);
             if (!labelHit.Success)
             {
                 continue;
@@ -244,7 +252,7 @@ public static class RuleBasedTextFieldExtractor
     {
         bool Mentions(string? token) =>
             !string.IsNullOrWhiteSpace(token) &&
-            Regex.IsMatch(text, $@"\b{Regex.Escape(token!.Trim())}\b", RegexOptions.IgnoreCase);
+            Regex.IsMatch(text, $@"\b{Regex.Escape(token!.Trim())}\b", SafeMatchOptions, RegexTimeout);
 
         return Mentions(choice.Value) || Mentions(choice.Label);
     }

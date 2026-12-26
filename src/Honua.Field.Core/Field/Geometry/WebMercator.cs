@@ -26,9 +26,21 @@ public static class WebMercator
     public const double MaxLatitude = 85.05112877980659;
 
     /// <summary>Total width/height of the world in pixels at the given zoom.</summary>
-    /// <param name="zoom">Integer tile zoom level (0 = whole world in one tile).</param>
+    /// <param name="zoom">Integer tile zoom level (0..30; 0 = whole world in one tile).</param>
     /// <returns>The map size in pixels.</returns>
-    public static double MapSize(int zoom) => (double)TileSize * (1L << zoom);
+    public static double MapSize(int zoom)
+    {
+        ValidateZoom(zoom);
+        return (double)TileSize * (1L << zoom);
+    }
+
+    private static void ValidateZoom(int zoom)
+    {
+        if (zoom is < 0 or > 30)
+        {
+            throw new ArgumentOutOfRangeException(nameof(zoom), zoom, "Zoom must be between 0 and 30.");
+        }
+    }
 
     /// <summary>Projects a geographic point to global world-pixel coordinates at a zoom.</summary>
     /// <param name="point">The geographic point.</param>
@@ -47,10 +59,24 @@ public static class WebMercator
     /// <returns>The world-pixel (x, y).</returns>
     public static (double X, double Y) ToWorldPixel(double latitude, double longitude, int zoom)
     {
+        if (!double.IsFinite(latitude))
+        {
+            throw new ArgumentOutOfRangeException(nameof(latitude), latitude, "Latitude must be finite.");
+        }
+
+        if (!double.IsFinite(longitude))
+        {
+            throw new ArgumentOutOfRangeException(nameof(longitude), longitude, "Longitude must be finite.");
+        }
+
         var size = MapSize(zoom);
         var lat = Math.Clamp(latitude, -MaxLatitude, MaxLatitude);
 
         var x = (longitude + 180.0) / 360.0 * size;
+        if (!double.IsFinite(x))
+        {
+            throw new ArgumentOutOfRangeException(nameof(longitude), longitude, "Longitude overflows Web Mercator pixel space.");
+        }
 
         var sinLat = Math.Sin(lat * Math.PI / 180.0);
         var y = (0.5 - Math.Log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * size;
@@ -65,6 +91,16 @@ public static class WebMercator
     /// <returns>The geographic point.</returns>
     public static FieldGeoPoint FromWorldPixel(double x, double y, int zoom)
     {
+        if (!double.IsFinite(x))
+        {
+            throw new ArgumentOutOfRangeException(nameof(x), x, "World pixel x must be finite.");
+        }
+
+        if (!double.IsFinite(y))
+        {
+            throw new ArgumentOutOfRangeException(nameof(y), y, "World pixel y must be finite.");
+        }
+
         var size = MapSize(zoom);
 
         // Wrap x around the antimeridian; clamp y to the valid Mercator band.
@@ -86,7 +122,7 @@ public static class WebMercator
     {
         ArgumentNullException.ThrowIfNull(point);
         var (px, py) = ToWorldPixel(point, zoom);
-        var max = (1 << zoom) - 1;
+        var max = (int)((1L << zoom) - 1);
         return (
             Math.Clamp((int)Math.Floor(px / TileSize), 0, max),
             Math.Clamp((int)Math.Floor(py / TileSize), 0, max));

@@ -63,7 +63,7 @@ public sealed record RuleCondition(string FieldId, ConditionOperator Operator, o
                 return false;
             case double d:
                 number = d;
-                return true;
+                return double.IsFinite(d);
             case int i:
                 number = i;
                 return true;
@@ -71,7 +71,8 @@ public sealed record RuleCondition(string FieldId, ConditionOperator Operator, o
                 number = l;
                 return true;
             default:
-                return double.TryParse(ToInvariantString(value), NumberStyles.Any, CultureInfo.InvariantCulture, out number);
+                return double.TryParse(ToInvariantString(value), NumberStyles.Any, CultureInfo.InvariantCulture, out number)
+                    && double.IsFinite(number);
         }
     }
 

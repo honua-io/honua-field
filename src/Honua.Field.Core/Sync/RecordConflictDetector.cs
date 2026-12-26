@@ -62,11 +62,10 @@ public static class RecordConflictDetector
 
     private static bool ValuesMatch(object? left, object? right)
     {
-        // Compare ordered collections element-by-element (e.g. multi-choice).
-        if (left is IEnumerable leftSeq and not string && right is IEnumerable rightSeq and not string)
+        // Compare ordered collections element-by-element (e.g. multi-choice),
+        // including JsonElement arrays rehydrated from SQLite.
+        if (TryAsSequence(left, out var leftItems) && TryAsSequence(right, out var rightItems))
         {
-            var leftItems = leftSeq.Cast<object?>().ToList();
-            var rightItems = rightSeq.Cast<object?>().ToList();
             return leftItems.Count == rightItems.Count
                 && leftItems.Zip(rightItems, FieldValues.AreEqual).All(equal => equal);
         }
@@ -74,9 +73,25 @@ public static class RecordConflictDetector
         return FieldValues.AreEqual(left, right);
     }
 
+    private static bool TryAsSequence(object? value, out List<object?> items)
+    {
+        switch (value)
+        {
+            case JsonElement { ValueKind: JsonValueKind.Array } element:
+                items = element.EnumerateArray().Select(item => (object?)item).ToList();
+                return true;
+            case IEnumerable sequence and not string:
+                items = sequence.Cast<object?>().ToList();
+                return true;
+            default:
+                items = [];
+                return false;
+        }
+    }
+
     /// <summary>
     /// Whether a value counts as "missing" for conflict/merge purposes: null, blank
-    /// text, JSON null, or an empty collection. Shared with the CRDT merge
+    /// text, JSON null/blank string, or an empty collection. Shared with the CRDT merge
     /// (<see cref="CrdtRecordMerge"/>) so both decide "set vs cleared" identically.
     /// </summary>
     internal static bool IsMissing(object? value) => value switch
@@ -84,6 +99,7 @@ public static class RecordConflictDetector
         null => true,
         string text => string.IsNullOrWhiteSpace(text),
         JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined } => true,
+        JsonElement { ValueKind: JsonValueKind.String } element => string.IsNullOrWhiteSpace(element.GetString()),
         JsonElement { ValueKind: JsonValueKind.Array } element => !element.EnumerateArray().Any(),
         IEnumerable collection and not string => !collection.Cast<object?>().Any(),
         _ => false,

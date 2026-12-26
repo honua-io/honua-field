@@ -25,7 +25,7 @@ internal static class FieldValues
 
         if (TryAsDouble(left, out var l) && TryAsDouble(right, out var r))
         {
-            return Math.Abs(l - r) < 0.000001;
+            return l == r || Math.Abs(l - r) < 0.000001;
         }
 
         return string.Equals(ToText(left), ToText(right), StringComparison.OrdinalIgnoreCase);

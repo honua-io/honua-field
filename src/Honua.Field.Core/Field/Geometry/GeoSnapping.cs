@@ -68,9 +68,21 @@ public static class GeoSnapping
     {
         ArgumentNullException.ThrowIfNull(point);
         ArgumentNullException.ThrowIfNull(candidate);
-        if (toleranceMeters <= 0)
+        if (!double.IsFinite(toleranceMeters) || toleranceMeters <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(toleranceMeters));
+        }
+
+        if (!double.IsFinite(point.Latitude) || !double.IsFinite(point.Longitude))
+        {
+            throw new ArgumentOutOfRangeException(nameof(point), "Point coordinates must be finite.");
+        }
+
+        var lat0Rad = point.Latitude * Math.PI / 180.0;
+        var cosLat = Math.Cos(lat0Rad);
+        if (Math.Abs(cosLat) < 1e-12)
+        {
+            throw new ArgumentOutOfRangeException(nameof(point), point.Latitude, "Local tangent-plane snapping is undefined at the poles.");
         }
 
         if (candidate.Count == 0)
@@ -78,8 +90,7 @@ public static class GeoSnapping
             return new SnapResult(SnapKind.None, point, double.PositiveInfinity);
         }
 
-        var lat0Rad = point.Latitude * Math.PI / 180.0;
-        var lonScale = MetersPerDegreeLonEquator * Math.Cos(lat0Rad);
+        var lonScale = MetersPerDegreeLonEquator * cosLat;
 
         double LocalLatitude(FieldGeoPoint vertex) => (vertex.Latitude - point.Latitude) * MetersPerDegreeLat;
 

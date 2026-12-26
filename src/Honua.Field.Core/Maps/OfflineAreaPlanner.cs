@@ -38,7 +38,8 @@ public static class OfflineAreaPlanner
             throw new ArgumentOutOfRangeException(nameof(maxTiles), "maxTiles must be positive.");
         }
 
-        var tiles = TileCache.TilesForArea(bbox, minZoom, maxZoom);
+        var limit = maxTiles == int.MaxValue ? int.MaxValue : maxTiles + 1;
+        var tiles = TileCache.TilesForArea(bbox, minZoom, maxZoom, limit);
         return new OfflineAreaPlan(tiles, maxTiles);
     }
 }

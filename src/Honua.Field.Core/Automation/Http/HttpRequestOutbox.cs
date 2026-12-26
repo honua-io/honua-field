@@ -24,12 +24,18 @@ public readonly record struct HttpOutboxRetryPolicy(
     /// <returns>How long to wait before the next attempt.</returns>
     public TimeSpan DelayForAttempt(int attempt)
     {
-        // Exponential: base * 2^(attempt-1), capped. Guard the shift so a large
-        // attempt count cannot overflow into a negative/garbage delay.
-        var exponent = Math.Min(attempt - 1, 30);
-        var scaled = BaseDelay.Ticks * (1L << exponent);
-        var ticks = Math.Min(scaled, MaxDelay.Ticks);
-        return TimeSpan.FromTicks(Math.Max(ticks, BaseDelay.Ticks));
+        var baseTicks = Math.Max(0L, BaseDelay.Ticks);
+        var maxTicks = Math.Max(baseTicks, MaxDelay.Ticks);
+        if (baseTicks == 0 || attempt <= 1)
+        {
+            return TimeSpan.FromTicks(baseTicks);
+        }
+
+        // Exponential: base * 2^(attempt-1), capped without signed shift or multiply overflow.
+        var exponent = Math.Min(attempt - 1, 62);
+        var multiplier = 1L << exponent;
+        var ticks = multiplier > maxTicks / baseTicks ? maxTicks : baseTicks * multiplier;
+        return TimeSpan.FromTicks(ticks);
     }
 }
 

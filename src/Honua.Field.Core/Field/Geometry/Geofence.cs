@@ -19,9 +19,9 @@ public sealed record Geofence
     public Geofence(FieldGeoPoint center, double radiusMeters)
     {
         ArgumentNullException.ThrowIfNull(center);
-        if (radiusMeters <= 0 || double.IsNaN(radiusMeters))
+        if (!double.IsFinite(radiusMeters) || radiusMeters <= 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(radiusMeters), radiusMeters, "Radius must be positive.");
+            throw new ArgumentOutOfRangeException(nameof(radiusMeters), radiusMeters, "Radius must be positive and finite.");
         }
 
         Center = center;

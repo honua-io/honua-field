@@ -163,10 +163,10 @@ public sealed class SyncAttributeFilter
         {
             "=" => r => ValuesEqual(Lookup(r, field), literal),
             "!=" or "<>" => r => !ValuesEqual(Lookup(r, field), literal),
-            "<" => r => Compare(Lookup(r, field), literal) < 0,
-            "<=" => r => Compare(Lookup(r, field), literal) <= 0,
-            ">" => r => Compare(Lookup(r, field), literal) > 0,
-            ">=" => r => Compare(Lookup(r, field), literal) >= 0,
+            "<" => r => CompareOrdered(Lookup(r, field), literal, static c => c < 0),
+            "<=" => r => CompareOrdered(Lookup(r, field), literal, static c => c <= 0),
+            ">" => r => CompareOrdered(Lookup(r, field), literal, static c => c > 0),
+            ">=" => r => CompareOrdered(Lookup(r, field), literal, static c => c >= 0),
             _ when IsKeyword(op, "LIKE") => CompileLike(field, literal),
             _ => throw new FormatException($"Unsupported operator '{op}'."),
         };
@@ -279,19 +279,22 @@ public sealed class SyncAttributeFilter
             StringComparison.OrdinalIgnoreCase);
     }
 
-    private static int Compare(object? value, object? literal)
+    private static bool CompareOrdered(object? value, object? literal, Func<int, bool> test)
     {
-        if (TryAsDouble(value, out var a) && TryAsDouble(literal, out var b))
+        if (value is null || literal is null)
         {
-            return a.CompareTo(b);
+            return false;
         }
 
-        // A non-numeric (or absent) value can't satisfy an ordered comparison; sort
-        // it below the literal so > / >= reject it and < / <= accept nothing absurd.
-        return string.Compare(
+        if (TryAsDouble(value, out var a) && TryAsDouble(literal, out var b))
+        {
+            return !double.IsNaN(a) && !double.IsNaN(b) && test(a.CompareTo(b));
+        }
+
+        return test(string.Compare(
             Convert.ToString(value, CultureInfo.InvariantCulture),
             Convert.ToString(literal, CultureInfo.InvariantCulture),
-            StringComparison.OrdinalIgnoreCase);
+            StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool TryAsDouble(object? value, out double result)

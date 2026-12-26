@@ -29,6 +29,15 @@ public sealed class GpsAverager
     public void Add(FieldGeoPoint fix)
     {
         ArgumentNullException.ThrowIfNull(fix);
+        if (!double.IsFinite(fix.Latitude) || !double.IsFinite(fix.Longitude))
+        {
+            throw new ArgumentOutOfRangeException(nameof(fix), "GPS coordinates must be finite.");
+        }
+
+        if (fix.AccuracyMeters is { } acc && (!double.IsFinite(acc) || acc < 0))
+        {
+            throw new ArgumentOutOfRangeException(nameof(fix), "GPS accuracy must be finite and non-negative.");
+        }
 
         _sumLat += fix.Latitude;
         _sumLon += fix.Longitude;

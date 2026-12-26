@@ -125,6 +125,20 @@ public sealed class TileCache
         FieldGeoPoint center, int zoom, double widthPx, double heightPx)
     {
         ArgumentNullException.ThrowIfNull(center);
+        if (zoom is < 0 or > 30)
+        {
+            throw new ArgumentOutOfRangeException(nameof(zoom), zoom, "Zoom must be between 0 and 30.");
+        }
+
+        if (!double.IsFinite(widthPx) || widthPx < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(widthPx), widthPx, "Viewport width must be finite and non-negative.");
+        }
+
+        if (!double.IsFinite(heightPx) || heightPx < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(heightPx), heightPx, "Viewport height must be finite and non-negative.");
+        }
 
         const int tile = WebMercator.TileSize;
         var max = (1 << zoom) - 1;
@@ -169,16 +183,20 @@ public sealed class TileCache
     /// <param name="maxZoom">The highest (most detailed) zoom, inclusive.</param>
     /// <returns>Every tile the area touches across the zoom range.</returns>
     public static IReadOnlyList<TileCoordinate> TilesForArea(GeographicBoundingBox bbox, int minZoom, int maxZoom)
+        => TilesForArea(bbox, minZoom, maxZoom, limit: int.MaxValue);
+
+    internal static IReadOnlyList<TileCoordinate> TilesForArea(
+        GeographicBoundingBox bbox, int minZoom, int maxZoom, int limit)
     {
         ArgumentNullException.ThrowIfNull(bbox);
-        if (minZoom < 0)
+        if (minZoom is < 0 or > 30)
         {
-            throw new ArgumentOutOfRangeException(nameof(minZoom), "Zoom must be non-negative.");
+            throw new ArgumentOutOfRangeException(nameof(minZoom), minZoom, "Zoom must be between 0 and 30.");
         }
 
-        if (maxZoom < minZoom)
+        if (maxZoom < minZoom || maxZoom > 30)
         {
-            throw new ArgumentOutOfRangeException(nameof(maxZoom), "maxZoom must be >= minZoom.");
+            throw new ArgumentOutOfRangeException(nameof(maxZoom), maxZoom, "maxZoom must be between minZoom and 30.");
         }
 
         var tiles = new List<TileCoordinate>();
@@ -201,20 +219,10 @@ public sealed class TileCache
 
             if (bbox.CrossesAntimeridian && westX > eastX)
             {
-                for (var x = Math.Max(0, westX); x <= max; x++)
+                if (!AddRange(tiles, z, Math.Max(0, westX), max, startY, endY, limit)
+                    || !AddRange(tiles, z, 0, Math.Min(max, eastX), startY, endY, limit))
                 {
-                    for (var y = startY; y <= endY; y++)
-                    {
-                        tiles.Add(new TileCoordinate(z, x, y));
-                    }
-                }
-
-                for (var x = 0; x <= Math.Min(max, eastX); x++)
-                {
-                    for (var y = startY; y <= endY; y++)
-                    {
-                        tiles.Add(new TileCoordinate(z, x, y));
-                    }
+                    return tiles;
                 }
 
                 continue;
@@ -231,15 +239,31 @@ public sealed class TileCache
                 (westX, eastX) = (eastX, westX);
             }
 
-            for (var x = Math.Max(0, westX); x <= Math.Min(max, eastX); x++)
+            if (!AddRange(tiles, z, Math.Max(0, westX), Math.Min(max, eastX), startY, endY, limit))
             {
-                for (var y = startY; y <= endY; y++)
-                {
-                    tiles.Add(new TileCoordinate(z, x, y));
-                }
+                return tiles;
             }
         }
 
         return tiles;
+    }
+
+    private static bool AddRange(
+        List<TileCoordinate> tiles, int zoom, int startX, int endX, int startY, int endY, int limit)
+    {
+        for (var x = startX; x <= endX; x++)
+        {
+            for (var y = startY; y <= endY; y++)
+            {
+                if (tiles.Count >= limit)
+                {
+                    return false;
+                }
+
+                tiles.Add(new TileCoordinate(zoom, x, y));
+            }
+        }
+
+        return true;
     }
 }

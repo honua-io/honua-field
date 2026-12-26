@@ -32,7 +32,7 @@ public static class NmeaParser
         }
 
         var star = line.LastIndexOf('*');
-        if (star < 1 || star + 3 > line.Length)
+        if (star < 1 || star + 3 != line.Length)
         {
             return false;
         }
@@ -46,7 +46,13 @@ public static class NmeaParser
         byte actual = 0;
         for (var i = 1; i < star; i++)
         {
-            actual ^= (byte)line[i];
+            var ch = line[i];
+            if (ch > 0x7F)
+            {
+                return false;
+            }
+
+            actual ^= (byte)ch;
         }
 
         return actual == expected;

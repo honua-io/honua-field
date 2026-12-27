@@ -147,26 +147,28 @@ public sealed class TileCache
         var originX = cx - widthPx / 2.0;
         var originY = cy - heightPx / 2.0;
 
-        var firstCol = (int)Math.Floor(originX / tile);
-        var firstRow = (int)Math.Floor(originY / tile);
-        var lastCol = (int)Math.Floor((originX + widthPx) / tile);
-        var lastRow = (int)Math.Floor((originY + heightPx) / tile);
+        var minColD = Math.Floor(originX / tile);
+        var maxColD = Math.Floor((originX + widthPx) / tile);
+        var minRowD = Math.Floor(originY / tile);
+        var maxRowD = Math.Floor((originY + heightPx) / tile);
+
+        if (!(maxColD >= 0 && minColD <= max && maxRowD >= 0 && minRowD <= max))
+        {
+            return [];
+        }
+
+        // zoom <= 30 guarantees max <= 1_073_741_823 < int.MaxValue, so clamped
+        // indices stay well within int range and loop increments cannot wrap.
+        var firstCol = (int)Math.Max(0.0, minColD);
+        var lastCol = (int)Math.Min((double)max, maxColD);
+        var firstRow = (int)Math.Max(0.0, minRowD);
+        var lastRow = (int)Math.Min((double)max, maxRowD);
 
         var tiles = new List<TileCoordinate>();
         for (var ty = firstRow; ty <= lastRow; ty++)
         {
-            if (ty < 0 || ty > max)
-            {
-                continue;
-            }
-
             for (var tx = firstCol; tx <= lastCol; tx++)
             {
-                if (tx < 0 || tx > max)
-                {
-                    continue;
-                }
-
                 tiles.Add(new TileCoordinate(zoom, tx, ty));
             }
         }
@@ -183,10 +185,51 @@ public sealed class TileCache
     /// <param name="maxZoom">The highest (most detailed) zoom, inclusive.</param>
     /// <returns>Every tile the area touches across the zoom range.</returns>
     public static IReadOnlyList<TileCoordinate> TilesForArea(GeographicBoundingBox bbox, int minZoom, int maxZoom)
-        => TilesForArea(bbox, minZoom, maxZoom, limit: int.MaxValue);
+    {
+        ValidateAreaArguments(bbox, minZoom, maxZoom);
 
-    internal static IReadOnlyList<TileCoordinate> TilesForArea(
-        GeographicBoundingBox bbox, int minZoom, int maxZoom, int limit)
+        var tiles = new List<TileCoordinate>();
+        for (var z = minZoom; z <= maxZoom; z++)
+        {
+            var (startY, endY, firstStartX, firstEndX, secondStartX, secondEndX) = GetZoomTileRanges(bbox, z);
+            AddRange(tiles, z, firstStartX, firstEndX, startY, endY);
+            if (secondStartX <= secondEndX)
+            {
+                AddRange(tiles, z, secondStartX, secondEndX, startY, endY);
+            }
+        }
+
+        return tiles;
+    }
+
+    /// <summary>
+    /// Computes the exact number of tiles covering a geographic bounding box
+    /// across an inclusive zoom range in O(maxZoom - minZoom) arithmetic without
+    /// allocating the tile list. For zoom in [0, 30], the maximum world total
+    /// (sum of 4^z for z=0..30) is ~1.54e18, which always fits in a signed 64-bit integer.
+    /// </summary>
+    internal static long CountTilesForArea(GeographicBoundingBox bbox, int minZoom, int maxZoom)
+    {
+        ValidateAreaArguments(bbox, minZoom, maxZoom);
+
+        long total = 0;
+        for (var z = minZoom; z <= maxZoom; z++)
+        {
+            var (startY, endY, firstStartX, firstEndX, secondStartX, secondEndX) = GetZoomTileRanges(bbox, z);
+            var rows = (long)endY - startY + 1;
+            var cols = (long)firstEndX - firstStartX + 1;
+            if (secondStartX <= secondEndX)
+            {
+                cols += (long)secondEndX - secondStartX + 1;
+            }
+
+            total += cols * rows;
+        }
+
+        return total;
+    }
+
+    private static void ValidateAreaArguments(GeographicBoundingBox bbox, int minZoom, int maxZoom)
     {
         ArgumentNullException.ThrowIfNull(bbox);
         if (minZoom is < 0 or > 30)
@@ -198,72 +241,54 @@ public sealed class TileCache
         {
             throw new ArgumentOutOfRangeException(nameof(maxZoom), maxZoom, "maxZoom must be between minZoom and 30.");
         }
-
-        var tiles = new List<TileCoordinate>();
-        for (var z = minZoom; z <= maxZoom; z++)
-        {
-            var max = (1 << z) - 1;
-
-            // ToTile already clamps to the valid tile grid; north/west give the
-            // min indices, south/east the max (y grows southward in XYZ).
-            var (westX, minY) = WebMercator.ToTile(new FieldGeoPoint(bbox.MaxLatitude, bbox.MinLongitude), z);
-            var (eastX, maxY) = WebMercator.ToTile(new FieldGeoPoint(bbox.MinLatitude, bbox.MaxLongitude), z);
-
-            if (minY > maxY)
-            {
-                (minY, maxY) = (maxY, minY);
-            }
-
-            var startY = Math.Max(0, minY);
-            var endY = Math.Min(max, maxY);
-
-            if (bbox.CrossesAntimeridian && westX > eastX)
-            {
-                if (!AddRange(tiles, z, Math.Max(0, westX), max, startY, endY, limit)
-                    || !AddRange(tiles, z, 0, Math.Min(max, eastX), startY, endY, limit))
-                {
-                    return tiles;
-                }
-
-                continue;
-            }
-
-            if (bbox.CrossesAntimeridian)
-            {
-                // At very low zoom (e.g., z=0), both edges fall into the same tile range.
-                westX = 0;
-                eastX = max;
-            }
-            else if (westX > eastX)
-            {
-                (westX, eastX) = (eastX, westX);
-            }
-
-            if (!AddRange(tiles, z, Math.Max(0, westX), Math.Min(max, eastX), startY, endY, limit))
-            {
-                return tiles;
-            }
-        }
-
-        return tiles;
     }
 
-    private static bool AddRange(
-        List<TileCoordinate> tiles, int zoom, int startX, int endX, int startY, int endY, int limit)
+    private static (int StartY, int EndY, int FirstStartX, int FirstEndX, int SecondStartX, int SecondEndX)
+        GetZoomTileRanges(GeographicBoundingBox bbox, int zoom)
+    {
+        var max = (1 << zoom) - 1;
+
+        // ToTile already clamps to the valid tile grid; north/west give the
+        // min indices, south/east the max (y grows southward in XYZ).
+        var (westX, minY) = WebMercator.ToTile(new FieldGeoPoint(bbox.MaxLatitude, bbox.MinLongitude), zoom);
+        var (eastX, maxY) = WebMercator.ToTile(new FieldGeoPoint(bbox.MinLatitude, bbox.MaxLongitude), zoom);
+
+        if (minY > maxY)
+        {
+            (minY, maxY) = (maxY, minY);
+        }
+
+        var startY = Math.Max(0, minY);
+        var endY = Math.Min(max, maxY);
+
+        if (bbox.CrossesAntimeridian && westX > eastX)
+        {
+            return (startY, endY, Math.Max(0, westX), max, 0, Math.Min(max, eastX));
+        }
+
+        if (bbox.CrossesAntimeridian)
+        {
+            // At very low zoom (e.g., z=0), both edges fall into the same tile range.
+            westX = 0;
+            eastX = max;
+        }
+        else if (westX > eastX)
+        {
+            (westX, eastX) = (eastX, westX);
+        }
+
+        return (startY, endY, Math.Max(0, westX), Math.Min(max, eastX), 1, 0);
+    }
+
+    private static void AddRange(
+        List<TileCoordinate> tiles, int zoom, int startX, int endX, int startY, int endY)
     {
         for (var x = startX; x <= endX; x++)
         {
             for (var y = startY; y <= endY; y++)
             {
-                if (tiles.Count >= limit)
-                {
-                    return false;
-                }
-
                 tiles.Add(new TileCoordinate(zoom, x, y));
             }
         }
-
-        return true;
     }
 }

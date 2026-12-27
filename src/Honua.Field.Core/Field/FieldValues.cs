@@ -15,12 +15,18 @@ namespace Honua.Field.Core.Field;
 /// </summary>
 internal static class FieldValues
 {
-    /// <summary>Loosely-typed equality: numeric when both coerce to numbers, else case-insensitive text.</summary>
+    /// <summary>Loosely-typed equality: numeric when both coerce to finite numbers, else case-insensitive text.</summary>
     public static bool AreEqual(object? left, object? right)
     {
         if (left is null && right is null)
         {
             return true;
+        }
+
+        if ((left is double ld && double.IsNaN(ld)) || (left is float lf && float.IsNaN(lf)) ||
+            (right is double rd && double.IsNaN(rd)) || (right is float rf && float.IsNaN(rf)))
+        {
+            return false;
         }
 
         if (TryAsDouble(left, out var l) && TryAsDouble(right, out var r))
@@ -31,7 +37,7 @@ internal static class FieldValues
         return string.Equals(ToText(left), ToText(right), StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Attempts to coerce a value to a <see cref="double"/>.</summary>
+    /// <summary>Attempts to coerce a value to a finite <see cref="double"/>.</summary>
     public static bool TryAsDouble(object? value, out double parsed)
     {
         switch (value)
@@ -39,17 +45,27 @@ internal static class FieldValues
             case null:
                 parsed = default;
                 return false;
-            case double d: parsed = d; return true;
-            case float f: parsed = f; return true;
-            case decimal m: parsed = (double)m; return true;
-            case int i: parsed = i; return true;
-            case long l: parsed = l; return true;
+            case double d:
+                parsed = d;
+                return double.IsFinite(d);
+            case float f:
+                parsed = f;
+                return float.IsFinite(f);
+            case decimal m:
+                parsed = (double)m;
+                return true;
+            case int i:
+                parsed = i;
+                return true;
+            case long l:
+                parsed = l;
+                return true;
             default:
                 return double.TryParse(
                     Convert.ToString(value, CultureInfo.InvariantCulture),
                     NumberStyles.Any,
                     CultureInfo.InvariantCulture,
-                    out parsed);
+                    out parsed) && double.IsFinite(parsed);
         }
     }
 

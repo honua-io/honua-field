@@ -38,9 +38,11 @@ public static class OfflineAreaPlanner
             throw new ArgumentOutOfRangeException(nameof(maxTiles), "maxTiles must be positive.");
         }
 
-        var limit = maxTiles == int.MaxValue ? int.MaxValue : maxTiles + 1;
-        var tiles = TileCache.TilesForArea(bbox, minZoom, maxZoom, limit);
-        return new OfflineAreaPlan(tiles, maxTiles);
+        var totalTileCount = TileCache.CountTilesForArea(bbox, minZoom, maxZoom);
+        var tiles = totalTileCount > maxTiles
+            ? []
+            : TileCache.TilesForArea(bbox, minZoom, maxZoom);
+        return new OfflineAreaPlan(tiles, totalTileCount, maxTiles);
     }
 }
 
@@ -48,20 +50,39 @@ public static class OfflineAreaPlanner
 public sealed class OfflineAreaPlan
 {
     internal OfflineAreaPlan(IReadOnlyList<TileCoordinate> tiles, int maxTiles)
+        : this(tiles, tiles.Count, maxTiles)
+    {
+    }
+
+    internal OfflineAreaPlan(IReadOnlyList<TileCoordinate> tiles, long totalTileCount, int maxTiles)
     {
         Tiles = tiles;
+        TotalTileCount = totalTileCount;
         MaxTiles = maxTiles;
     }
 
-    /// <summary>Every tile the area requires across the zoom range.</summary>
+    /// <summary>
+    /// Every tile the area requires across the zoom range, or empty when
+    /// <see cref="ExceedsCap"/> is <see langword="true"/> so oversized plans
+    /// do not allocate unbounded tile lists.
+    /// </summary>
     public IReadOnlyList<TileCoordinate> Tiles { get; }
 
-    /// <summary>The number of tiles to download.</summary>
-    public int Count => Tiles.Count;
+    /// <summary>
+    /// The exact number of tiles required across the zoom range, computed in
+    /// O(maxZoom - minZoom) arithmetic without materialising oversized tile lists.
+    /// </summary>
+    public long TotalTileCount { get; }
+
+    /// <summary>
+    /// The number of tiles to download, clamped to <see cref="int.MaxValue"/>
+    /// when <see cref="TotalTileCount"/> exceeds 32-bit range.
+    /// </summary>
+    public int Count => TotalTileCount > int.MaxValue ? int.MaxValue : (int)TotalTileCount;
 
     /// <summary>The cap the plan was measured against.</summary>
     public int MaxTiles { get; }
 
     /// <summary>Whether the area is larger than the allowed cap.</summary>
-    public bool ExceedsCap => Count > MaxTiles;
+    public bool ExceedsCap => TotalTileCount > MaxTiles;
 }

@@ -96,23 +96,123 @@ public class DeepAuditSyncGeoOfflineTests
     }
 
     [Fact]
-    public void FieldValues_AreEqual_matches_same_signed_infinities()
+    public void SyncAttributeFilter_handles_rehydrated_JsonElement_values_and_NaN_equality()
     {
+        var jsonNum = JsonDocument.Parse("5").RootElement.Clone();
+        var jsonNumericString = JsonDocument.Parse("\"5\"").RootElement.Clone();
+        var jsonNull = JsonDocument.Parse("null").RootElement.Clone();
+        var jsonText = JsonDocument.Parse("\"abc\"").RootElement.Clone();
+        var jsonTrue = JsonDocument.Parse("true").RootElement.Clone();
+        var jsonFalse = JsonDocument.Parse("false").RootElement.Clone();
+        var jsonOverflow = JsonDocument.Parse("1e9999").RootElement.Clone();
+
+        var record = RecordWith(
+            "r-json",
+            ("depth", jsonNum),
+            ("depthText", jsonNumericString),
+            ("photo", jsonNull),
+            ("undefinedField", default(JsonElement)),
+            ("status", jsonText),
+            ("active", jsonTrue),
+            ("archived", jsonFalse),
+            ("huge", jsonOverflow));
+
+        Assert.True(SyncAttributeFilter.Parse("depth < 10").Matches(record));
+        Assert.False(SyncAttributeFilter.Parse("depth > 10").Matches(record));
+        Assert.True(SyncAttributeFilter.Parse("depth = 5").Matches(record));
+        Assert.True(SyncAttributeFilter.Parse("depth IN (5, 10)").Matches(record));
+        Assert.True(SyncAttributeFilter.Parse("depthText < 10").Matches(record));
+        Assert.True(SyncAttributeFilter.Parse("photo IS NULL").Matches(record));
+        Assert.False(SyncAttributeFilter.Parse("photo IS NOT NULL").Matches(record));
+        Assert.False(SyncAttributeFilter.Parse("photo < 10").Matches(record));
+        Assert.True(SyncAttributeFilter.Parse("undefinedField IS NULL").Matches(record));
+        Assert.True(SyncAttributeFilter.Parse("status = 'abc'").Matches(record));
+        Assert.True(SyncAttributeFilter.Parse("status LIKE 'a%'").Matches(record));
+        Assert.True(SyncAttributeFilter.Parse("active = true").Matches(record));
+        Assert.True(SyncAttributeFilter.Parse("archived = false").Matches(record));
+        Assert.False(SyncAttributeFilter.Parse("huge > 10").Matches(record));
+        Assert.False(SyncAttributeFilter.Parse("huge = '1e500'").Matches(record));
+
+        // NaN must never compare equal to NaN (bare literal or quoted).
+        var nanRecord = RecordWith("r-nan", ("depth", double.NaN));
+        Assert.False(SyncAttributeFilter.Parse("depth = NaN").Matches(nanRecord));
+        Assert.False(SyncAttributeFilter.Parse("depth = 'NaN'").Matches(nanRecord));
+        Assert.True(SyncAttributeFilter.Parse("depth != NaN").Matches(nanRecord));
+        Assert.False(SyncAttributeFilter.Parse("depth = NaN").Matches(RecordWith("r-text", ("depth", "NaN"))));
+        Assert.True(SyncAttributeFilter.Parse("name = 'Nan'").Matches(RecordWith("r-name", ("name", "Nan"))));
+    }
+
+    [Fact]
+    public void FieldValues_rejects_non_finite_numeric_coercion_and_NaN_equality()
+    {
+        Assert.False(FieldValues.TryAsDouble(double.PositiveInfinity, out _));
+        Assert.False(FieldValues.TryAsDouble(double.NegativeInfinity, out _));
+        Assert.False(FieldValues.TryAsDouble(double.NaN, out _));
+        Assert.False(FieldValues.TryAsDouble("1e9999", out _));
+        Assert.False(FieldValues.TryAsDouble("1e500", out _));
+
+        // Overflowing numeric strings must not collapse to +Infinity and compare equal.
+        Assert.False(FieldValues.AreEqual("1e9999", "1e500"));
+        Assert.False(FieldValues.AreEqual("1e9999", double.PositiveInfinity));
+
+        // Matching infinities still compare equal lexically; NaN never equals anything.
         Assert.True(FieldValues.AreEqual(double.PositiveInfinity, double.PositiveInfinity));
         Assert.True(FieldValues.AreEqual(double.NegativeInfinity, double.NegativeInfinity));
         Assert.False(FieldValues.AreEqual(double.PositiveInfinity, double.NegativeInfinity));
         Assert.False(FieldValues.AreEqual(double.NaN, double.NaN));
+        Assert.False(FieldValues.AreEqual(double.NaN, "NaN"));
+        Assert.False(FieldValues.AreEqual(float.NaN, float.NaN));
     }
 
     [Fact]
-    public void OfflineAreaPlanner_detects_cap_exceeded_without_allocating_billions_of_tiles()
+    public void OfflineAreaPlanner_reports_exact_count_and_detects_cap_without_allocating_tiles()
     {
-        var world = new GeographicBoundingBox(-179.9, -85.0, 179.9, 85.0);
-        var plan = OfflineAreaPlanner.Plan(world, 0, 10, maxTiles: 100);
+        var fullWorld = new GeographicBoundingBox(-180.0, -WebMercator.MaxLatitude, 180.0, WebMercator.MaxLatitude);
+        var plan = OfflineAreaPlanner.Plan(fullWorld, 0, 10, maxTiles: 100);
 
+        // Sum of 4^z for z=0..10 = (4^11 - 1) / 3 = 1,398,101.
+        const long expectedZ0To10 = 1_398_101L;
         Assert.True(plan.ExceedsCap);
-        Assert.True(plan.Count > 100);
-        Assert.True(plan.Count <= 101);
+        Assert.Equal(expectedZ0To10, plan.TotalTileCount);
+        Assert.Equal((int)expectedZ0To10, plan.Count);
+        Assert.Empty(plan.Tiles);
+
+        // Exact count matches materialized TilesForArea for antimeridian-crossing boxes too.
+        var crossing = new GeographicBoundingBox(170.0, -10.0, -170.0, 10.0);
+        var expectedCrossing = TileCache.TilesForArea(crossing, 0, 4).Count;
+        var cappedCrossing = OfflineAreaPlanner.Plan(crossing, 0, 4, maxTiles: 5);
+        Assert.True(cappedCrossing.ExceedsCap);
+        Assert.Equal(expectedCrossing, cappedCrossing.TotalTileCount);
+        Assert.Equal(expectedCrossing, cappedCrossing.Count);
+        Assert.Empty(cappedCrossing.Tiles);
+
+        // Even when maxTiles == int.MaxValue, an area exceeding int.MaxValue tiles flags ExceedsCap
+        // and reports exact TotalTileCount while clamping Count cleanly to int.MaxValue.
+        var hugePlan = OfflineAreaPlanner.Plan(fullWorld, 0, 16, maxTiles: int.MaxValue);
+        const long expectedZ0To16 = 5_726_623_061L;
+        Assert.True(hugePlan.ExceedsCap);
+        Assert.Equal(expectedZ0To16, hugePlan.TotalTileCount);
+        Assert.Equal(int.MaxValue, hugePlan.Count);
+        Assert.Empty(hugePlan.Tiles);
+    }
+
+    [Theory]
+    [InlineData(1e15, 1e15)]
+    [InlineData(1e9, 1e9)]
+    public void TileCache_TilesNeededForViewport_clamps_huge_finite_viewports_without_hanging(
+        double widthPx, double heightPx)
+    {
+        var tiles = TileCache.TilesNeededForViewport(new FieldGeoPoint(0, 0), zoom: 0, widthPx, heightPx);
+
+        var single = Assert.Single(tiles);
+        Assert.Equal(new TileCoordinate(0, 0, 0), single);
+    }
+
+    [Fact]
+    public void TileCache_TilesNeededForViewport_returns_empty_when_viewport_is_off_world()
+    {
+        var tiles = TileCache.TilesNeededForViewport(new FieldGeoPoint(0, 1000), zoom: 0, widthPx: 100, heightPx: 100);
+        Assert.Empty(tiles);
     }
 
     [Theory]

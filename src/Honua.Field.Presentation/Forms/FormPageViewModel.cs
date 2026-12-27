@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Windows.Input;
 using Honua.Field.Core.Field.Forms;
 using Honua.Field.Presentation.Mvvm;
@@ -141,6 +142,16 @@ public sealed class FormPageViewModel : ObservableObject
         return IsSubmitted;
     }
 
+    /// <summary>Re-validates the form and raises <see cref="ValidationFailed"/> when invalid.</summary>
+    public void RequestValidationAnnouncement()
+    {
+        RefreshAll();
+        if (!CanSubmit && !string.IsNullOrWhiteSpace(ValidationAnnouncement))
+        {
+            ValidationFailed?.Invoke(this, ValidationAnnouncement);
+        }
+    }
+
     private void Submit()
     {
         var result = IsSubmitted ? _session.Validate() : _session.Submit();
@@ -194,8 +205,8 @@ public sealed class FormPageViewModel : ObservableObject
             .Select(error => ResolveErrorLabel(error.FieldId))
             .Distinct(StringComparer.Ordinal)
             .ToArray();
-        var noun = validation.Errors.Count == 1 ? "field needs" : "fields need";
-        return $"{validation.Errors.Count} {noun} attention: {string.Join(", ", labels)}.";
+        var noun = labels.Length == 1 ? "field needs" : "fields need";
+        return $"{labels.Length} {noun} attention: {string.Join(", ", labels)}.";
     }
 
     private string BuildValidationAnnouncement(FormValidationResult validation)
@@ -204,7 +215,7 @@ public sealed class FormPageViewModel : ObservableObject
         return $"Cannot submit. {string.Join(" ", details)}";
     }
 
-    private string ResolveErrorLabel(string fieldId)
+    internal string ResolveErrorLabel(string fieldId)
     {
         var scalar = Fields.FirstOrDefault(field => string.Equals(field.FieldId, fieldId, StringComparison.OrdinalIgnoreCase));
         if (scalar is not null)
@@ -221,7 +232,7 @@ public sealed class FormPageViewModel : ObservableObject
         var bracket = fieldId.IndexOf('[');
         var close = fieldId.IndexOf(']');
         if (bracket > 0 && close > bracket + 1
-            && int.TryParse(fieldId[(bracket + 1)..close], out var rowIndex)
+            && int.TryParse(fieldId.AsSpan(bracket + 1, close - bracket - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var rowIndex)
             && close + 2 < fieldId.Length && fieldId[close + 1] == '.')
         {
             var sectionId = fieldId[..bracket];
@@ -230,7 +241,7 @@ public sealed class FormPageViewModel : ObservableObject
             var innerLabel = repeat?.Instances.ElementAtOrDefault(rowIndex)?.Fields
                 .FirstOrDefault(f => string.Equals(f.FieldId, innerId, StringComparison.OrdinalIgnoreCase))?.Label ?? innerId;
             var groupLabel = repeat?.Label ?? sectionId;
-            return $"{groupLabel} {rowIndex + 1} {innerLabel}";
+            return $"{groupLabel} {(rowIndex + 1L).ToString(CultureInfo.InvariantCulture)} {innerLabel}";
         }
 
         return fieldId;

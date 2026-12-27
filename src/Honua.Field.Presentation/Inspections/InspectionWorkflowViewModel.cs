@@ -5,6 +5,7 @@ using System.Windows.Input;
 using Honua.Field.Core.Field.Inspections;
 using Honua.Field.Presentation.Forms;
 using Honua.Field.Presentation.Mvvm;
+using Honua.Sdk.Field.Forms;
 
 namespace Honua.Field.Presentation.Inspections;
 
@@ -209,7 +210,7 @@ public sealed class InspectionWorkflowViewModel : ObservableObject
         OverallStatus = outcome.Status;
         ValidationSummary = stepResult.IsValid
             ? string.Empty
-            : $"{stepResult.ValidationErrors.Count} field(s) need attention.";
+            : BuildValidationSummary(stepResult.ValidationErrors);
         FailureSummary = outcome.FailedReasons.Count == 0
             ? string.Empty
             : string.Join(" ", outcome.FailedReasons);
@@ -222,5 +223,15 @@ public sealed class InspectionWorkflowViewModel : ObservableObject
         (PreviousStepCommand as RelayCommand)?.RaiseCanExecuteChanged();
         (NextStepCommand as RelayCommand)?.RaiseCanExecuteChanged();
         (CompleteCommand as RelayCommand)?.RaiseCanExecuteChanged();
+    }
+
+    private string BuildValidationSummary(IReadOnlyList<FormValidationError> errors)
+    {
+        var labels = errors
+            .Select(error => _allFields.TryGetValue(error.FieldId, out var field) ? field.Label : error.FieldId)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var noun = labels.Length == 1 ? "field needs" : "fields need";
+        return $"{labels.Length} {noun} attention: {string.Join(", ", labels)}.";
     }
 }

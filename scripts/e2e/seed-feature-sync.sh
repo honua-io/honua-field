@@ -23,6 +23,30 @@ sed -n '/^CREATE OR REPLACE FUNCTION honua\.seed_metadata_v2_compat_snapshot()/,
     sed "/'type', 'feature-dataset',/a\                    'editing', CASE WHEN layer_id IN (68910, 68930) THEN jsonb_build_object('globalIdField', 'globalid', 'supportsAttachments', layer_id = 68910) END," |
     "${db[@]}"
 "${db[@]}" -1 -f - <<'SQL'
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relname = 'features'
+          AND c.relkind IN ('r', 'p')
+          AND n.nspname IN ('honua', 'public')
+    ) THEN
+        RAISE EXCEPTION 'Could not find a physical features table in schema honua or public';
+    END IF;
+END;
+$$;
+-- Older pinned servers can keep the base table in public while exposing honua.features
+-- as a view; newer servers store the base table directly in honua.features.
+SELECT format('%I.%I', n.nspname, c.relname) AS feature_table
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relname = 'features'
+  AND c.relkind IN ('r', 'p')
+  AND n.nspname IN ('honua', 'public')
+ORDER BY CASE n.nspname WHEN 'honua' THEN 0 ELSE 1 END
+LIMIT 1 \gset
 UPDATE honua.services SET metadata = jsonb_set(metadata, '{accessPolicy,allowAnonymousWrite}', 'false')
 WHERE service_name = 'mobile_offline_demo';
 UPDATE honua.layers SET metadata = metadata || jsonb_build_object(
@@ -31,7 +55,7 @@ UPDATE honua.layers SET metadata = metadata || jsonb_build_object(
 WHERE layer_id = 68910;
 -- Give the CRS regression its own empty layer with the editable point fixture's schema.
 DELETE FROM honua.service_layers WHERE service_name = 'mobile_offline_demo' AND layer_id = 68930;
-DELETE FROM features WHERE layer_id = 68930;
+DELETE FROM :feature_table WHERE layer_id = 68930;
 DELETE FROM honua.layer_fields WHERE layer_id = 68930;
 DELETE FROM honua.layers WHERE layer_id = 68930;
 INSERT INTO honua.layers (
@@ -55,22 +79,31 @@ INSERT INTO honua.service_layers (service_name, layer_id, layer_order)
 VALUES ('mobile_offline_demo', 68930, 2);
 
 -- Put a known ring by the Geometry editor’s default view for offline tap and drag checks.
-DELETE FROM features WHERE layer_id = 68920 AND objectid = 6892003;
-INSERT INTO features (objectid, layer_id, geometry, attributes)
+DELETE FROM :feature_table WHERE layer_id = 68920 AND objectid = 6892003;
+INSERT INTO :feature_table (objectid, layer_id, geometry, attributes)
 VALUES (6892003, 68920,
         ST_GeomFromText('POLYGON((-157.81 21.31,-157.81 21.3104,-157.8096 21.3104,-157.8096 21.31,-157.81 21.31))', 4326),
         '{"globalid":"field-downloaded-snap","zone_name":"Snap fixture","zone_status":"active","sync_version":1}'::jsonb);
 
 SELECT honua.seed_metadata_v2_compat_snapshot();
--- The installed-app inspection fixture can leave honua.features as a view over
--- public.features. Server activation targets honua.features first, so provision
--- the native edit indexes on the same physical relation the seed writes.
+-- Provision the native edit indexes on the same physical relation resolved above.
 DO $$
 DECLARE
-    feature_table regclass := 'features'::regclass;
+    feature_table regclass;
     fixture_layer integer;
     index_name text;
 BEGIN
+    SELECT c.oid::regclass INTO feature_table
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relname = 'features'
+      AND c.relkind IN ('r', 'p')
+      AND n.nspname IN ('honua', 'public')
+    ORDER BY CASE n.nspname WHEN 'honua' THEN 0 ELSE 1 END
+    LIMIT 1;
+    IF feature_table IS NULL THEN
+        RAISE EXCEPTION 'Could not find a physical features table in schema honua or public';
+    END IF;
     FOREACH fixture_layer IN ARRAY ARRAY[68910, 68930] LOOP
         index_name := 'idx_features_gid_' || md5(fixture_layer::text || ':globalid');
         EXECUTE format(

@@ -190,5 +190,47 @@ public class DeepAuditSyncGeoOfflineTests
         // '\u0147' truncates to 0x47 ('G'), colliding with ASCII 'G' if not rejected.
         var nonAscii = "$G\u0150GGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47";
         Assert.False(NmeaParser.ValidateChecksum(nonAscii));
+
+        // Leading whitespace in checksum and whitespace/sign/exponent in time/lat/lon must be rejected.
+        Assert.False(NmeaParser.ValidateChecksum("$A* 4"));
+        Assert.Null(NmeaParser.ParseTime("1235 9"));
+        Assert.Null(NmeaParser.ParseTime("12351e1"));
+        Assert.Null(NmeaParser.ParseTime("1235+9"));
+        Assert.Null(NmeaParser.ParseTime("123519."));
+        Assert.Null(NmeaParser.ParseLatitude(" 4807.038", "N"));
+        Assert.Null(NmeaParser.ParseLatitude("+4807.038", "N"));
+        Assert.Null(NmeaParser.ParseLatitude("4.807038e3", "N"));
+        Assert.Null(NmeaParser.ParseLongitude("01131.000 ", "E"));
+        Assert.Null(NmeaParser.ParseLongitude("1.131e4", "E"));
+    }
+
+    [Fact]
+    public void GeoSnapping_rejects_non_finite_and_null_candidate_vertices()
+    {
+        var origin = new FieldGeoPoint(0.0, 0.0);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            GeoSnapping.Snap(origin, [new FieldGeoPoint(double.NaN, 0.0)], 5.0));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            GeoSnapping.Snap(origin, [new FieldGeoPoint(0.0, double.PositiveInfinity)], 5.0));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            GeoSnapping.Snap(origin, [new FieldGeoPoint(1e308, 0.0)], 5.0));
+        Assert.Throws<ArgumentException>(() =>
+            GeoSnapping.Snap(origin, new FieldGeoPoint[] { null! }, 5.0));
+    }
+
+    [Fact]
+    public void GroundProjection_handles_huge_finite_bearing_without_NaN()
+    {
+        var pose = new CapturePose(new FieldGeoPoint(21.31, -157.81), BearingDegrees: 1e308, HorizontalFovDegrees: 60.0);
+
+        var offset = GroundProjection.OffsetFor(pose, normalizedX: 0.5, groundRangeMeters: 100.0);
+        var projected = GroundProjection.ProjectToGround(pose, normalizedX: 0.5, groundRangeMeters: 100.0);
+
+        Assert.True(double.IsFinite(offset.EastMeters));
+        Assert.True(double.IsFinite(offset.NorthMeters));
+        Assert.Equal(100.0, offset.RangeMeters, 6);
+        Assert.True(double.IsFinite(projected.Latitude));
+        Assert.True(double.IsFinite(projected.Longitude));
     }
 }

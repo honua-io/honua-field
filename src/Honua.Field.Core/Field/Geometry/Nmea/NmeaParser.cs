@@ -38,7 +38,9 @@ public static class NmeaParser
         }
 
         var checksumText = line.Substring(star + 1, 2);
-        if (!byte.TryParse(checksumText, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var expected))
+        if (!char.IsAsciiHexDigit(checksumText[0])
+            || !char.IsAsciiHexDigit(checksumText[1])
+            || !byte.TryParse(checksumText, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var expected))
         {
             return false;
         }
@@ -94,7 +96,10 @@ public static class NmeaParser
             return null;
         }
 
-        if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var raw) || !double.IsFinite(raw) || raw < 0)
+        if (!IsUnsignedDecimal(value)
+            || !double.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var raw)
+            || !double.IsFinite(raw)
+            || raw < 0)
         {
             return null;
         }
@@ -131,9 +136,11 @@ public static class NmeaParser
             return null;
         }
 
-        if (!int.TryParse(value.AsSpan(0, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var hours)
+        var secondsSpan = value.AsSpan(4);
+        if (!IsValidNmeaSeconds(secondsSpan)
+            || !int.TryParse(value.AsSpan(0, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var hours)
             || !int.TryParse(value.AsSpan(2, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var minutes)
-            || !double.TryParse(value.AsSpan(4), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
+            || !double.TryParse(secondsSpan, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var seconds))
         {
             return null;
         }
@@ -182,4 +189,65 @@ public static class NmeaParser
     /// <summary>Parses an invariant-culture integer field, returning null for an empty/invalid field.</summary>
     internal static int? ParseInt(string? value)
         => int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) ? result : null;
+
+    private static bool IsUnsignedDecimal(ReadOnlySpan<char> span)
+    {
+        if (span.IsEmpty)
+        {
+            return false;
+        }
+
+        var sawDot = false;
+        var sawDigit = false;
+        foreach (var ch in span)
+        {
+            if (ch == '.')
+            {
+                if (sawDot)
+                {
+                    return false;
+                }
+
+                sawDot = true;
+            }
+            else if (char.IsAsciiDigit(ch))
+            {
+                sawDigit = true;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        return sawDigit;
+    }
+
+    private static bool IsValidNmeaSeconds(ReadOnlySpan<char> span)
+    {
+        if (span.Length < 2 || !char.IsAsciiDigit(span[0]) || !char.IsAsciiDigit(span[1]))
+        {
+            return false;
+        }
+
+        if (span.Length == 2)
+        {
+            return true;
+        }
+
+        if (span[2] != '.' || span.Length == 3)
+        {
+            return false;
+        }
+
+        foreach (var ch in span[3..])
+        {
+            if (!char.IsAsciiDigit(ch))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }

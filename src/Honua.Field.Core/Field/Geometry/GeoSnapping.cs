@@ -95,11 +95,29 @@ public static class GeoSnapping
         double LocalLatitude(FieldGeoPoint vertex) => (vertex.Latitude - point.Latitude) * MetersPerDegreeLat;
 
         var origin = LocalGeometry.CreatePoint(new Coordinate(0, 0));
+        var pointLon = WrapLongitude(point.Longitude);
         var vertices = new Coordinate[candidate.Count];
         for (var i = 0; i < vertices.Length; i++)
         {
             var vertex = candidate[i];
-            vertices[i] = new Coordinate(WrapLongitude(vertex.Longitude - point.Longitude) * lonScale, LocalLatitude(vertex));
+            if (vertex is null)
+            {
+                throw new ArgumentException("Candidate vertices must not contain null entries.", nameof(candidate));
+            }
+
+            if (!double.IsFinite(vertex.Latitude) || !double.IsFinite(vertex.Longitude))
+            {
+                throw new ArgumentOutOfRangeException(nameof(candidate), "Candidate vertex coordinates must be finite.");
+            }
+
+            var localX = WrapLongitude(WrapLongitude(vertex.Longitude) - pointLon) * lonScale;
+            var localY = LocalLatitude(vertex);
+            if (!double.IsFinite(localX) || !double.IsFinite(localY))
+            {
+                throw new ArgumentOutOfRangeException(nameof(candidate), "Candidate vertex coordinates overflow local tangent-plane space.");
+            }
+
+            vertices[i] = new Coordinate(localX, localY);
         }
 
         var nearestVertex = HonuaPlanarGeometryAnalyzer.FindNearestVertex(LocalGeometry.CreateMultiPointFromCoords(vertices), origin);
@@ -110,10 +128,11 @@ public static class GeoSnapping
         {
             var start = candidate[i];
             var end = candidate[(i + 1) % candidate.Count];
-            var delta = WrapLongitude(end.Longitude - start.Longitude);
+            var startLon = WrapLongitude(start.Longitude);
+            var delta = WrapLongitude(WrapLongitude(end.Longitude) - startLon);
             // Unwrap each short segment as a unit to keep edges across the
             // antimeridian from crossing the capture origin on the far side.
-            var midpoint = WrapLongitude(start.Longitude - point.Longitude) + delta / 2;
+            var midpoint = WrapLongitude(startLon - pointLon) + delta / 2;
             var localStart = WrapLongitude(midpoint) - delta / 2;
             segments[i] = LocalGeometry.CreateLineString(
             [

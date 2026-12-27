@@ -105,7 +105,8 @@ public sealed class ServerCredentialVerifier
         {
             using var document = JsonDocument.Parse(json);
             var root = document.RootElement;
-            if (!root.TryGetProperty("token", out var tokenElement)
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("token", out var tokenElement)
                 || tokenElement.ValueKind != JsonValueKind.String)
             {
                 return null; // error / wrong credentials — no token issued
@@ -117,9 +118,20 @@ public sealed class ServerCredentialVerifier
                 return null;
             }
 
-            var expiresUtc = root.TryGetProperty("expires", out var e) && e.TryGetInt64(out var ms)
-                ? DateTimeOffset.FromUnixTimeMilliseconds(ms)
-                : DateTimeOffset.UtcNow.AddHours(1);
+            DateTimeOffset expiresUtc;
+            if (root.TryGetProperty("expires", out var e) && e.ValueKind == JsonValueKind.Number)
+            {
+                if (!e.TryGetInt64(out var ms) || ms is < -62_135_596_800_000L or > 253_402_300_799_999L)
+                {
+                    return null;
+                }
+
+                expiresUtc = DateTimeOffset.FromUnixTimeMilliseconds(ms);
+            }
+            else
+            {
+                expiresUtc = DateTimeOffset.UtcNow.AddHours(1);
+            }
 
             var roles = RoleClaimParser.ExtractRoles(root, token);
 

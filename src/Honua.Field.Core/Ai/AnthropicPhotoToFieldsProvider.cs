@@ -351,9 +351,21 @@ public sealed class AnthropicPhotoToFieldsProvider : IPhotoToFieldsProvider
         switch (type)
         {
             case FormFieldType.Numeric:
-                if (double.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out var number))
+                if (double.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out var number)
+                    && double.IsFinite(number))
                 {
-                    return number == Math.Floor(number) && !double.IsInfinity(number) ? (object)(long)number : number;
+                    if (number == Math.Floor(number)
+                        && number >= long.MinValue
+                        && number < 9223372036854775808.0)
+                    {
+                        var asLong = (long)number;
+                        if (asLong == number)
+                        {
+                            return asLong;
+                        }
+                    }
+
+                    return number;
                 }
 
                 return text;
@@ -379,7 +391,7 @@ public sealed class AnthropicPhotoToFieldsProvider : IPhotoToFieldsProvider
             _ => 0.0,
         };
 
-        return Math.Clamp(raw, 0.0, 1.0);
+        return double.IsFinite(raw) ? Math.Clamp(raw, 0.0, 1.0) : 0.0;
     }
 
     private async Task<(string Base64Image, string MediaType)> LoadAndPrepareImageAsync(
@@ -433,6 +445,10 @@ public sealed class AnthropicPhotoToFieldsProvider : IPhotoToFieldsProvider
         try
         {
             return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {

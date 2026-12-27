@@ -17,18 +17,26 @@ public static partial class SecretScrubber
     /// <summary>Placeholder substituted for a redacted secret.</summary>
     public const string Redacted = "***REDACTED***";
 
-    // key=value / key: value where the key names a sensitive field.
+    // URL userinfo credentials, including passwords containing '@' (e.g. postgres://user:p@ss@host/db).
     [GeneratedRegex(
-        @"(?i)\b(password|passwd|pwd|secret|token|access[_-]?token|refresh[_-]?token|api[_-]?key|apikey|authorization|auth|bearer|client[_-]?secret|private[_-]?key)\b(\s*[:=]\s*|\s+)(""[^""]*""|'[^']*'|\S+)",
-        RegexOptions.CultureInvariant)]
+        @"(?i)\b(?<scheme>[a-z][a-z0-9+.-]{0,31}://)(?<userinfo>[^/?#\s""'\\]+@)",
+        RegexOptions.CultureInvariant,
+        matchTimeoutMilliseconds: 250)]
+    private static partial Regex UrlUserInfo();
+
+    // key=value / key: value where the key names a sensitive field (including JSON and escaped-JSON quotes).
+    [GeneratedRegex(
+        @"(?i)(?<keyQuote>\\?[""']?)(?<key>\b(?:password|passwd|pwd|secret|token|access[_-]?token|refresh[_-]?token|api[_-]?key|apikey|authorization|auth|bearer|client[_-]?secret|private[_-]?key)\b)\k<keyQuote>(?<sep>\s*[:=]\s*|\s+)(?:(?<valQuote>\\"")(?:[^""\\]|\\[^""])*\\""|(?<valQuote>\\')(?:[^'\\]|\\[^'])*\\'|(?<valQuote>"")(?:[^""\\]|\\.)*""|(?<valQuote>')(?:[^'\\]|\\.)*'|[^\s""',;\\}\]]+)",
+        RegexOptions.CultureInvariant,
+        matchTimeoutMilliseconds: 250)]
     private static partial Regex KeyValueSecret();
 
-    // Bearer <token> in an Authorization-style value.
-    [GeneratedRegex(@"(?i)\bBearer\s+[A-Za-z0-9\-._~+/]+=*", RegexOptions.CultureInvariant)]
-    private static partial Regex BearerToken();
+    // Bearer <token> or Basic <credentials> (including user:pass) in an Authorization-style value.
+    [GeneratedRegex(@"(?i)\b(Bearer|Basic)\s+[^\s""',;\\]+", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 250)]
+    private static partial Regex SchemeToken();
 
     // JWT-shaped tokens (three base64url segments).
-    [GeneratedRegex(@"\beyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\beyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 250)]
     private static partial Regex JwtToken();
 
     /// <summary>
@@ -44,9 +52,34 @@ public static partial class SecretScrubber
             return value;
         }
 
-        var scrubbed = BearerToken().Replace(value, $"Bearer {Redacted}");
-        scrubbed = JwtToken().Replace(scrubbed, Redacted);
-        scrubbed = KeyValueSecret().Replace(scrubbed, m => $"{m.Groups[1].Value}{m.Groups[2].Value}{Redacted}");
-        return scrubbed;
+        return ScrubCore(value, static input =>
+        {
+            var scrubbed = UrlUserInfo().Replace(input, static m => $"{m.Groups["scheme"].Value}{Redacted}@");
+            scrubbed = SchemeToken().Replace(scrubbed, static m => $"{m.Groups[1].Value} {Redacted}");
+            scrubbed = JwtToken().Replace(scrubbed, Redacted);
+            scrubbed = KeyValueSecret().Replace(
+                scrubbed,
+                static m =>
+                {
+                    var keyQuote = m.Groups["keyQuote"].Value;
+                    var valQuote = m.Groups["valQuote"].Value;
+                    return $"{keyQuote}{m.Groups["key"].Value}{keyQuote}{m.Groups["sep"].Value}{valQuote}{Redacted}{valQuote}";
+                });
+            return scrubbed;
+        });
+    }
+
+    internal static string ScrubCore(string value, Func<string, string> transform)
+    {
+        try
+        {
+            return transform(value);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // Fail closed: an over-redacted audit note is always preferable to
+            // crashing a caller or persisting an unredacted secret.
+            return Redacted;
+        }
     }
 }

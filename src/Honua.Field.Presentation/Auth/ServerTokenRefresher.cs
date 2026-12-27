@@ -103,7 +103,8 @@ public sealed class ServerTokenRefresher
         {
             using var document = JsonDocument.Parse(json);
             var root = document.RootElement;
-            if (!root.TryGetProperty("token", out var tokenElement)
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("token", out var tokenElement)
                 || tokenElement.ValueKind != JsonValueKind.String)
             {
                 return null; // error / refused / revoked — no fresh token issued
@@ -115,9 +116,20 @@ public sealed class ServerTokenRefresher
                 return null;
             }
 
-            var expiresUtc = root.TryGetProperty("expires", out var e) && e.TryGetInt64(out var ms)
-                ? DateTimeOffset.FromUnixTimeMilliseconds(ms)
-                : DateTimeOffset.UtcNow.AddHours(1);
+            DateTimeOffset expiresUtc;
+            if (root.TryGetProperty("expires", out var e) && e.ValueKind == JsonValueKind.Number)
+            {
+                if (!e.TryGetInt64(out var ms) || ms is < -62_135_596_800_000L or > 253_402_300_799_999L)
+                {
+                    return null;
+                }
+
+                expiresUtc = DateTimeOffset.FromUnixTimeMilliseconds(ms);
+            }
+            else
+            {
+                expiresUtc = DateTimeOffset.UtcNow.AddHours(1);
+            }
 
             // Adopt a rotated refresh token when present; otherwise keep the existing
             // one so the next refresh still has a credential to present.

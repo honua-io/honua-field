@@ -313,10 +313,9 @@ public class GeoServicesFeatureSyncTests
 
     private static readonly FeatureSyncRetryPolicy FastRetry = new(MaxAttempts: 4, BaseDelay: TimeSpan.Zero);
     private static readonly GeoServicesTarget T = new("http://s", "svc", 9);
-    // Mirrors the real server: code 1000 is reused for transient "Update failed."
-    // (retryable) and permanent "Feature not found." — so retryability is decided
-    // from the message, not the code.
-    private const string TransientFail = """{"updateResults":[{"objectId":9,"success":false,"error":{"code":1000,"description":"Update failed."}}]}""";
+    // Honua server#12522 uses 3003 (Locked) and 1003 (RolledBack) for retryable
+    // per-feature contention; permanent/ambiguous codes (e.g. 1000, 3002, 3005) are never retried.
+    private const string TransientFail = """{"updateResults":[{"objectId":9,"success":false,"error":{"code":3003,"description":"Feature is locked."}}]}""";
     private const string OkUpdate = """{"updateResults":[{"objectId":9,"success":true}]}""";
 
     [Fact]
@@ -460,9 +459,9 @@ public class GeoServicesFeatureSyncTests
     [Fact]
     public async Task SubmitAsync_retries_an_add_on_a_server_acknowledged_transient_failure()
     {
-        // An HTTP 200 with success:false under rollbackOnFailure is provably
-        // non-committed, so retrying the add is safe and is still done.
-        const string transientAddFail = """{"addResults":[{"success":false,"error":{"code":1000,"description":"Add failed."}}]}""";
+        // An HTTP 200 with success:false under rollbackOnFailure (e.g. 1003 RolledBack)
+        // is provably non-committed, so retrying the add is safe and is still done.
+        const string transientAddFail = """{"addResults":[{"success":false,"error":{"code":1003,"description":"Edit rolled back."}}]}""";
         var handler = new SequencedHandler((HttpStatusCode.OK, transientAddFail), (HttpStatusCode.OK, OkAdd));
         using var http = new HttpClient(handler);
 
@@ -471,6 +470,133 @@ public class GeoServicesFeatureSyncTests
         Assert.True(result.Success);
         Assert.Equal(5, result.ObjectId);
         Assert.Equal(2, handler.Calls); // safe transient retry still happens
+    }
+
+    [Theory]
+    [InlineData(1000, "Unclassified edit failure.")]
+    [InlineData(1007, "Access check failed.")]
+    [InlineData(1011, "Target record missing.")]
+    [InlineData(3001, "Object identifier rejected.")]
+    [InlineData(3002, "Concurrent modification detected.")]
+    [InlineData(3004, "Attribute rule failed.")]
+    [InlineData(3005, "Commit outcome unknown.")]
+    public async Task UpdateAsync_never_retries_permanent_or_ambiguous_edit_error_codes(int code, string description)
+    {
+        var failure = $$$"""{"updateResults":[{"objectId":9,"success":false,"error":{"code":{{{code}}},"description":"{{{description}}}"}}]}""";
+        var handler = new SequencedHandler((HttpStatusCode.OK, failure), (HttpStatusCode.OK, OkUpdate));
+        using var http = new HttpClient(handler);
+
+        var result = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).UpdateAsync(9, Record(), T);
+
+        Assert.False(result.Success);
+        Assert.Equal(code, result.ErrorCode);
+        Assert.Equal(1, result.Attempts);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Theory]
+    [InlineData(1003, "Transaction rolled back.")]
+    [InlineData(3003, "Row is locked.")]
+    public async Task UpdateAsync_retries_transient_edit_error_codes(int code, string description)
+    {
+        var failure = $$$"""{"updateResults":[{"objectId":9,"success":false,"error":{"code":{{{code}}},"description":"{{{description}}}"}}]}""";
+        var handler = new SequencedHandler((HttpStatusCode.OK, failure), (HttpStatusCode.OK, OkUpdate));
+        using var http = new HttpClient(handler);
+
+        var result = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).UpdateAsync(9, Record(), T);
+
+        Assert.True(result.Success);
+        Assert.Equal(2, result.Attempts);
+        Assert.Equal(2, handler.Calls);
+    }
+
+    [Theory]
+    [InlineData(1000, true)]
+    [InlineData(1007, true)]
+    [InlineData(1011, true)]
+    [InlineData(3001, true)]
+    [InlineData(3002, true)]
+    [InlineData(3004, true)]
+    [InlineData(3005, false)]
+    public async Task SubmitAsync_never_retries_permanent_or_ambiguous_add_codes_and_holds_3005_for_verification(
+        int code,
+        bool expectedDefinitiveRejection)
+    {
+        var failure = $$$"""{"addResults":[{"success":false,"error":{"code":{{{code}}},"description":"Add rejected."}}]}""";
+        var handler = new SequencedHandler((HttpStatusCode.OK, failure), (HttpStatusCode.OK, OkAdd));
+        using var http = new HttpClient(handler);
+
+        var result = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).SubmitAsync(Record(), T);
+
+        Assert.False(result.Success);
+        Assert.Equal(code, result.ErrorCode);
+        Assert.Equal(1, result.Attempts);
+        Assert.Equal(1, handler.Calls);
+        Assert.Equal(expectedDefinitiveRejection, result.DefinitiveEditRejection);
+    }
+
+    [Theory]
+    [InlineData(1003)]
+    [InlineData(3003)]
+    public async Task SubmitAsync_retries_rolled_back_and_locked_add_codes(int code)
+    {
+        var failure = $$$"""{"addResults":[{"success":false,"error":{"code":{{{code}}},"description":"Transient contention."}}]}""";
+        var handler = new SequencedHandler((HttpStatusCode.OK, failure), (HttpStatusCode.OK, OkAdd));
+        using var http = new HttpClient(handler);
+
+        var result = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).SubmitAsync(Record(), T);
+
+        Assert.True(result.Success);
+        Assert.Equal(5, result.ObjectId);
+        Assert.Equal(2, handler.Calls);
+    }
+
+    [Theory]
+    [InlineData(401, true)]
+    [InlineData(403, true)]
+    [InlineData(413, true)]
+    [InlineData(415, true)]
+    [InlineData(422, true)]
+    [InlineData(1006, true)]
+    [InlineData(1007, true)]
+    [InlineData(1011, true)]
+    [InlineData(3001, true)]
+    [InlineData(3004, true)]
+    [InlineData(3005, false)]
+    [InlineData(500, false)]
+    public async Task AddAttachmentAsync_classifies_permanent_attachment_error_codes_as_definitive(
+        int code,
+        bool expectedDefinitive)
+    {
+        var file = TempFileWithBytes();
+        try
+        {
+            var topLevelBody = $$$"""{"error":{"code":{{{code}}},"message":"Attachment rejected."}}""";
+            using var http = new HttpClient(new CapturingMultipartHandler(HttpStatusCode.OK, topLevelBody));
+            var result = await new GeoServicesFeatureSync(http, preferGrpc: false)
+                .AddAttachmentAsync(42, file, "image/jpeg", T);
+            Assert.False(result.Success);
+            Assert.Equal(code, result.ErrorCode);
+            Assert.Equal(expectedDefinitive, result.DefinitiveEditRejection);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task DeleteAsync_treats_code_1011_not_found_as_idempotent_success()
+    {
+        const string body = """{"deleteResults":[{"objectId":7,"success":false,"error":{"code":1011,"description":"Already gone."}}]}""";
+        var handler = new SequencedHandler((HttpStatusCode.OK, body));
+        using var http = new HttpClient(handler);
+
+        var result = await new GeoServicesFeatureSync(http, FastRetry, preferGrpc: false).DeleteAsync(7, T);
+
+        Assert.True(result.Success);
+        Assert.Equal(7, result.ObjectId);
+        Assert.Equal(1, handler.Calls);
     }
 
     private sealed class QueryHandler(params (HttpStatusCode Status, string Body)[] responses) : HttpMessageHandler

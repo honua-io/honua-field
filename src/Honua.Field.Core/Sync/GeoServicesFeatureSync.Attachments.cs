@@ -162,5 +162,5 @@ public sealed partial class GeoServicesFeatureSync
     }
 
     private static bool IsDefinitiveAttachmentRejection(int? code) =>
-        code is 401 or 403 or 413 or 415 or 422 or 1006;
+        code is 401 or 403 or 413 or 415 or 422 or 1006 or 1007 or 1011 or 3001 or 3004;
 }

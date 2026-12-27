@@ -26,11 +26,18 @@ public static class ReportArchive
     {
         ArgumentNullException.ThrowIfNull(manifest);
 
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         using var buffer = new MemoryStream();
         using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
         {
             foreach (var entry in manifest.Entries)
             {
+                ValidateEntryFileName(entry.FileName);
+                if (!seen.Add(entry.FileName))
+                {
+                    throw new ArgumentException($"Duplicate archive entry file name '{entry.FileName}'.", nameof(manifest));
+                }
+
                 var archiveEntry = zip.CreateEntry(entry.FileName, CompressionLevel.Optimal);
 
                 // Stamp a deterministic timestamp so identical inputs produce identical
@@ -44,5 +51,16 @@ public static class ReportArchive
         }
 
         return buffer.ToArray();
+    }
+
+    private static void ValidateEntryFileName(string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)
+            || fileName is "." or ".."
+            || Path.IsPathRooted(fileName)
+            || fileName.IndexOfAny(['/', '\\', '\0', ':']) >= 0)
+        {
+            throw new ArgumentException($"Unsafe archive entry file name '{fileName}'.");
+        }
     }
 }

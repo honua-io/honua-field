@@ -76,10 +76,13 @@ public sealed partial class GeoServicesFeatureSync
                     var outcome = ReadEditOutcome(item, unresolved.Error ?? "Edit was not applied.");
                     results[i] = FeatureSyncResult.Fail(outcome.Detail!, outcome.Code ?? unresolved.ErrorCode) with
                     {
-                        DefinitiveEditRejection = !item.TryGetProperty("objectId", out var rejectedId)
-                            || rejectedId.ValueKind == JsonValueKind.Null
-                            || (rejectedId.ValueKind == JsonValueKind.Number
-                                && rejectedId.TryGetInt64(out var id) && id <= 0)
+                        // 3005 (CommitOutcomeUnknown) explicitly signals an ambiguous commit outcome,
+                        // so it must never be treated as a definitive non-committed rejection.
+                        DefinitiveEditRejection = outcome.Code != 3005
+                            && (!item.TryGetProperty("objectId", out var rejectedId)
+                                || rejectedId.ValueKind == JsonValueKind.Null
+                                || (rejectedId.ValueKind == JsonValueKind.Number
+                                    && rejectedId.TryGetInt64(out var id) && id <= 0))
                     };
                 }
             }
@@ -98,13 +101,20 @@ public sealed partial class GeoServicesFeatureSync
     {
         using var doc = JsonDocument.Parse(body);
         var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return new FeaturePage([], 0, false, new QueryError("Invalid response: expected a JSON object.", null));
+        }
 
         if (TryReadServerError(root, out var msg, out var code))
         {
             return new FeaturePage([], 0, false, new QueryError(msg, code));
         }
 
-        var objectIdField = root.TryGetProperty("objectIdFieldName", out var oidf) ? oidf.GetString() : null;
+        var objectIdField = root.TryGetProperty("objectIdFieldName", out var oidf)
+            && oidf.ValueKind == JsonValueKind.String
+                ? oidf.GetString()
+                : null;
 
         var records = new List<PulledRecord>();
         var rawCount = 0;
@@ -128,7 +138,9 @@ public sealed partial class GeoServicesFeatureSync
 
     private static PulledRecord? DecodeFeature(JsonElement feature, string? objectIdField)
     {
-        if (!feature.TryGetProperty("attributes", out var attributes) || attributes.ValueKind != JsonValueKind.Object)
+        if (feature.ValueKind != JsonValueKind.Object
+            || !feature.TryGetProperty("attributes", out var attributes)
+            || attributes.ValueKind != JsonValueKind.Object)
         {
             return null;
         }
@@ -157,8 +169,9 @@ public sealed partial class GeoServicesFeatureSync
 
         FieldGeoPoint? location = null;
         if (feature.TryGetProperty("geometry", out var geometry) && geometry.ValueKind == JsonValueKind.Object
-            && geometry.TryGetProperty("x", out var x) && x.TryGetDouble(out var lon)
-            && geometry.TryGetProperty("y", out var y) && y.TryGetDouble(out var lat))
+            && geometry.TryGetProperty("x", out var x) && x.ValueKind == JsonValueKind.Number && x.TryGetDouble(out var lon)
+            && geometry.TryGetProperty("y", out var y) && y.ValueKind == JsonValueKind.Number && y.TryGetDouble(out var lat)
+            && double.IsFinite(lon) && double.IsFinite(lat))
         {
             location = new FieldGeoPoint(lat, lon);
         }
@@ -273,6 +286,11 @@ public sealed partial class GeoServicesFeatureSync
 
         if (record.Location is { } location)
         {
+            if (!double.IsFinite(location.Longitude) || !double.IsFinite(location.Latitude))
+            {
+                throw new ArgumentException("The record location must be finite.");
+            }
+
             writer.WriteStartObject("geometry");
             writer.WriteNumber("x", location.Longitude);
             writer.WriteNumber("y", location.Latitude);

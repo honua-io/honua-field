@@ -331,10 +331,23 @@ public static class AiSuggestionMapper
                 return false;
             }
 
-            if (!string.IsNullOrWhiteSpace(rule.RegexPattern) &&
-                !System.Text.RegularExpressions.Regex.IsMatch(text, rule.RegexPattern))
+            if (!string.IsNullOrWhiteSpace(rule.RegexPattern))
             {
-                return false;
+                try
+                {
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(
+                            text,
+                            rule.RegexPattern,
+                            System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+                            TimeSpan.FromMilliseconds(250)))
+                    {
+                        return false;
+                    }
+                }
+                catch (Exception ex) when (ex is ArgumentException or System.Text.RegularExpressions.RegexMatchTimeoutException)
+                {
+                    return false;
+                }
             }
         }
 

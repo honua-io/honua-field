@@ -85,6 +85,9 @@ public sealed class FieldViewModel : ObservableObject
         _ => "Add attachment",
     };
 
+    /// <summary>Accessible description naming both the capture action and its owning field.</summary>
+    public string CaptureActionDescription => $"{CaptureActionLabel} for {Label}";
+
     /// <summary>
     /// Allowed choices for choice/classification fields. For a cascading/dependent
     /// select (BACKLOG F3) this is the subset currently permitted by the parent

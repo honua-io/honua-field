@@ -14,7 +14,8 @@
             <DataTemplate x:Key="TextEditor">
                 <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
-                    <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Placeholder="{Binding InputPrompt}" />
+                    <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Placeholder="{Binding InputPrompt}"
+                           HandlerChanged="OnInputEditorHandlerChanged" />
                     <Label Text="{Binding ErrorText}" IsVisible="{Binding HasError}" TextColor="Red" FontSize="12" />
                 </VerticalStackLayout>
             </DataTemplate>
@@ -22,7 +23,8 @@
             <DataTemplate x:Key="NumberEditor">
                 <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
-                    <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Keyboard="Numeric" Placeholder="{Binding InputPrompt}" />
+                    <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Keyboard="Numeric" Placeholder="{Binding InputPrompt}"
+                           HandlerChanged="OnInputEditorHandlerChanged" />
                     <Label Text="{Binding ErrorText}" IsVisible="{Binding HasError}" TextColor="Red" FontSize="12" />
                 </VerticalStackLayout>
             </DataTemplate>
@@ -38,7 +40,8 @@
                 <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
                     <Picker AutomationId="{Binding FieldId}" Title="{Binding InputPrompt}" ItemsSource="{Binding Choices}" ItemDisplayBinding="{Binding Label}"
-                            SelectedItem="{Binding SelectedChoice, Mode=TwoWay}" />
+                            SelectedItem="{Binding SelectedChoice, Mode=TwoWay}"
+                            HandlerChanged="OnInputEditorHandlerChanged" />
                     <Label Text="{Binding ErrorText}" IsVisible="{Binding HasError}" TextColor="Red" FontSize="12" />
                 </VerticalStackLayout>
             </DataTemplate>
@@ -66,8 +69,12 @@
                 <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
                     <Label Text="{Binding LocationText, TargetNullValue='No location captured'}" />
-                    <Button Text="Capture current location" HorizontalOptions="Start" Clicked="OnCaptureLocation" />
-                    <Button Text="Pick location on map" HorizontalOptions="Start" Clicked="OnPickLocation"
+                    <Button Text="Capture current location" HorizontalOptions="Start"
+                            SemanticProperties.Description="{Binding Label, StringFormat='Capture current location for {0}'}"
+                            Clicked="OnCaptureLocation" />
+                    <Button Text="Pick location on map" HorizontalOptions="Start"
+                            SemanticProperties.Description="{Binding Label, StringFormat='Pick location on map for {0}'}"
+                            Clicked="OnPickLocation"
                             IsVisible="{Binding CanPickLocationOnMap, Source={RelativeSource AncestorType={x:Type views:FormPage}}}" />
                     <Label Text="{Binding ErrorText}" IsVisible="{Binding HasError}" TextColor="Red" FontSize="12" />
                 </VerticalStackLayout>
@@ -85,7 +92,9 @@
                 <VerticalStackLayout Spacing="4" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                        <Button Text="{Binding CaptureActionLabel}" Clicked="OnCaptureMedia"
+                        <Button Text="{Binding CaptureActionLabel}"
+                                SemanticProperties.Description="{Binding CaptureActionDescription}"
+                                Clicked="OnCaptureMedia"
                                 IsEnabled="{Binding CanCaptureMore}" />
                         <Label Grid.Column="1" Text="{Binding MediaCount, StringFormat='{0} attached'}"
                                VerticalOptions="Center" FontSize="12" TextColor="Gray" />
@@ -121,8 +130,11 @@
                 <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                        <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Placeholder="{Binding InputPrompt}" />
-                        <Button Grid.Column="1" Text="{Binding CaptureActionLabel}" Clicked="OnScanBarcode" />
+                        <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Placeholder="{Binding InputPrompt}"
+                               HandlerChanged="OnInputEditorHandlerChanged" />
+                        <Button Grid.Column="1" Text="{Binding CaptureActionLabel}"
+                                SemanticProperties.Description="{Binding CaptureActionDescription}"
+                                Clicked="OnScanBarcode" />
                     </Grid>
                     <Label Text="{Binding ErrorText}" IsVisible="{Binding HasError}" TextColor="Red" FontSize="12" />
                 </VerticalStackLayout>
@@ -132,7 +144,9 @@
                 <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                        <Button Text="{Binding CaptureActionLabel}" Clicked="OnManageRelatedRecords" />
+                        <Button Text="{Binding CaptureActionLabel}"
+                                SemanticProperties.Description="{Binding CaptureActionDescription}"
+                                Clicked="OnManageRelatedRecords" />
                         <Label Grid.Column="1" Text="{Binding RelatedCount, StringFormat='{0} linked'}"
                                VerticalOptions="Center" FontSize="12" TextColor="Gray" />
                     </Grid>
@@ -143,7 +157,8 @@
             <DataTemplate x:Key="FallbackEditor">
                 <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
-                    <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Placeholder="{Binding InputPrompt}" />
+                    <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Placeholder="{Binding InputPrompt}"
+                           HandlerChanged="OnInputEditorHandlerChanged" />
                 </VerticalStackLayout>
             </DataTemplate>
 
@@ -179,7 +194,9 @@
                             <VerticalStackLayout Spacing="8">
                                 <Grid ColumnDefinitions="*,Auto">
                                     <Label Text="{Binding Label}" FontAttributes="Bold" VerticalOptions="Center" />
-                                    <Button Grid.Column="1" Text="Add" Command="{Binding AddCommand}" />
+                                    <Button Grid.Column="1" Text="Add"
+                                            SemanticProperties.Description="{Binding Label, StringFormat='Add {0}'}"
+                                            Command="{Binding AddCommand}" />
                                 </Grid>
                                 <VerticalStackLayout Spacing="10" BindableLayout.ItemsSource="{Binding Instances}">
                                     <BindableLayout.ItemTemplate>
@@ -211,7 +228,14 @@
         </ScrollView>
 
         <VerticalStackLayout Grid.Row="1" Style="{StaticResource FieldFormColumn}" Padding="16,4,16,8" Spacing="4">
-            <Label Text="{Binding ErrorSummary}" TextColor="Red">
+            <Label AutomationId="field_form_error_summary"
+                   Text="{Binding ErrorSummary}"
+                   SemanticProperties.Description="{Binding ValidationAnnouncement}"
+                   SemanticProperties.Hint="Double-tap to hear missing or invalid fields"
+                   TextColor="Red">
+                <Label.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnErrorSummaryTapped" />
+                </Label.GestureRecognizers>
                 <Label.Triggers>
                     <DataTrigger TargetType="Label" Binding="{Binding CanSubmit}" Value="True">
                         <Setter Property="IsVisible" Value="False" />

@@ -94,7 +94,7 @@ public class InspectionWorkflowViewModelTests
         Assert.Equal("Step 1 of 2", vm.StepProgressText);
         Assert.False(vm.CanMovePrevious);
         Assert.False(vm.CanMoveNext);
-        Assert.NotEmpty(vm.ValidationSummary);
+        Assert.Equal("1 field needs attention: Valve ID.", vm.ValidationSummary);
 
         vm.CurrentStepFields.Single(f => f.FieldId == "valveId").Value = "VLV-101";
 
@@ -109,6 +109,7 @@ public class InspectionWorkflowViewModelTests
         Assert.True(vm.IsLastStep);
         Assert.True(vm.CanMovePrevious);
         Assert.False(vm.CanComplete);
+        Assert.Equal("1 field needs attention: Leaking?.", vm.ValidationSummary);
 
         vm.CurrentStepFields.Single(f => f.FieldId == "leaking").Value = false;
 
@@ -177,5 +178,65 @@ public class InspectionWorkflowViewModelTests
         Assert.Same(initialFields, vm.CurrentStepFields);
         Assert.Equal(InspectionStatus.InProgress, vm.OverallStatus);
         Assert.Equal(string.Empty, vm.FailureSummary);
+    }
+
+    [Fact]
+    public void ValidationSummary_deduplicates_field_labels_and_uses_singular_or_plural_grammar()
+    {
+        var form = new FormDefinition
+        {
+            FormId = "multi",
+            Name = "Multi",
+            Sections =
+            [
+                new FormSection
+                {
+                    SectionId = "s1",
+                    Label = "Step 1",
+                    Fields =
+                    [
+                        new FormField
+                        {
+                            FieldId = "code",
+                            Label = "Code",
+                            Type = FormFieldType.Text,
+                            Required = true,
+                            Validation = new FieldValidationRule { MinLength = 5, RegexPattern = "^[A-Z]+$" },
+                        },
+                        new FormField
+                        {
+                            FieldId = "notes",
+                            Label = "Notes",
+                            Type = FormFieldType.Text,
+                            Required = true,
+                        },
+                    ],
+                },
+            ],
+        };
+
+        var workflow = new InspectionWorkflowDefinition
+        {
+            WorkflowId = "wf-multi",
+            Name = "Multi Workflow",
+            Steps =
+            [
+                new InspectionStepDefinition
+                {
+                    StepId = "s1",
+                    Title = "Step 1",
+                    SectionIds = ["s1"],
+                },
+            ],
+        };
+
+        var vm = new InspectionWorkflowViewModel(new InspectionWorkflowSession(
+            FormSession.CreateForNewRecord(form, "rec-multi"), workflow));
+
+        Assert.Equal("2 fields need attention: Code, Notes.", vm.ValidationSummary);
+
+        vm.CurrentStepFields.Single(f => f.FieldId == "notes").Value = "ok";
+        vm.CurrentStepFields.Single(f => f.FieldId == "code").Value = "12"; // violates both MinLength and RegexPattern
+        Assert.Equal("1 field needs attention: Code.", vm.ValidationSummary);
     }
 }

@@ -72,15 +72,76 @@ public partial class FormPage : ContentPage
         // Keep the floating Shell tab bar away from the editor actions. The
         // setting is scoped to this page, so the tabs return after navigation.
         Shell.SetTabBarIsVisible(this, false);
+        SemanticProperties.SetDescription(ConditionPicker, "Observed asset condition (1–5)");
 #endif
         BindingContext = viewModel;
     }
 
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        if (BindingContext is FormPageViewModel viewModel)
+        {
+            viewModel.ValidationFailed -= OnValidationFailed;
+            viewModel.ValidationFailed += OnValidationFailed;
+        }
+    }
+
     protected override void OnDisappearing()
     {
+        if (BindingContext is FormPageViewModel viewModel)
+        {
+            viewModel.ValidationFailed -= OnValidationFailed;
+        }
+
         CancelLocationCapture();
         CancelNfcScan();
         base.OnDisappearing();
+    }
+
+    private static void AnnounceOnMainThread(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return;
+        }
+
+        if (MainThread.IsMainThread)
+        {
+            SemanticScreenReader.Default.Announce(message);
+        }
+        else
+        {
+            MainThread.BeginInvokeOnMainThread(() => SemanticScreenReader.Default.Announce(message));
+        }
+    }
+
+    private static void OnValidationFailed(object? sender, string message) =>
+        AnnounceOnMainThread(message);
+
+    private void OnErrorSummaryTapped(object? sender, TappedEventArgs e)
+    {
+        if (BindingContext is FormPageViewModel viewModel)
+        {
+            viewModel.RequestValidationAnnouncement();
+        }
+    }
+
+    private void OnInputEditorHandlerChanged(object? sender, EventArgs e)
+    {
+#if IOS
+        // On iOS, VoiceOver drops the placeholder once a field has text, so bind
+        // AccessibilityLabel (SemanticProperties.Description) to InputPrompt.
+        // Android deliberately omits contentDescription on Entry/Picker so
+        // EditText/MauiPicker preserves typed/selected text and exposes InputPrompt
+        // via its native hint.
+        if (sender is VisualElement { Handler: not null } editor)
+        {
+            editor.SetBinding(
+                SemanticProperties.DescriptionProperty,
+                new Microsoft.Maui.Controls.Binding(nameof(FieldViewModel.InputPrompt)));
+        }
+#endif
     }
 
     private void CancelNfcScan()
@@ -188,6 +249,8 @@ public partial class FormPage : ContentPage
                 {
                     await Navigation.PopAsync();
                 }
+
+                AnnounceOnMainThread($"{model.Title} saved to Outbox, record {entry.Record.RecordId}.");
 
                 if (onQueued is not null)
                 {
@@ -582,6 +645,7 @@ public partial class FormPage : ContentPage
             }
 
             _coordinator.RemoveMediaItem(vm, field, item);
+            AnnounceOnMainThread($"{item.AccessibleName} removed.");
         }
         catch (Exception ex)
         {

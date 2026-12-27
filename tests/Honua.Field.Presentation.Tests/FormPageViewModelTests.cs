@@ -361,4 +361,112 @@ public class FormPageViewModelTests
 
         Assert.Equal(["wa"], region.Choices.Select(c => c.Value));
     }
+
+    [Fact]
+    public void ErrorSummary_names_missing_scalar_and_repeat_fields()
+    {
+        var page = NewPage();
+        Assert.Equal("1 field needs attention: Name.", page.ErrorSummary);
+
+        page.Fields.Single(f => f.FieldId == "hasDamage").Value = true;
+        Assert.Equal("2 fields need attention: Name, Notes.", page.ErrorSummary);
+
+        page.RepeatGroups[0].AddCommand.Execute(null);
+        Assert.Equal("3 fields need attention: Name, Notes, Items 1 Kind.", page.ErrorSummary);
+    }
+
+    [Fact]
+    public void TrySubmit_raises_ValidationFailed_with_field_labels_when_invalid()
+    {
+        var page = NewPage();
+        string? announced = null;
+        page.ValidationFailed += (_, message) => announced = message;
+
+        Assert.False(page.TrySubmit());
+        Assert.NotNull(announced);
+        Assert.StartsWith("Cannot submit.", announced, StringComparison.Ordinal);
+        Assert.Contains("Name:", announced, StringComparison.Ordinal);
+        Assert.Equal(announced, page.ValidationAnnouncement);
+
+        page.Fields.Single(f => f.FieldId == "name").Value = "Bridge 7";
+        Assert.Equal(string.Empty, page.ErrorSummary);
+        Assert.Equal(string.Empty, page.ValidationAnnouncement);
+        announced = null;
+
+        Assert.True(page.TrySubmit());
+        Assert.Null(announced);
+    }
+
+    [Fact]
+    public void ErrorSummary_counts_distinct_fields_when_one_field_has_multiple_errors()
+    {
+        var form = new FormDefinition
+        {
+            FormId = "code-form",
+            Name = "Code Form",
+            Sections =
+            [
+                new FormSection
+                {
+                    SectionId = "main",
+                    Label = "Main",
+                    Fields =
+                    [
+                        new FormField
+                        {
+                            FieldId = "code",
+                            Label = "Code",
+                            Type = FormFieldType.Text,
+                            Required = true,
+                            Validation = new FieldValidationRule
+                            {
+                                MinLength = 5,
+                                RegexPattern = "^[A-Z]+$",
+                            },
+                        },
+                    ],
+                },
+            ],
+        };
+
+        var page = new FormPageViewModel(FormSession.CreateForNewRecord(form, "r-code"));
+        page.Fields.Single(f => f.FieldId == "code").Value = "12";
+
+        Assert.False(page.CanSubmit);
+        Assert.Equal("1 field needs attention: Code.", page.ErrorSummary);
+    }
+
+    [Theory]
+    [InlineData("items[-1].kind", "items[-1].kind")]
+    [InlineData("items[+0].kind", "items[+0].kind")]
+    [InlineData("items[ 0 ].kind", "items[ 0 ].kind")]
+    [InlineData("items[1,000].kind", "items[1,000].kind")]
+    [InlineData("items[0].kind", "Items 1 Kind")]
+    public void ResolveErrorLabel_rejects_negative_or_locale_formatted_repeat_indices(string fieldId, string expected)
+    {
+        var page = NewPage();
+        page.RepeatGroups[0].AddCommand.Execute(null);
+
+        Assert.Equal(expected, page.ResolveErrorLabel(fieldId));
+    }
+
+    [Fact]
+    public void RequestValidationAnnouncement_raises_ValidationFailed_only_when_invalid_and_preserves_SubmitCommand_gating()
+    {
+        var page = NewPage();
+        var announcements = new List<string>();
+        page.ValidationFailed += (_, message) => announcements.Add(message);
+
+        Assert.False(page.SubmitCommand.CanExecute(null));
+        page.RequestValidationAnnouncement();
+        Assert.Single(announcements);
+        Assert.Equal(page.ValidationAnnouncement, announcements[0]);
+        Assert.False(page.IsSubmitted);
+
+        page.Fields.Single(f => f.FieldId == "name").Value = "Bridge 7";
+        Assert.True(page.SubmitCommand.CanExecute(null));
+        page.RequestValidationAnnouncement();
+        Assert.Single(announcements);
+        Assert.False(page.IsSubmitted);
+    }
 }

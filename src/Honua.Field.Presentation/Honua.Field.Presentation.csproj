@@ -8,6 +8,10 @@
     <RootNamespace>Honua.Field.Presentation</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Honua.Field.Presentation.Tests" />
+  </ItemGroup>
+
   <!--
     Platform-neutral MVVM presentation layer. The MAUI app (Honua.Field.App)
     binds its XAML to these view-models; keeping them free of any MAUI dependency

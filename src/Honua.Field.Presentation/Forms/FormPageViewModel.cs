@@ -1,9 +1,11 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Windows.Input;
 using Honua.Field.Core.Field.Forms;
 using Honua.Field.Presentation.Mvvm;
+using Honua.Sdk.Field.Forms;
 using Honua.Sdk.Field.Records;
 
 namespace Honua.Field.Presentation.Forms;
@@ -19,6 +21,7 @@ public sealed class FormPageViewModel : ObservableObject
 {
     private readonly FormSession _session;
     private string _errorSummary = string.Empty;
+    private string _validationAnnouncement = string.Empty;
     private bool _canSubmit;
     private bool _isSubmitted;
     private bool _editingEnabled = true;
@@ -65,6 +68,13 @@ public sealed class FormPageViewModel : ObservableObject
         private set => SetProperty(ref _errorSummary, value);
     }
 
+    /// <summary>Detailed screen-reader announcement listing each invalid field and message.</summary>
+    public string ValidationAnnouncement
+    {
+        get => _validationAnnouncement;
+        private set => SetProperty(ref _validationAnnouncement, value);
+    }
+
     /// <summary>Whether the form is complete and can be submitted.</summary>
     public bool CanSubmit
     {
@@ -97,6 +107,9 @@ public sealed class FormPageViewModel : ObservableObject
     /// <summary>Raised when the record is successfully submitted.</summary>
     public event EventHandler<FieldRecord>? SubmitSucceeded;
 
+    /// <summary>Raised when a submit attempt fails validation, carrying a screen-reader message.</summary>
+    public event EventHandler<string>? ValidationFailed;
+
     /// <summary>Raised when a draft is saved.</summary>
     public event EventHandler<FieldRecord>? DraftSaved;
 
@@ -122,6 +135,23 @@ public sealed class FormPageViewModel : ObservableObject
         RefreshAll();
     }
 
+    /// <summary>Attempts to submit the form, raising <see cref="ValidationFailed"/> when invalid.</summary>
+    public bool TrySubmit()
+    {
+        Submit();
+        return IsSubmitted;
+    }
+
+    /// <summary>Re-validates the form and raises <see cref="ValidationFailed"/> when invalid.</summary>
+    public void RequestValidationAnnouncement()
+    {
+        RefreshAll();
+        if (!CanSubmit && !string.IsNullOrWhiteSpace(ValidationAnnouncement))
+        {
+            ValidationFailed?.Invoke(this, ValidationAnnouncement);
+        }
+    }
+
     private void Submit()
     {
         var result = IsSubmitted ? _session.Validate() : _session.Submit();
@@ -131,6 +161,10 @@ public sealed class FormPageViewModel : ObservableObject
         {
             IsSubmitted = true;
             SubmitSucceeded?.Invoke(this, _session.Record);
+        }
+        else
+        {
+            ValidationFailed?.Invoke(this, ValidationAnnouncement);
         }
     }
 
@@ -160,9 +194,56 @@ public sealed class FormPageViewModel : ObservableObject
         OnPropertyChanged(nameof(VisibleFields));
 
         CanSubmit = validation.IsValid;
-        ErrorSummary = validation.IsValid
-            ? string.Empty
-            : $"{validation.Errors.Count} field(s) need attention.";
+        ErrorSummary = validation.IsValid ? string.Empty : BuildErrorSummary(validation);
+        ValidationAnnouncement = validation.IsValid ? string.Empty : BuildValidationAnnouncement(validation);
         (SubmitCommand as RelayCommand)?.RaiseCanExecuteChanged();
+    }
+
+    private string BuildErrorSummary(FormValidationResult validation)
+    {
+        var labels = validation.Errors
+            .Select(error => ResolveErrorLabel(error.FieldId))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var noun = labels.Length == 1 ? "field needs" : "fields need";
+        return $"{labels.Length} {noun} attention: {string.Join(", ", labels)}.";
+    }
+
+    private string BuildValidationAnnouncement(FormValidationResult validation)
+    {
+        var details = validation.Errors.Select(error => $"{ResolveErrorLabel(error.FieldId)}: {error.Message}");
+        return $"Cannot submit. {string.Join(" ", details)}";
+    }
+
+    internal string ResolveErrorLabel(string fieldId)
+    {
+        var scalar = Fields.FirstOrDefault(field => string.Equals(field.FieldId, fieldId, StringComparison.OrdinalIgnoreCase));
+        if (scalar is not null)
+        {
+            return scalar.Label;
+        }
+
+        var group = RepeatGroups.FirstOrDefault(g => string.Equals(g.SectionId, fieldId, StringComparison.OrdinalIgnoreCase));
+        if (group is not null)
+        {
+            return group.Label;
+        }
+
+        var bracket = fieldId.IndexOf('[');
+        var close = fieldId.IndexOf(']');
+        if (bracket > 0 && close > bracket + 1
+            && int.TryParse(fieldId.AsSpan(bracket + 1, close - bracket - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var rowIndex)
+            && close + 2 < fieldId.Length && fieldId[close + 1] == '.')
+        {
+            var sectionId = fieldId[..bracket];
+            var innerId = fieldId[(close + 2)..];
+            var repeat = RepeatGroups.FirstOrDefault(g => string.Equals(g.SectionId, sectionId, StringComparison.OrdinalIgnoreCase));
+            var innerLabel = repeat?.Instances.ElementAtOrDefault(rowIndex)?.Fields
+                .FirstOrDefault(f => string.Equals(f.FieldId, innerId, StringComparison.OrdinalIgnoreCase))?.Label ?? innerId;
+            var groupLabel = repeat?.Label ?? sectionId;
+            return $"{groupLabel} {(rowIndex + 1L).ToString(CultureInfo.InvariantCulture)} {innerLabel}";
+        }
+
+        return fieldId;
     }
 }

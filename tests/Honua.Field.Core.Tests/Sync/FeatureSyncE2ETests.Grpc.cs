@@ -28,7 +28,7 @@ public partial class FeatureSyncE2ETests
         => VerifyGeoGrpcLostReceiptAsync(rowCount: 2, useBatch: true);
 
     [SkippableFact]
-    public async Task Geo_grpc_projected_layer_rejects_wgs84_adds_without_writing()
+    public async Task Geo_grpc_projected_layer_uses_rest_for_wgs84_adds()
     {
         Skip.IfNot(Enabled && !string.IsNullOrWhiteSpace(GrpcServerUrl),
             "HONUA_E2E_SERVER and HONUA_E2E_GRPC_SERVER are required for live Geo gRPC tests.");
@@ -41,29 +41,76 @@ public partial class FeatureSyncE2ETests
         using var readHttp = Authed();
         var sync = new GeoServicesFeatureSync(restHttp, retryPolicy: FeatureSyncRetryPolicy.None,
             grpcHttp: grpcHttp, grpcDevelopmentBaseAddress: new Uri(GrpcServerUrl!));
-        var records = Enumerable.Range(0, 3)
-            .Select(_ => Site(Marker(), record => record.Location = new FieldGeoPoint(47, -122)))
+        var markers = Enumerable.Range(0, 3).Select(_ => Marker()).ToArray();
+        var records = markers
+            .Select(marker => Site(marker, record => record.Location = new FieldGeoPoint(47, -122)))
             .ToArray();
+        var createdObjectIds = new List<long>();
 
-        var single = await sync.SubmitAsync(records[0], target);
-        var batch = await sync.SubmitBatchAsync(records[1..], target);
-
-        Assert.Equal(2, batch.Count);
-        foreach (var result in batch.Prepend(single))
+        try
         {
-            Assert.False(result.Success);
-            Assert.Null(result.ObjectId);
-            Assert.Contains("spatial reference", result.Error, StringComparison.OrdinalIgnoreCase);
+            var single = await sync.SubmitAsync(records[0], target);
+            var batch = await sync.SubmitBatchAsync(records[1..], target);
+
+            Assert.Equal(2, batch.Count);
+            var allResults = batch.Prepend(single).ToArray();
+            foreach (var result in allResults)
+            {
+                Assert.Equal(single.Success, result.Success);
+                if (result.ObjectId is { } id && id > 0)
+                {
+                    createdObjectIds.Add(id);
+                }
+            }
+
+            Assert.Empty(wire.Edits);
+            Assert.Collection(rest.Edits,
+                singleEdit => AssertProjectedLayerEdit(singleEdit, expectedAdds: 1),
+                batchEdit => AssertProjectedLayerEdit(batchEdit, expectedAdds: 2));
+
+            if (!single.Success)
+            {
+                // Older pinned servers (e.g. 5dd0f7824ae) reject mismatched edit SRIDs instead of reprojecting.
+                foreach (var result in allResults)
+                {
+                    Assert.Null(result.ObjectId);
+                    Assert.Contains("spatial reference", result.Error, StringComparison.OrdinalIgnoreCase);
+                }
+
+                using var persisted = JsonDocument.Parse(await readHttp.GetStringAsync(
+                    $"{target.QueryUrl}?f=json&where=1%3D1&returnCountOnly=true"));
+                Assert.Equal(0, persisted.RootElement.GetProperty("count").GetInt32());
+                return;
+            }
+
+            // Newer servers (FeatureServerEditsHandler.ConvertEditGeometryToLayerWkbAsync) project 4326 -> 3857.
+            Assert.Equal(3, createdObjectIds.Count);
+            const double expectedX = -13_580_977.876_779;
+            const double expectedY = 5_942_074.072_431;
+            foreach (var marker in markers)
+            {
+                var queryUrl = $"{target.QueryUrl}?f=json&where=site_name%3D%27{marker}%27&outFields=*&outSR=3857&returnGeometry=true";
+                using var doc = JsonDocument.Parse(await readHttp.GetStringAsync(queryUrl));
+                var feature = Assert.Single(doc.RootElement.GetProperty("features").EnumerateArray());
+                var geometry = feature.GetProperty("geometry");
+                Assert.InRange(geometry.GetProperty("x").GetDouble(), expectedX - 1.0, expectedX + 1.0);
+                Assert.InRange(geometry.GetProperty("y").GetDouble(), expectedY - 1.0, expectedY + 1.0);
+                if (doc.RootElement.TryGetProperty("spatialReference", out var sr)
+                    && sr.TryGetProperty("wkid", out var wkid))
+                {
+                    Assert.Equal(3857, wkid.GetInt32());
+                }
+            }
         }
-
-        Assert.Empty(wire.Edits);
-        Assert.Collection(rest.Edits,
-            singleEdit => AssertProjectedLayerEdit(singleEdit, expectedAdds: 1),
-            batchEdit => AssertProjectedLayerEdit(batchEdit, expectedAdds: 2));
-
-        using var persisted = JsonDocument.Parse(await readHttp.GetStringAsync(
-            $"{target.QueryUrl}?f=json&where=1%3D1&returnCountOnly=true"));
-        Assert.Equal(0, persisted.RootElement.GetProperty("count").GetInt32());
+        finally
+        {
+            var cleanup = new GeoServicesFeatureSync(readHttp, preferGrpc: false);
+            foreach (var objectId in createdObjectIds.Distinct())
+            {
+                var deleted = await cleanup.DeleteAsync(objectId, target);
+                Assert.True(deleted.Success, deleted.Error);
+            }
+        }
 
         void AssertProjectedLayerEdit((Uri Url, string Form) edit, int expectedAdds)
         {

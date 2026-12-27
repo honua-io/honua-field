@@ -59,7 +59,8 @@ public static class GroundProjection
         var u = (2.0 * normalizedX) - 1.0;
         var angleOffset = Math.Atan(u * Math.Tan(halfFov));
 
-        var targetBearingRad = (pose.BearingDegrees * Math.PI / 180.0) + angleOffset;
+        var bearingDegrees = Math.IEEERemainder(pose.BearingDegrees, 360.0);
+        var targetBearingRad = (bearingDegrees * Math.PI / 180.0) + angleOffset;
         var east = groundRangeMeters * Math.Sin(targetBearingRad);
         var north = groundRangeMeters * Math.Cos(targetBearingRad);
         return new GroundOffset(east, north);
@@ -75,7 +76,23 @@ public static class GroundProjection
     public static FieldGeoPoint ToGeographic(FieldGeoPoint camera, GroundOffset offset)
     {
         ArgumentNullException.ThrowIfNull(camera);
-        var lonScale = MetersPerDegreeLonEquator * Math.Cos(camera.Latitude * Math.PI / 180.0);
+        if (!double.IsFinite(camera.Latitude) || !double.IsFinite(camera.Longitude))
+        {
+            throw new ArgumentOutOfRangeException(nameof(camera), "Camera coordinates must be finite.");
+        }
+
+        if (!double.IsFinite(offset.EastMeters) || !double.IsFinite(offset.NorthMeters))
+        {
+            throw new ArgumentOutOfRangeException(nameof(offset), "Ground offset must be finite.");
+        }
+
+        var cosLat = Math.Cos(camera.Latitude * Math.PI / 180.0);
+        if (Math.Abs(cosLat) < 1e-12)
+        {
+            throw new ArgumentOutOfRangeException(nameof(camera), camera.Latitude, "Local tangent-plane projection is undefined at the poles.");
+        }
+
+        var lonScale = MetersPerDegreeLonEquator * cosLat;
         var latitude = camera.Latitude + (offset.NorthMeters / MetersPerDegreeLat);
         var longitude = camera.Longitude + (offset.EastMeters / lonScale);
         return new FieldGeoPoint(latitude, longitude);

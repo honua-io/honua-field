@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Honua.Sdk.Field.Records;
 
@@ -163,10 +164,10 @@ public sealed class SyncAttributeFilter
         {
             "=" => r => ValuesEqual(Lookup(r, field), literal),
             "!=" or "<>" => r => !ValuesEqual(Lookup(r, field), literal),
-            "<" => r => Compare(Lookup(r, field), literal) < 0,
-            "<=" => r => Compare(Lookup(r, field), literal) <= 0,
-            ">" => r => Compare(Lookup(r, field), literal) > 0,
-            ">=" => r => Compare(Lookup(r, field), literal) >= 0,
+            "<" => r => CompareOrdered(Lookup(r, field), literal, static c => c < 0),
+            "<=" => r => CompareOrdered(Lookup(r, field), literal, static c => c <= 0),
+            ">" => r => CompareOrdered(Lookup(r, field), literal, static c => c > 0),
+            ">=" => r => CompareOrdered(Lookup(r, field), literal, static c => c >= 0),
             _ when IsKeyword(op, "LIKE") => CompileLike(field, literal),
             _ => throw new FormatException($"Unsupported operator '{op}'."),
         };
@@ -239,7 +240,16 @@ public sealed class SyncAttributeFilter
     // --- Value semantics. ---
 
     private static object? Lookup(FieldRecord record, string field)
-        => record.Values.TryGetValue(field, out var value) ? value : null;
+        => record.Values.TryGetValue(field, out var value) ? Unwrap(value) : null;
+
+    private static object? Unwrap(object? value) => value switch
+    {
+        JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined } => null,
+        JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
+        JsonElement { ValueKind: JsonValueKind.True } => true,
+        JsonElement { ValueKind: JsonValueKind.False } => false,
+        _ => value,
+    };
 
     private static object ParseLiteral(string token)
     {
@@ -248,9 +258,17 @@ public sealed class SyncAttributeFilter
             return token[1..^1].Replace("''", "'", StringComparison.Ordinal);
         }
 
-        if (double.TryParse(token, NumberStyles.Any, CultureInfo.InvariantCulture, out var number))
+        if (double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
         {
-            return number;
+            if (double.IsNaN(number))
+            {
+                return double.NaN;
+            }
+
+            if (double.IsFinite(number))
+            {
+                return number;
+            }
         }
 
         if (bool.TryParse(token, out var boolean))
@@ -263,14 +281,22 @@ public sealed class SyncAttributeFilter
 
     private static bool ValuesEqual(object? value, object? literal)
     {
+        value = Unwrap(value);
+        literal = Unwrap(literal);
+
         if (value is null || literal is null)
         {
             return value is null && literal is null;
         }
 
+        if (IsNaN(value) || IsNaN(literal))
+        {
+            return false;
+        }
+
         if (TryAsDouble(value, out var a) && TryAsDouble(literal, out var b))
         {
-            return a.Equals(b);
+            return !double.IsNaN(a) && !double.IsNaN(b) && a == b;
         }
 
         return string.Equals(
@@ -279,20 +305,46 @@ public sealed class SyncAttributeFilter
             StringComparison.OrdinalIgnoreCase);
     }
 
-    private static int Compare(object? value, object? literal)
+    private static bool CompareOrdered(object? value, object? literal, Func<int, bool> test)
     {
-        if (TryAsDouble(value, out var a) && TryAsDouble(literal, out var b))
+        value = Unwrap(value);
+        literal = Unwrap(literal);
+
+        if (value is null || literal is null || IsNaN(value) || IsNaN(literal))
         {
-            return a.CompareTo(b);
+            return false;
         }
 
-        // A non-numeric (or absent) value can't satisfy an ordered comparison; sort
-        // it below the literal so > / >= reject it and < / <= accept nothing absurd.
-        return string.Compare(
+        if (TryAsDouble(value, out var a) && TryAsDouble(literal, out var b))
+        {
+            return !double.IsNaN(a) && !double.IsNaN(b) && test(a.CompareTo(b));
+        }
+
+        if (IsNonFiniteNumber(value) || IsNonFiniteNumber(literal))
+        {
+            return false;
+        }
+
+        return test(string.Compare(
             Convert.ToString(value, CultureInfo.InvariantCulture),
             Convert.ToString(literal, CultureInfo.InvariantCulture),
-            StringComparison.OrdinalIgnoreCase);
+            StringComparison.OrdinalIgnoreCase));
     }
+
+    private static bool IsNaN(object? value) => value switch
+    {
+        double d => double.IsNaN(d),
+        float f => float.IsNaN(f),
+        _ => false,
+    };
+
+    private static bool IsNonFiniteNumber(object? value) => value switch
+    {
+        double d => !double.IsFinite(d),
+        float f => !float.IsFinite(f),
+        JsonElement { ValueKind: JsonValueKind.Number } element => !(element.TryGetDouble(out var n) && double.IsFinite(n)),
+        _ => false,
+    };
 
     private static bool TryAsDouble(object? value, out double result)
     {
@@ -303,13 +355,24 @@ public sealed class SyncAttributeFilter
                 return false;
             case double d:
                 result = d;
-                return true;
-            case float or int or long or short or byte or sbyte or uint or ulong or ushort or decimal:
+                return double.IsFinite(d);
+            case float f:
+                result = f;
+                return float.IsFinite(f);
+            case int or long or short or byte or sbyte or uint or ulong or ushort or decimal:
                 result = Convert.ToDouble(value, CultureInfo.InvariantCulture);
-                return true;
-            case string s when double.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed):
-                result = parsed;
-                return true;
+                return double.IsFinite(result);
+            case JsonElement { ValueKind: JsonValueKind.Number } element:
+                return element.TryGetDouble(out result) && double.IsFinite(result);
+            case JsonElement { ValueKind: JsonValueKind.String } element:
+                return double.TryParse(
+                    element.GetString(),
+                    NumberStyles.Float,
+                    CultureInfo.InvariantCulture,
+                    out result) && double.IsFinite(result);
+            case string s:
+                return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out result)
+                    && double.IsFinite(result);
             default:
                 result = 0;
                 return false;

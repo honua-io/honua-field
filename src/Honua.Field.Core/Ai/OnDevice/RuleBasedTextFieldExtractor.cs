@@ -46,6 +46,9 @@ public static class RuleBasedTextFieldExtractor
     /// <param name="form">Form whose fields bound extraction.</param>
     /// <returns>Candidate field values; empty when nothing matched.</returns>
     public static AiFieldSuggestions Extract(string text, FormDefinition form)
+        => Extract(text, form, RegexTimeout);
+
+    internal static AiFieldSuggestions Extract(string text, FormDefinition form, TimeSpan regexTimeout)
     {
         ArgumentNullException.ThrowIfNull(form);
         if (string.IsNullOrWhiteSpace(text))
@@ -58,7 +61,7 @@ public static class RuleBasedTextFieldExtractor
 
         foreach (var field in DataBearingFields(form))
         {
-            var suggestion = MatchField(text, field);
+            var suggestion = MatchField(text, field, regexTimeout);
             if (suggestion is not null)
             {
                 suggestions.Add(suggestion);
@@ -86,17 +89,17 @@ public static class RuleBasedTextFieldExtractor
             .Where(f => f is not null && !string.IsNullOrWhiteSpace(f.FieldId) && IsExtractable(f.Type));
     }
 
-    private static AiFieldSuggestion? MatchField(string text, FormField field)
+    private static AiFieldSuggestion? MatchField(string text, FormField field, TimeSpan regexTimeout)
     {
         var labels = LabelCandidates(field);
 
         return field.Type switch
         {
-            FormFieldType.Numeric => MatchNumeric(text, field, labels),
-            FormFieldType.YesNo => MatchYesNo(text, field, labels),
+            FormFieldType.Numeric => MatchNumeric(text, field, labels, regexTimeout),
+            FormFieldType.YesNo => MatchYesNo(text, field, labels, regexTimeout),
             FormFieldType.SingleChoice or FormFieldType.MultipleChoice or FormFieldType.Classification
-                => MatchChoice(text, field, labels),
-            _ => MatchText(text, field, labels),
+                => MatchChoice(text, field, labels, regexTimeout),
+            _ => MatchText(text, field, labels, regexTimeout),
         };
     }
 
@@ -127,16 +130,16 @@ public static class RuleBasedTextFieldExtractor
         return Regex.Replace(spaced, "\\s+", " ").Trim();
     }
 
-    private static AiFieldSuggestion? MatchText(string text, FormField field, IReadOnlyList<string> labels)
+    private static AiFieldSuggestion? MatchText(
+        string text, FormField field, IReadOnlyList<string> labels, TimeSpan regexTimeout)
     {
         foreach (var label in labels)
         {
             // "label: rest of sentence" — capture up to the next sentence break.
-            var delimited = Regex.Match(
+            var delimited = SafeMatch(
                 text,
                 $@"\b{Regex.Escape(label)}\s*[:=]\s*(?<v>[^.;,\n]+)",
-                SafeMatchOptions,
-                RegexTimeout);
+                regexTimeout);
             if (delimited.Success)
             {
                 var value = delimited.Groups["v"].Value.Trim();
@@ -147,11 +150,10 @@ public static class RuleBasedTextFieldExtractor
             }
 
             // "label is X" / "label X" — capture a short following token run.
-            var adjacent = Regex.Match(
+            var adjacent = SafeMatch(
                 text,
                 $@"\b{Regex.Escape(label)}\s+(?:is\s+|was\s+)?(?<v>[^.;,\n]+)",
-                SafeMatchOptions,
-                RegexTimeout);
+                regexTimeout);
             if (adjacent.Success)
             {
                 var value = adjacent.Groups["v"].Value.Trim();
@@ -165,16 +167,16 @@ public static class RuleBasedTextFieldExtractor
         return null;
     }
 
-    private static AiFieldSuggestion? MatchNumeric(string text, FormField field, IReadOnlyList<string> labels)
+    private static AiFieldSuggestion? MatchNumeric(
+        string text, FormField field, IReadOnlyList<string> labels, TimeSpan regexTimeout)
     {
         foreach (var label in labels)
         {
             // First number that follows the label (optionally through "is"/":").
-            var match = Regex.Match(
+            var match = SafeMatch(
                 text,
                 $@"\b{Regex.Escape(label)}\b[^0-9-]*(?<v>-?\d+(?:\.\d+)?)",
-                SafeMatchOptions,
-                RegexTimeout);
+                regexTimeout);
             if (match.Success &&
                 double.TryParse(match.Groups["v"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) &&
                 double.IsFinite(number))
@@ -186,15 +188,15 @@ public static class RuleBasedTextFieldExtractor
         return null;
     }
 
-    private static AiFieldSuggestion? MatchYesNo(string text, FormField field, IReadOnlyList<string> labels)
+    private static AiFieldSuggestion? MatchYesNo(
+        string text, FormField field, IReadOnlyList<string> labels, TimeSpan regexTimeout)
     {
         foreach (var label in labels)
         {
-            var match = Regex.Match(
+            var match = SafeMatch(
                 text,
                 $@"\b{Regex.Escape(label)}\b[^.;,\n]*?\b(?<v>yes|no|true|false|y|n)\b",
-                SafeMatchOptions,
-                RegexTimeout);
+                regexTimeout);
             if (match.Success)
             {
                 var token = match.Groups["v"].Value.ToLowerInvariant();
@@ -206,7 +208,8 @@ public static class RuleBasedTextFieldExtractor
         return null;
     }
 
-    private static AiFieldSuggestion? MatchChoice(string text, FormField field, IReadOnlyList<string> labels)
+    private static AiFieldSuggestion? MatchChoice(
+        string text, FormField field, IReadOnlyList<string> labels, TimeSpan regexTimeout)
     {
         var choices = (field.Choices ?? [])
             .Where(c => c is not null && !string.IsNullOrWhiteSpace(c.Value))
@@ -214,14 +217,14 @@ public static class RuleBasedTextFieldExtractor
         if (choices.Count == 0)
         {
             // No declared options — fall back to free-text capture.
-            return MatchText(text, field, labels);
+            return MatchText(text, field, labels, regexTimeout);
         }
 
         // Prefer a choice mentioned right after the label; otherwise any choice
         // mentioned anywhere in the text (lower confidence).
         foreach (var label in labels)
         {
-            var labelHit = Regex.Match(text, $@"\b{Regex.Escape(label)}\b", SafeMatchOptions, RegexTimeout);
+            var labelHit = SafeMatch(text, $@"\b{Regex.Escape(label)}\b", regexTimeout);
             if (!labelHit.Success)
             {
                 continue;
@@ -230,7 +233,7 @@ public static class RuleBasedTextFieldExtractor
             var tail = text[labelHit.Index..];
             foreach (var choice in choices)
             {
-                if (MentionsChoice(tail, choice))
+                if (MentionsChoice(tail, choice, regexTimeout))
                 {
                     return new AiFieldSuggestion(field.FieldId, choice.Value, ChoiceVerbatimConfidence, $"choice near '{label}'");
                 }
@@ -239,7 +242,7 @@ public static class RuleBasedTextFieldExtractor
 
         foreach (var choice in choices)
         {
-            if (MentionsChoice(text, choice))
+            if (MentionsChoice(text, choice, regexTimeout))
             {
                 return new AiFieldSuggestion(field.FieldId, choice.Value, ChoiceInferredConfidence, "choice mentioned");
             }
@@ -248,12 +251,36 @@ public static class RuleBasedTextFieldExtractor
         return null;
     }
 
-    private static bool MentionsChoice(string text, FieldChoice choice)
+    private static bool MentionsChoice(string text, FieldChoice choice, TimeSpan regexTimeout)
     {
         bool Mentions(string? token) =>
             !string.IsNullOrWhiteSpace(token) &&
-            Regex.IsMatch(text, $@"\b{Regex.Escape(token!.Trim())}\b", SafeMatchOptions, RegexTimeout);
+            SafeIsMatch(text, $@"\b{Regex.Escape(token!.Trim())}\b", regexTimeout);
 
         return Mentions(choice.Value) || Mentions(choice.Label);
+    }
+
+    private static Match SafeMatch(string text, string pattern, TimeSpan regexTimeout)
+    {
+        try
+        {
+            return Regex.Match(text, pattern, SafeMatchOptions, regexTimeout);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return Match.Empty;
+        }
+    }
+
+    private static bool SafeIsMatch(string text, string pattern, TimeSpan regexTimeout)
+    {
+        try
+        {
+            return Regex.IsMatch(text, pattern, SafeMatchOptions, regexTimeout);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
     }
 }

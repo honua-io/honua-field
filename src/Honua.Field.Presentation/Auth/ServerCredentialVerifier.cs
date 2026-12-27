@@ -119,9 +119,9 @@ public sealed class ServerCredentialVerifier
             }
 
             DateTimeOffset expiresUtc;
-            if (root.TryGetProperty("expires", out var e) && e.ValueKind == JsonValueKind.Number && e.TryGetInt64(out var ms))
+            if (root.TryGetProperty("expires", out var e) && e.ValueKind == JsonValueKind.Number)
             {
-                if (ms is < -62_135_596_800_000L or > 253_402_300_799_999L)
+                if (!e.TryGetInt64(out var ms) || ms is < -62_135_596_800_000L or > 253_402_300_799_999L)
                 {
                     return null;
                 }

@@ -127,10 +127,8 @@ public sealed record FeatureSyncRetryPolicy(int MaxAttempts = 4, TimeSpan BaseDe
 
     /// <summary>
     /// Substrings (case-insensitive) in a server error message that mark a
-    /// failure as permanent. The GeoServices error <em>code</em> is unreliable —
-    /// the server reuses code 1000 for both "feature not found" (permanent) and
-    /// "update failed" (transient write contention) — so retryability is decided
-    /// from the message instead.
+    /// failure as permanent when no explicit per-feature error code applies
+    /// (e.g. legacy or third-party GeoServices servers).
     /// </summary>
     internal static readonly string[] PermanentMessagePatterns =
         ["not found", "does not exist", "invalid", "unauthorized", "forbidden", "permission", "not allowed", "not supported"];
@@ -279,7 +277,22 @@ public sealed partial class GeoServicesFeatureSync : IDisposable
             return http is 408 or 429 or (>= 500 and <= 599);
         }
 
-        // Application/per-edit failures: permanent only when the message says so
+        // Explicit Honua Server per-feature edit error codes (honua-server#12522):
+        // 1003 (RolledBack) and 3003 (Locked) are transient contention and safe to retry;
+        // 1000 (Unclassified), 1006 (legacy validation), 1007 (AccessDenied), 1011 (NotFound),
+        // 3001 (InvalidObjectId), 3002 (UpdateConflict), 3004 (ValidationFailed), and
+        // 3005 (CommitOutcomeUnknown) are permanent or ambiguous and must never be retried.
+        if (result.ErrorCode is 1003 or 3003)
+        {
+            return true;
+        }
+
+        if (result.ErrorCode is 1000 or 1006 or 1007 or 1011 or 3001 or 3002 or 3004 or 3005)
+        {
+            return false;
+        }
+
+        // Application/per-edit failures with other codes: permanent when the message says so
         // (e.g. "feature not found"); otherwise treat as transient contention.
         var message = result.Error ?? string.Empty;
         return !FeatureSyncRetryPolicy.PermanentMessagePatterns.Any(

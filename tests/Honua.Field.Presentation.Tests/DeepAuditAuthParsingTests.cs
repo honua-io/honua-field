@@ -25,6 +25,9 @@ public class DeepAuditAuthParsingTests
     [InlineData("123")]
     [InlineData("{\"token\":\"t\",\"expires\":999999999999999999}")]
     [InlineData("{\"token\":\"t\",\"expires\":-999999999999999999}")]
+    [InlineData("{\"token\":\"t\",\"expires\":99999999999999999999999}")]
+    [InlineData("{\"token\":\"t\",\"expires\":-99999999999999999999999}")]
+    [InlineData("{\"token\":\"t\",\"expires\":1e30}")]
     public void ParseTokenResponse_returns_null_for_non_object_or_out_of_range_expiry(string json)
         => Assert.Null(ServerCredentialVerifier.ParseTokenResponse("crew-1", json));
 
@@ -35,6 +38,9 @@ public class DeepAuditAuthParsingTests
     [InlineData("123")]
     [InlineData("{\"token\":\"t\",\"expires\":999999999999999999}")]
     [InlineData("{\"token\":\"t\",\"expires\":-999999999999999999}")]
+    [InlineData("{\"token\":\"t\",\"expires\":99999999999999999999999}")]
+    [InlineData("{\"token\":\"t\",\"expires\":-99999999999999999999999}")]
+    [InlineData("{\"token\":\"t\",\"expires\":1e30}")]
     public void ParseRefreshResponse_returns_null_for_non_object_or_out_of_range_expiry(string json)
         => Assert.Null(ServerTokenRefresher.ParseRefreshResponse(Expiring(), json));
 }

@@ -58,8 +58,7 @@ public static class ReportArchive
         if (string.IsNullOrWhiteSpace(fileName)
             || fileName is "." or ".."
             || Path.IsPathRooted(fileName)
-            || fileName.IndexOfAny(['/', '\\', '\0']) >= 0
-            || fileName.Contains("..", StringComparison.Ordinal))
+            || fileName.IndexOfAny(['/', '\\', '\0', ':']) >= 0)
         {
             throw new ArgumentException($"Unsafe archive entry file name '{fileName}'.");
         }

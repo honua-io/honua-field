@@ -477,7 +477,10 @@ public sealed partial class GeoServicesFeatureSync
             else if (!edit.Success && edit.ObjectId <= 0 && edit.Error is { } error
                 && (string.IsNullOrEmpty(edit.GlobalId) || matchesGlobalId))
             {
-                results[index] = FeatureSyncResult.Fail(error.Message, error.Code) with { DefinitiveEditRejection = true };
+                results[index] = FeatureSyncResult.Fail(error.Message, error.Code) with
+                {
+                    DefinitiveEditRejection = error.Code != 3005
+                };
             }
         }
 
@@ -536,6 +539,11 @@ public sealed partial class GeoServicesFeatureSync
     /// </summary>
     private static bool IsAlreadyAbsent(FeatureSyncResult result)
     {
+        if (result.ErrorCode == 1011)
+        {
+            return true;
+        }
+
         var message = result.Error ?? string.Empty;
         return AbsentFeaturePatterns.Any(p => message.Contains(p, StringComparison.OrdinalIgnoreCase));
     }

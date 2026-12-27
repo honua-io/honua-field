@@ -76,10 +76,13 @@ public sealed partial class GeoServicesFeatureSync
                     var outcome = ReadEditOutcome(item, unresolved.Error ?? "Edit was not applied.");
                     results[i] = FeatureSyncResult.Fail(outcome.Detail!, outcome.Code ?? unresolved.ErrorCode) with
                     {
-                        DefinitiveEditRejection = !item.TryGetProperty("objectId", out var rejectedId)
-                            || rejectedId.ValueKind == JsonValueKind.Null
-                            || (rejectedId.ValueKind == JsonValueKind.Number
-                                && rejectedId.TryGetInt64(out var id) && id <= 0)
+                        // 3005 (CommitOutcomeUnknown) explicitly signals an ambiguous commit outcome,
+                        // so it must never be treated as a definitive non-committed rejection.
+                        DefinitiveEditRejection = outcome.Code != 3005
+                            && (!item.TryGetProperty("objectId", out var rejectedId)
+                                || rejectedId.ValueKind == JsonValueKind.Null
+                                || (rejectedId.ValueKind == JsonValueKind.Number
+                                    && rejectedId.TryGetInt64(out var id) && id <= 0))
                     };
                 }
             }

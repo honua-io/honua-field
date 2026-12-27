@@ -155,13 +155,26 @@ class CaptureTimingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             timing["record_footer"](device, Path(directory), "ready", enabled=True)
             pager = root[0]
+            summary = ElementTree.SubElement(
+                pager,
+                "node",
+                package=package,
+                text="2 fields need attention: Site name, Status.",
+            )
+            button = pager[1]
+            button.set("enabled", "false")
+            timing["record_footer"](device, Path(directory), "empty", enabled=False)
+            summary.set("text", "2 field(s) need attention.")
+            device.screen.side_effect = lambda locate, *args: self.assertIsNone(locate(root))
+            timing["record_footer"](device, Path(directory), "legacy", enabled=False)
+            pager.remove(summary)
+            button.set("enabled", "true")
             form = pager[0]
             resource_id = form.attrib.pop("resource-id")
             device.screen.side_effect = lambda locate, *args: self.assertIsNone(locate(root))
             timing["record_footer"](device, Path(directory), "missing", enabled=True)
             form.set("resource-id", resource_id)
             device.screen.side_effect = lambda locate, *args: self.assertIs(locate(root), True)
-            button = pager[1]
             pager.remove(button)
             pager[0].append(button)
             with self.assertRaisesRegex(RuntimeError, "inside the scrolling form"):

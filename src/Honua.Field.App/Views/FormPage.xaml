@@ -14,7 +14,7 @@
             <DataTemplate x:Key="TextEditor">
                 <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
-                    <Entry AutomationId="{Binding FieldId}" SemanticProperties.Description="{Binding InputPrompt}" Text="{Binding Value, Mode=TwoWay}" Placeholder="{Binding InputPrompt}" />
+                    <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Placeholder="{Binding InputPrompt}" />
                     <Label Text="{Binding ErrorText}" IsVisible="{Binding HasError}" TextColor="Red" FontSize="12" />
                 </VerticalStackLayout>
             </DataTemplate>
@@ -22,7 +22,7 @@
             <DataTemplate x:Key="NumberEditor">
                 <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
-                    <Entry AutomationId="{Binding FieldId}" SemanticProperties.Description="{Binding InputPrompt}" Text="{Binding Value, Mode=TwoWay}" Keyboard="Numeric" Placeholder="{Binding InputPrompt}" />
+                    <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Keyboard="Numeric" Placeholder="{Binding InputPrompt}" />
                     <Label Text="{Binding ErrorText}" IsVisible="{Binding HasError}" TextColor="Red" FontSize="12" />
                 </VerticalStackLayout>
             </DataTemplate>
@@ -37,7 +37,7 @@
             <DataTemplate x:Key="ChoiceEditor">
                 <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
-                    <Picker AutomationId="{Binding FieldId}" SemanticProperties.Description="{Binding InputPrompt}" Title="{Binding InputPrompt}" ItemsSource="{Binding Choices}" ItemDisplayBinding="{Binding Label}"
+                    <Picker AutomationId="{Binding FieldId}" Title="{Binding InputPrompt}" ItemsSource="{Binding Choices}" ItemDisplayBinding="{Binding Label}"
                             SelectedItem="{Binding SelectedChoice, Mode=TwoWay}" />
                     <Label Text="{Binding ErrorText}" IsVisible="{Binding HasError}" TextColor="Red" FontSize="12" />
                 </VerticalStackLayout>
@@ -127,7 +127,7 @@
                 <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                        <Entry AutomationId="{Binding FieldId}" SemanticProperties.Description="{Binding InputPrompt}" Text="{Binding Value, Mode=TwoWay}" Placeholder="{Binding InputPrompt}" />
+                        <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Placeholder="{Binding InputPrompt}" />
                         <Button Grid.Column="1" Text="{Binding CaptureActionLabel}"
                                 SemanticProperties.Description="{Binding CaptureActionDescription}"
                                 Clicked="OnScanBarcode" />
@@ -153,7 +153,7 @@
             <DataTemplate x:Key="FallbackEditor">
                 <VerticalStackLayout Spacing="2" IsVisible="{Binding IsVisible}">
                     <Label Text="{Binding Label}" />
-                    <Entry AutomationId="{Binding FieldId}" SemanticProperties.Description="{Binding InputPrompt}" Text="{Binding Value, Mode=TwoWay}" Placeholder="{Binding InputPrompt}" />
+                    <Entry AutomationId="{Binding FieldId}" Text="{Binding Value, Mode=TwoWay}" Placeholder="{Binding InputPrompt}" />
                 </VerticalStackLayout>
             </DataTemplate>
 

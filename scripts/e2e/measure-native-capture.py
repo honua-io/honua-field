@@ -197,7 +197,10 @@ def record_footer(device, directory, name, *, enabled):
         left, top, right, bottom = device.bounds(submit)
         if right <= left or bottom <= top:
             return None
-        summaries = [n for n in nodes if n.get("text", "").endswith("field(s) need attention.")]
+        summaries = [
+            n for n in nodes
+            if re.fullmatch(r"\d+ (?:field needs|fields need) attention: .+\.", n.get("text", ""))
+        ]
         if bool(summaries) == enabled:
             return None
         form = next((node for node in nodes

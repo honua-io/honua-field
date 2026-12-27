@@ -37,7 +37,7 @@ internal static class AutomationValue
         {
             case double d:
                 number = d;
-                return true;
+                return double.IsFinite(d);
             case int i:
                 number = i;
                 return true;
@@ -48,7 +48,8 @@ internal static class AutomationValue
                 number = 0;
                 return false;
             default:
-                return double.TryParse(ToInvariantString(value), NumberStyles.Any, CultureInfo.InvariantCulture, out number);
+                return double.TryParse(ToInvariantString(value), NumberStyles.Any, CultureInfo.InvariantCulture, out number)
+                    && double.IsFinite(number);
         }
     }
 

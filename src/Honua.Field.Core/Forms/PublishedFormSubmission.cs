@@ -103,8 +103,10 @@ public sealed record PublishedFormSubmission(string FormId, string RequestJson, 
                 continue;
             }
 
-            long? sizeBytes = item.TryGetProperty("sizeBytes", out var sizeElement) && sizeElement.ValueKind == JsonValueKind.Number
-                ? sizeElement.GetInt64()
+            long? sizeBytes = item.TryGetProperty("sizeBytes", out var sizeElement)
+                && sizeElement.ValueKind == JsonValueKind.Number
+                && sizeElement.TryGetInt64(out var parsedSize)
+                ? parsedSize
                 : null;
 
             references.Add(new SubmissionAttachmentReference(

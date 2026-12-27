@@ -46,7 +46,11 @@ public static class JsonValueConverter
         // Box each numeric branch separately: a unified ternary would widen the
         // integer branch to double, losing the integral type the encoding round-trips
         // (keeps 62 a long, not 62.0).
-        JsonValueKind.Number => value.TryGetInt64(out var l) ? l : (object)value.GetDouble(),
+        JsonValueKind.Number => value.TryGetInt64(out var l)
+            ? l
+            : value.TryGetDouble(out var d) && double.IsFinite(d)
+                ? d
+                : (object)value.GetRawText(),
         JsonValueKind.Array when includeArrays => value.EnumerateArray()
             .Select(e => e.ValueKind == JsonValueKind.String ? e.GetString() : e.GetRawText())
             .Where(s => s is not null)

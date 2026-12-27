@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
+using System.Text.Json;
 using Honua.Sdk.Field.Records;
 
 namespace Honua.Field.Core.Sync;
@@ -54,12 +56,14 @@ public static class CrdtRecordMerge
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
 
+        var leftLookup = NormalizeCaseInsensitive(left);
+        var rightLookup = NormalizeCaseInsensitive(right);
         var merged = new Dictionary<string, CrdtFieldVersion>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var fieldId in left.Keys.Union(right.Keys, StringComparer.OrdinalIgnoreCase))
+        foreach (var fieldId in leftLookup.Keys.Union(rightLookup.Keys, StringComparer.OrdinalIgnoreCase))
         {
-            var hasLeft = left.TryGetValue(fieldId, out var l);
-            var hasRight = right.TryGetValue(fieldId, out var r);
+            var hasLeft = leftLookup.TryGetValue(fieldId, out var l);
+            var hasRight = rightLookup.TryGetValue(fieldId, out var r);
 
             merged[fieldId] = (hasLeft, hasRight) switch
             {
@@ -70,6 +74,26 @@ public static class CrdtRecordMerge
         }
 
         return merged;
+    }
+
+    private static IReadOnlyDictionary<string, CrdtFieldVersion> NormalizeCaseInsensitive(
+        IReadOnlyDictionary<string, CrdtFieldVersion> source)
+    {
+        if (source is Dictionary<string, CrdtFieldVersion> dict &&
+            Equals(dict.Comparer, StringComparer.OrdinalIgnoreCase))
+        {
+            return dict;
+        }
+
+        var normalized = new Dictionary<string, CrdtFieldVersion>(source.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in source)
+        {
+            normalized[key] = normalized.TryGetValue(key, out var existing)
+                ? Pick(existing, value)
+                : value;
+        }
+
+        return normalized;
     }
 
     /// <summary>
@@ -121,9 +145,91 @@ public static class CrdtRecordMerge
             return byActor > 0 ? a : b;
         }
 
-        // Same timestamp and same actor: the same logical write. Idempotent, but if
-        // one carries a value and the other is missing, keep the value.
-        return IsMissing(a.Value) && !IsMissing(b.Value) ? b : a;
+        // Same timestamp and same actor: prefer a non-missing value so a stale empty
+        // echo cannot clobber a real value at the same instant, then break any remaining
+        // value tie deterministically (including distinct JsonElement shapes and
+        // non-missing values) so Merge stays strictly commutative and associative.
+        var aMissing = IsMissing(a.Value);
+        var bMissing = IsMissing(b.Value);
+        if (aMissing != bMissing)
+        {
+            return aMissing ? b : a;
+        }
+
+        var byValue = CompareTieValue(a.Value, b.Value);
+        if (byValue != 0)
+        {
+            return byValue < 0 ? a : b;
+        }
+
+        return a.TimestampUtc.Offset.CompareTo(b.TimestampUtc.Offset) <= 0 ? a : b;
+    }
+
+    private static int CompareTieValue(object? left, object? right)
+    {
+        if (left is null && right is null)
+        {
+            return 0;
+        }
+
+        if (left is null)
+        {
+            return -1;
+        }
+
+        if (right is null)
+        {
+            return 1;
+        }
+
+        var byType = string.CompareOrdinal(left.GetType().FullName, right.GetType().FullName);
+        if (byType != 0)
+        {
+            return byType;
+        }
+
+        if (left is JsonElement leftJson && right is JsonElement rightJson)
+        {
+            var byKind = leftJson.ValueKind.CompareTo(rightJson.ValueKind);
+            if (byKind != 0)
+            {
+                return byKind;
+            }
+
+            if (leftJson.ValueKind == JsonValueKind.Undefined)
+            {
+                return 0;
+            }
+
+            return string.CompareOrdinal(leftJson.GetRawText(), rightJson.GetRawText());
+        }
+
+        if (left is string leftText && right is string rightText)
+        {
+            return string.CompareOrdinal(leftText, rightText);
+        }
+
+        return string.CompareOrdinal(CanonicalRepresentation(left), CanonicalRepresentation(right));
+    }
+
+    private static string CanonicalRepresentation(object value) => value switch
+    {
+        string s => s,
+        bool b => b ? "true" : "false",
+        IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+        _ => SerializeCanonical(value),
+    };
+
+    private static string SerializeCanonical(object value)
+    {
+        try
+        {
+            return JsonSerializer.Serialize(value, value.GetType());
+        }
+        catch (Exception ex) when (ex is NotSupportedException or JsonException)
+        {
+            return value.ToString() ?? string.Empty;
+        }
     }
 
     private static bool IsMissing(object? value)

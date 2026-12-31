@@ -12,7 +12,7 @@ What is welcome:
   include the capability key when you know it.
 - **Security findings** through the organization security policy at https://github.com/honua-io/.github/blob/main/SECURITY.md (security@honua.io). Do not open
   public issues for suspected vulnerabilities.
-- **Interoperability reports** from client tooling (QGIS, ArcGIS, GDAL, OWSLib and
+- **Interoperability reports** from client tooling (QGIS, GDAL, OWSLib and
   others) as issues, with the request and response that misbehaved.
 - **Questions and design feedback** on the open standards Honua implements, in the
   standards repositories: [geospatial-mcp](https://github.com/honua-io/geospatial-mcp)
